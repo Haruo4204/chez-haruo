@@ -172,7 +172,7 @@ pub fn handle(uri: &str, cx: &mut App) {
         }
         // the theme store's install button: Settings with the import theme
         // modal
-        "install-theme" => {
+        "install-theme" if hydra_core::config::ONLINE_SERVICES => {
             if let (Some(theme), Some(author_id), Some(author_name)) =
                 (param("theme"), param("authorId"), param("authorName"))
                 && !theme.is_empty()

@@ -12,11 +12,12 @@ use crate::{app, ui_thread};
 
 /// The features on without Hydra's servers: the user's own download services
 /// and the write check before a download.
-const LOCAL_FEATURES: [&str; 4] = [
+const LOCAL_FEATURES: [&str; 5] = [
     "PREMIUMIZE",
     "ALLDEBRID",
     "TORBOX",
     "CHECK_DOWNLOAD_WRITE_PERMISSION",
+    "MULTIPART_HOSTER_DOWNLOADS",
 ];
 
 thread_local! {

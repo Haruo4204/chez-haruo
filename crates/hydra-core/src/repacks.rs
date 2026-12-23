@@ -81,37 +81,44 @@ impl Downloader {
 
 const REAL_DEBRID_HOSTS: [&str; 2] = ["https://1fichier.com", "https://mediafire.com"];
 
+/// Whether a link is on `site` (`https://host`), not on a host that only starts
+/// with its name.
+fn on_host(uri: &str, site: &str) -> bool {
+    uri.strip_prefix(site)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#', ':']))
+}
+
 /// The downloaders that can fetch a link.
 pub fn downloaders_for_uri(uri: &str) -> Vec<Downloader> {
     use Downloader::*;
-    if uri.starts_with("https://gofile.io") {
+    if on_host(uri, "https://gofile.io") {
         return vec![Gofile];
     }
-    if uri.starts_with("https://pixeldrain.com") {
+    if on_host(uri, "https://pixeldrain.com") {
         return vec![PixelDrain];
     }
-    if uri.starts_with("https://datanodes.to") {
+    if on_host(uri, "https://datanodes.to") {
         return vec![Datanodes];
     }
-    if uri.starts_with("https://www.mediafire.com") {
+    if on_host(uri, "https://www.mediafire.com") {
         return vec![Mediafire];
     }
-    if uri.starts_with("https://fuckingfast.co") || uri.starts_with("https://fuckingfast.net") {
+    if on_host(uri, "https://fuckingfast.co") || on_host(uri, "https://fuckingfast.net") {
         return vec![FuckingFast];
     }
-    if uri.starts_with("https://vikingfile.com") || uri.starts_with("https://vik1ngfile.site") {
+    if on_host(uri, "https://vikingfile.com") || on_host(uri, "https://vik1ngfile.site") {
         return vec![VikingFile];
     }
-    if uri.starts_with("https://www.rootz.so") {
+    if on_host(uri, "https://www.rootz.so") {
         return vec![Rootz];
     }
-    if uri.starts_with("https://filekeeper.net/") {
+    if on_host(uri, "https://filekeeper.net") {
         return vec![FileKeeper];
     }
     if is_archive_org_file_uri(uri) {
         return vec![ArchiveOrg];
     }
-    if REAL_DEBRID_HOSTS.iter().any(|host| uri.starts_with(host)) {
+    if REAL_DEBRID_HOSTS.iter().any(|host| on_host(uri, host)) {
         return vec![RealDebrid];
     }
     if uri.starts_with("magnet:") {

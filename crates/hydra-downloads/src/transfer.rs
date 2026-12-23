@@ -246,9 +246,18 @@ impl<'a> Mover<'a> {
     /// `Ok(false)`: everything was copied, but some of `src` couldn't be
     /// removed.
     pub fn move_game(&self, src: &Path, dest: &Path) -> Result<bool, String> {
-        if let Err(error) = self.copy_directory(src, dest) {
-            // validate_destination: the folder didn't exist before
-            let _ = std::fs::remove_dir_all(dest);
+        // copied under another name, so a move the app didn't finish doesn't
+        // stand in the next one's way
+        let mut name = dest.file_name().unwrap_or_default().to_os_string();
+        name.push(PARTIAL);
+        let partial = dest.with_file_name(name);
+        let copied = clear(&partial)
+            .and_then(|()| std::fs::create_dir_all(&partial))
+            .map_err(|e| e.to_string())
+            .and_then(|()| self.copy_directory(src, &partial))
+            .and_then(|()| std::fs::rename(&partial, dest).map_err(|e| e.to_string()));
+        if let Err(error) = copied {
+            let _ = std::fs::remove_dir_all(&partial);
             return Err(error);
         }
         Ok(match std::fs::remove_dir_all(src) {
@@ -384,6 +393,17 @@ pub fn progress_at(copied: u64, total: u64, elapsed: Duration) -> Progress {
     }
 }
 
+/// What a game's folder is called while it is being copied.
+const PARTIAL: &str = ".chezharuo-moving";
+
+/// Removes what an earlier move left.
+fn clear(partial: &Path) -> std::io::Result<()> {
+    if partial.exists() {
+        std::fs::remove_dir_all(partial)?;
+    }
+    Ok(())
+}
+
 /// A channel-backed reporter for a mover on a worker thread.
 pub fn channel() -> (impl Fn(Progress) + Sync, mpsc::Receiver<Progress>) {
     let (tx, rx) = mpsc::channel();
@@ -416,5 +436,57 @@ pub fn format_size(bytes: f64) -> String {
         format!("{:.1} MB", bytes / 1e6)
     } else {
         format!("{:.0} KB", bytes / 1e3)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let id = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!("move-{}-{id}", std::process::id()));
+            std::fs::create_dir_all(path.join("from/data")).unwrap();
+            std::fs::write(path.join("from/game.exe"), b"program").unwrap();
+            std::fs::write(path.join("from/data/level.bin"), b"level").unwrap();
+            Folder(path)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_game_moves_with_all_its_files() {
+        let folder = Folder::new();
+        let (from, to) = (folder.0.join("from"), folder.0.join("to"));
+        // what a move cut short by a crash left
+        let left = folder.0.join(format!("to{PARTIAL}"));
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::write(left.join("old"), b"old").unwrap();
+        let mover = Mover::new(12, Arc::new(AtomicBool::new(false)), &|_| {});
+        assert_eq!(mover.move_game(&from, &to), Ok(true));
+        assert_eq!(std::fs::read(to.join("game.exe")).unwrap(), b"program");
+        assert_eq!(std::fs::read(to.join("data/level.bin")).unwrap(), b"level");
+        assert!(!to.join("old").exists() && !left.exists() && !from.exists());
+    }
+
+    #[test]
+    fn a_cancelled_move_changes_nothing() {
+        let folder = Folder::new();
+        let (from, to) = (folder.0.join("from"), folder.0.join("to"));
+        let mover = Mover::new(12, Arc::new(AtomicBool::new(true)), &|_| {});
+        assert!(mover.move_game(&from, &to).is_err());
+        assert!(from.join("game.exe").exists() && from.join("data/level.bin").exists());
+        assert!(!to.exists() && !folder.0.join(format!("to{PARTIAL}")).exists());
     }
 }

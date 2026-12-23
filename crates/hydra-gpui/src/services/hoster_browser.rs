@@ -113,6 +113,9 @@ fn create(cx: &mut App) {
                 .with_devtools(false)
                 // new windows are denied
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+                // only the page: no file comes down behind the app's back
+                .with_download_started_handler(|_, _| false)
+                .with_navigation_handler(|url| url.starts_with("https://") || url == "about:blank")
                 .with_on_page_load_handler(|event, url| {
                     // the starting about:blank isn't the page a load waits for
                     if matches!(event, wry::PageLoadEvent::Finished) && url != "about:blank" {

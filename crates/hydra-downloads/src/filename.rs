@@ -19,9 +19,12 @@ pub fn decode_uri_component(value: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Characters Windows refuses become "_".
+/// A name Windows accepts, for one file: characters it refuses become "_", and
+/// it never names a folder above (`..`) or a device (`NUL`).
 pub fn sanitize_filename(name: &str) -> String {
-    name.chars()
+    let name: String = name
+        .chars()
+        .filter(|c| (*c as u32) >= 32)
         .map(|c| {
             if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
                 '_'
@@ -29,7 +32,73 @@ pub fn sanitize_filename(name: &str) -> String {
                 c
             }
         })
-        .collect()
+        .collect();
+    // Windows drops the dots and spaces at the end: "..." is ".."
+    let name = name.trim_start().trim_end_matches(['.', ' ']);
+    if name.is_empty() {
+        return "download".into();
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_ascii_lowercase();
+    let is_port = |port: &str| {
+        stem.strip_prefix(port)
+            .is_some_and(|n| n.len() == 1 && n != "0" && n.as_bytes()[0].is_ascii_digit())
+    };
+    if matches!(stem.as_str(), "con" | "prn" | "aux" | "nul") || is_port("com") || is_port("lpt") {
+        return format!("_{name}");
+    }
+    name.to_string()
+}
+
+/// The folder an archive called `archive` is extracted to: always a new name
+/// right below the download folder, whatever the archive is called.
+pub fn extracted_name(archive: &str) -> String {
+    let path = std::path::Path::new(archive);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let stem = std::path::Path::new(&*name)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let below = path.parent().filter(|parent| {
+        parent.components().count() > 0
+            && parent
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+    });
+    let name = sanitize_filename(&stem);
+    match below {
+        Some(parent) => parent.join(name).to_string_lossy().into_owned(),
+        None => name,
+    }
+}
+
+/// Whether `name` stays inside the folder it is joined to.
+pub fn is_inside(name: &str) -> bool {
+    let mut parts = std::path::Path::new(name).components().peekable();
+    parts.peek().is_some() && parts.all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+/// `name`, or `name (2)`, `name (3)`… when `folder` already has it: a download
+/// never touches a file it didn't write.
+pub fn unused(folder: &std::path::Path, name: &str) -> String {
+    if !folder.join(name).exists() {
+        return name.to_string();
+    }
+    let path = std::path::Path::new(name);
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = path
+        .extension()
+        .map(|ext| format!(".{}", ext.to_string_lossy()))
+        .unwrap_or_default();
+    (2..)
+        .map(|n| {
+            path.with_file_name(format!("{stem} ({n}){ext}"))
+                .to_string_lossy()
+                .into_owned()
+        })
+        .find(|name| !folder.join(name).exists())
+        .unwrap_or_default()
 }
 
 fn basename(name: &str) -> &str {
@@ -42,12 +111,11 @@ fn decode_filename_value(value: &str) -> Option<String> {
         return None;
     }
     let sanitize = |name: &str| {
-        sanitize_filename(basename(name))
-            .chars()
-            .filter(|c| (*c as u32) >= 32)
-            .collect::<String>()
-            .trim()
-            .to_string()
+        let name = basename(name);
+        if name.chars().all(|c| c == '.' || c.is_whitespace() || (c as u32) < 32) {
+            return String::new();
+        }
+        sanitize_filename(name)
     };
     let sanitized = match decode_uri_component(normalized) {
         Some(decoded) => sanitize(&decoded),
@@ -135,4 +203,38 @@ pub fn extract_download_filename(url: &str, original_url: Option<&str>) -> Optio
     hash_hint(original_url)
         .or_else(|| hash_hint(Some(url)))
         .or_else(|| filename_from_path(url))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_never_leaves_the_download_folder() {
+        for archive in ["...zip", "..zip", "....zip", " ..zip", ".. .zip", ".zip", "a/...zip"] {
+            let name = extracted_name(archive);
+            assert!(is_inside(&name), "{archive} gave {name}");
+            assert_ne!(name.trim_end_matches(['.', ' ']), "", "{archive}");
+        }
+        assert_eq!(extracted_name("Game v1.2.zip"), "Game v1.2");
+        assert_eq!(extracted_name("../../Game.zip"), "Game");
+        assert_eq!(sanitize_filename(".."), "download");
+        assert_eq!(sanitize_filename("nul.zip"), "_nul.zip");
+        assert_eq!(sanitize_filename("COM1"), "_COM1");
+        assert_eq!(sanitize_filename("company.zip"), "company.zip");
+        assert!(!is_inside("../a") && !is_inside("C:\\a") && !is_inside(""));
+        assert_eq!(content_disposition_filename(Some("attachment; filename=\"..\"")), None);
+    }
+
+    #[test]
+    fn a_name_in_use_gets_a_number() {
+        let folder = std::env::temp_dir().join(format!("unused-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("Photos")).unwrap();
+        std::fs::write(folder.join("setup.exe"), b"mine").unwrap();
+        std::fs::write(folder.join("setup (2).exe"), b"mine").unwrap();
+        assert_eq!(unused(&folder, "setup.exe"), "setup (3).exe");
+        assert_eq!(unused(&folder, "Photos"), "Photos (2)");
+        assert_eq!(unused(&folder, "new.zip"), "new.zip");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

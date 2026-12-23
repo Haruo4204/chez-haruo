@@ -1704,7 +1704,9 @@ impl Render for LibraryPage {
 
         // the games scroll's scrollbar, in the page's 9px gutter against the
         // window's edge (outside the scroll box, so the wheel is wired here too)
-        let scrollbar = (grid.overflows && !self.loading && !self.shown.is_empty()).then(|| {
+        let scrollbar = (grid.overflows
+            && !self.loading
+            && (grid.home.is_some() || !self.shown.is_empty())).then(|| {
             div()
                 .id("grid-scrollbar")
                 .absolute()

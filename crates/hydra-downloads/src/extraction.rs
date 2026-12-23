@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 use crate::layout::{self, Download};
 use crate::manager::{Event, Manager};
 
+/// The record's folder an archive is being extracted to.
+const EXTRACT_TO: &str = "extractTo";
+
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(1000);
 const MAX_ARCHIVE_EXTRACTION_PASSES: usize = 2;
 const IN_PLACE_EXTRACTION_FEATURE: &str = "IN_PLACE_ARCHIVE_EXTRACTION";
@@ -84,7 +87,7 @@ impl Extraction {
     /// The in-place extraction API feature flag, asked once per extraction.
     fn in_place_enabled(&self) -> bool {
         *self.in_place_enabled.get_or_init(|| {
-            let Some(api) = self.manager.api() else {
+            let Some(api) = self.manager.api().filter(|api| api.is_online()) else {
                 return false;
             };
             let options = hydra_core::api::Options {
@@ -249,12 +252,20 @@ impl Extraction {
         };
         let base = PathBuf::from(text(&download, "downloadPath").unwrap_or_default());
         let file = base.join(&folder);
-        let folder_path = Path::new(&folder);
-        let extracted_name = folder_path.with_extension("");
-        let extracted_folder = extracted_name.to_string_lossy().into_owned();
-        let output = base.join(&extracted_name);
         let resume =
             Self::in_place_archives(&download).contains(&file.to_string_lossy().into_owned());
+        // the folder of an extraction that didn't finish, else a new one
+        let extracted_folder = text(&download, EXTRACT_TO)
+            .filter(|name| crate::filename::is_inside(name))
+            .unwrap_or_else(|| {
+                let name = crate::filename::extracted_name(&folder);
+                if resume {
+                    name
+                } else {
+                    crate::filename::unused(&base, &name)
+                }
+            });
+        let output = base.join(&extracted_folder);
         if !resume && !file.exists() {
             self.fail(
                 "No downloaded file was found to extract",
@@ -262,6 +273,10 @@ impl Extraction {
                 Failure::FileNotFound,
             );
             return false;
+        }
+        if let Some(mut latest) = self.download() {
+            latest.insert(EXTRACT_TO.into(), json!(extracted_folder));
+            layout::put(&self.db, &latest);
         }
         self.progress(0.0, true);
         let should_delete = self.should_delete_archives(Some(&download));
@@ -287,6 +302,7 @@ impl Extraction {
                     latest.insert("folderName".into(), json!(extracted_folder));
                     latest.insert("sourceArchiveName".into(), json!(folder));
                     latest.remove("inPlaceArchives");
+                    latest.remove(EXTRACT_TO);
                     layout::put(&self.db, &latest);
                 }
                 self.set_extraction_complete(true);

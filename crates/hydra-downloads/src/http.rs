@@ -88,6 +88,9 @@ pub struct Options {
     pub max_parallel_ranges: Option<usize>,
     pub preserve_filename: bool,
     pub allow_resume: bool,
+    /// Nothing of this download is on the disk yet: a file with its name is
+    /// someone else's, and it takes another name.
+    pub new_file: bool,
     pub verify_resume_prefix: bool,
     pub resource_id: Option<String>,
     pub require_resource_identity: bool,
@@ -117,6 +120,7 @@ impl Options {
             max_parallel_ranges: None,
             preserve_filename: false,
             allow_resume: true,
+            new_file: false,
             verify_resume_prefix: false,
             resource_id: None,
             require_resource_identity: false,
@@ -492,6 +496,22 @@ fn clamp_progress(progress: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+/// Tells Windows the file came from the internet, so it checks it when the
+/// user opens it from its folder.
+fn mark_from_internet(file: &Path) {
+    #[cfg(windows)]
+    {
+        let mut stream = file.as_os_str().to_os_string();
+        stream.push(":Zone.Identifier");
+        // a drive without streams (FAT) can't keep it
+        if let Err(error) = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+            log::info!("[JsHttpDownloader] No mark of the web: {error}");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = file;
 }
 
 // ---- the downloader ---------------------------------------------------------
@@ -1031,7 +1051,15 @@ impl HttpDownloader {
             .or_else(|| filename.map(str::to_string))
             .or_else(|| filename::filename_from_path(url));
         let used_fallback = extracted.is_none();
-        let name = extracted.unwrap_or_else(|| "download".into());
+        let mut name = extracted.unwrap_or_else(|| "download".into());
+        if !filename::is_inside(&name) {
+            return Err("The download file path is outside the selected folder.".into());
+        }
+        let new_file = s.options.as_ref().is_some_and(|o| o.new_file);
+        // nothing is written before the answer names the file
+        if new_file && s.resolved_filename.is_none() {
+            name = filename::unused(save_path, &name);
+        }
         s.folder_name = name.clone();
         let file = save_path.join(&name);
         s.output_file = Some(file.clone());
@@ -1623,7 +1651,14 @@ impl HttpDownloader {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let header_name =
-            filename::content_disposition_filename(header(response, "content-disposition"));
+            filename::content_disposition_filename(header(response, "content-disposition"))
+                .map(|name| {
+                    if options.new_file {
+                        filename::unused(save_path, &name)
+                    } else {
+                        name
+                    }
+                });
         let preserve = options.preserve_filename && options.filename.is_some();
         let (path, name) = match (&header_name, preserve) {
             (Some(name), false) => (save_path.join(name), name.clone()),
@@ -1668,6 +1703,8 @@ impl HttpDownloader {
             .options
             .as_ref()
             .and_then(|o| o.before_complete.clone());
+        // before the hook: a completion receipt keeps the file's change time
+        mark_from_internet(file);
         if let Some(hook) = hook {
             hook(file)?;
         }

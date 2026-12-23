@@ -314,6 +314,12 @@ pub fn play_member(
             Some(Err(error)) => {
                 crate::game_launcher::close(cx);
                 log::error!("Failed to start game: {error}");
+                toast::error_with(
+                    tr("game_details.launch_failed_title"),
+                    tr("game_details.launch_failed_description"),
+                    toast::DEFAULT_MS,
+                    cx,
+                );
             }
         },
     );

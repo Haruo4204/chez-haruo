@@ -247,6 +247,10 @@ pub fn ensure_games<'a>(
     if missing.is_empty() {
         return true;
     }
+    // without the server nothing answers
+    if !api.is_online() {
+        return false;
+    }
     if !force_retry
         && with_store(|store| store.retry_after).is_some_and(|retry| Instant::now() < retry)
     {
@@ -633,7 +637,6 @@ pub fn search_and_bind(db: &Db, api: &HydraApi, shop: &str, object_id: &str) -> 
     {
         return Some(existing.to_string());
     }
-    let executables = fetch_game(api, shop, object_id)?;
     let folder_name = download
         .get("folderName")
         .and_then(Value::as_str)
@@ -643,6 +646,12 @@ pub fn search_and_bind(db: &Db, api: &HydraApi, shop: &str, object_id: &str) -> 
         .and_then(Value::as_str)
         .unwrap_or_default();
     let folder = Path::new(download_path).join(folder_name);
+    if !api.is_online() {
+        let title = game.get("title").and_then(Value::as_str).unwrap_or_default();
+        let found = crate::local_games::ready_program(&folder, title)?;
+        return bind(db, &key, &found.to_string_lossy());
+    }
+    let executables = fetch_game(api, shop, object_id)?;
     let found = find_in_folder(&folder, &executables, Scope::Installation, None)?;
     bind(db, &key, &found.to_string_lossy())
 }

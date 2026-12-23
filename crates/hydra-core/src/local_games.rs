@@ -74,6 +74,35 @@ fn is_helper(stem: &str) -> bool {
     PARTS.iter().any(|part| stem.contains(part))
 }
 
+/// The program of a game unpacked into `folder`. `None` when the folder holds
+/// an installer: the game isn't there yet.
+pub fn ready_program(folder: &Path, title: &str) -> Option<PathBuf> {
+    let has_installer = std::fs::read_dir(folder).ok()?.flatten().any(|entry| {
+        let path = entry.path();
+        let stem = plain(&path.file_stem().unwrap_or_default().to_string_lossy());
+        let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
+        (ext == "msi" || ext == "exe") && (stem.contains("setup") || stem.contains("install"))
+    });
+    if has_installer {
+        return None;
+    }
+    main_executable(folder, title)
+}
+
+/// The program in `folder` when the folder or the program is named after the
+/// game.
+pub fn named_program(folder: &Path, title: &str) -> Option<PathBuf> {
+    let wanted = plain(title);
+    if wanted.is_empty() {
+        return None;
+    }
+    let program = main_executable(folder, title)?;
+    let same = |name: Option<&std::ffi::OsStr>| {
+        name.is_some_and(|name| plain(&name.to_string_lossy()) == wanted)
+    };
+    (same(folder.file_name()) || same(program.file_stem())).then_some(program)
+}
+
 /// The most likely game program in `folder`: named after the game first, then
 /// the largest, then the nearest to the top.
 pub fn main_executable(folder: &Path, title: &str) -> Option<PathBuf> {
@@ -249,8 +278,19 @@ fn riot_games() -> Vec<LocalGame> {
         .collect()
 }
 
-/// The games in a drive's `Games` and `XboxGames` folders.
-fn drive_games(drive: &Path) -> Vec<LocalGame> {
+/// Whether a folder of `Games` holds a store's games, or one of the `known`:
+/// it isn't a game of its own.
+fn holds_games(folder: &Path, known: &[LocalGame]) -> bool {
+    let start = format!("{}\\", path_key(&folder.to_string_lossy()));
+    folder.join("steamapps").is_dir()
+        || known
+            .iter()
+            .any(|game| path_key(&game.executable.to_string_lossy()).starts_with(&start))
+}
+
+/// The games in a drive's `Games` and `XboxGames` folders, apart from the
+/// `known` ones.
+fn drive_games(drive: &Path, known: &[LocalGame]) -> Vec<LocalGame> {
     let folders = |name: &str| -> Vec<PathBuf> {
         let Ok(entries) = std::fs::read_dir(drive.join(name)) else {
             return Vec::new();
@@ -263,6 +303,9 @@ fn drive_games(drive: &Path) -> Vec<LocalGame> {
     };
     let mut games = Vec::new();
     for folder in folders("Games") {
+        if holds_games(&folder, known) {
+            continue;
+        }
         games.extend(from_folder(&folder, None, None));
     }
     // Xbox games start through their launch helper; a folder without one holds
@@ -547,7 +590,8 @@ pub fn find() -> Vec<LocalGame> {
     {
         found.extend(windows_stores::games());
         for drive in windows_stores::fixed_drives() {
-            found.extend(drive_games(&drive));
+            let more = drive_games(&drive, &found);
+            found.extend(more);
         }
     }
     without_duplicates(found)
@@ -665,6 +709,23 @@ pub fn sync(db: &Db) -> usize {
     library_actions::with_write_lock(|| apply(db, steam.as_deref(), found))
 }
 
+/// The custom game called `title` whose program is gone.
+fn lost(library: &HashMap<String, Obj>, title: &str) -> Option<String> {
+    let mut found = library.iter().filter(|(_, game)| {
+        let text = |field: &str| game.get(field).and_then(Value::as_str);
+        text("shop") == Some("custom")
+            && game.get("isDeleted").and_then(Value::as_bool) != Some(true)
+            && text("title").is_some_and(|t| plain(t) == plain(title))
+            && text("executablePath").is_some_and(|p| {
+                // on a drive that is there: an unplugged one comes back
+                let path = Path::new(p);
+                !path.exists() && path.ancestors().last().is_some_and(Path::exists)
+            })
+    });
+    let (key, _) = found.next()?;
+    found.next().is_none().then(|| key.clone())
+}
+
 fn apply(db: &Db, steam: Option<&Path>, found: Vec<LocalGame>) -> usize {
     let library: HashMap<String, Obj> = db
         .entries(keys::GAMES)
@@ -698,6 +759,10 @@ fn apply(db: &Db, steam: Option<&Path>, found: Vec<LocalGame>) -> usize {
                 continue;
             }
             (Some(app_id), None) => add_steam(db, steam, &game, app_id).map_err(|e| e.to_string()),
+            // the same game, moved or with its program renamed by an update
+            (None, _) if let Some(key) = lost(&library, &game.title) => {
+                set_executable(db, &key, &game.executable).map_err(|e| e.to_string())
+            }
             (None, _) => scan::add_custom_game(db, &game.title, &game.executable.to_string_lossy())
                 .map(|_| ())
                 .map_err(|e| e.to_string()),
@@ -785,7 +850,7 @@ mod tests {
         drive.file("Games/Empty/readme.txt", 10);
         drive.file("XboxGames/Halo/Content/gamelaunchhelper.exe", 10);
         drive.file("XboxGames/GameSave/data.bin", 10);
-        let mut titles: Vec<String> = drive_games(&drive.0).into_iter().map(|g| g.title).collect();
+        let mut titles: Vec<String> = drive_games(&drive.0, &[]).into_iter().map(|g| g.title).collect();
         titles.sort();
         assert_eq!(titles, ["Halo", "My Game"]);
     }
@@ -964,5 +1029,57 @@ mod tests {
         let saved: Obj = db.get_in(keys::GAMES, "steam:10").unwrap();
         assert_eq!(saved["executablePath"], json!(program.to_string_lossy()));
         drop(db);
+    }
+
+    #[test]
+    fn an_unpacked_game_is_ready_and_an_installer_isnt() {
+        let folder = Folder::new();
+        let program = folder.file("bin/Some Game.exe", 900);
+        assert_eq!(ready_program(&folder.0, "Some Game"), Some(program));
+        folder.file("setup.exe", 10);
+        assert_eq!(ready_program(&folder.0, "Some Game"), None);
+    }
+
+    #[test]
+    fn a_new_folder_is_the_game_only_by_name() {
+        let folder = Folder::new();
+        folder.file("Other/tool.exe", 900);
+        let program = folder.file("Some Game/run.exe", 900);
+        assert_eq!(named_program(&folder.0.join("Other"), "Some Game"), None);
+        assert_eq!(
+            named_program(&folder.0.join("Some Game"), "Some Game"),
+            Some(program)
+        );
+    }
+
+    #[test]
+    fn a_stores_folder_isnt_a_game() {
+        let drive = Folder::new();
+        drive.file("Games/Steam/steamapps/common/a/a.exe", 10);
+        let epic = drive.file("Games/Epic/b/b.exe", 10);
+        drive.file("Games/Mine/mine.exe", 10);
+        let known = [game(&epic, None)];
+        let titles: Vec<String> = drive_games(&drive.0, &known)
+            .into_iter()
+            .map(|g| g.title)
+            .collect();
+        assert_eq!(titles, ["Mine"]);
+    }
+
+    #[test]
+    fn a_moved_custom_game_is_found_by_its_title() {
+        let folder = Folder::new();
+        let there = folder.file("there.exe", 10);
+        let record = |path: &Path| {
+            json!({ "shop": "custom", "title": "Some Game", "executablePath": path })
+                .as_object()
+                .cloned()
+                .unwrap()
+        };
+        let mut library = HashMap::from([("custom:1".to_string(), record(&there))]);
+        assert_eq!(lost(&library, "Some Game"), None);
+        library.insert("custom:1".into(), record(&folder.0.join("gone.exe")));
+        assert_eq!(lost(&library, "some game").as_deref(), Some("custom:1"));
+        assert_eq!(lost(&library, "Another"), None);
     }
 }

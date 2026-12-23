@@ -414,9 +414,10 @@ pub fn search_and_bind_installed_executable(
     let Some(download) = layout::get(db, &key) else {
         return false;
     };
-    let Some(known) = executables::for_game(shop, object_id) else {
+    let known = executables::for_game(shop, object_id);
+    if known.is_none() && api.is_online() {
         return false;
-    };
+    }
     let game = db.get_in::<Value>(keys::GAMES, &key).unwrap_or_default();
     let title = game
         .get("title")
@@ -430,13 +431,18 @@ pub fn search_and_bind_installed_executable(
     );
     let mut matches: Vec<String> = Vec::new();
     for folder in folders {
-        if let Some(found) = executables::find_in_unknown_folder(
-            &folder,
-            &known,
-            title,
-            Scope::Installation,
-            Some(INSTALLED_EXECUTABLE_MAX_DEPTH),
-        ) {
+        let found = match &known {
+            Some(known) => executables::find_in_unknown_folder(
+                &folder,
+                known,
+                title,
+                Scope::Installation,
+                Some(INSTALLED_EXECUTABLE_MAX_DEPTH),
+            ),
+            // no list of programs: the game's own name decides
+            None => hydra_core::local_games::named_program(&folder, title),
+        };
+        if let Some(found) = found {
             let found = found.to_string_lossy().into_owned();
             if !matches.contains(&found) {
                 matches.push(found);

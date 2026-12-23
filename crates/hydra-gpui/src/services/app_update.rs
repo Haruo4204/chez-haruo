@@ -139,7 +139,8 @@ pub fn install_on_start(args: &[String]) -> bool {
     let Some(dir) = UPDATER_DIR.get() else {
         return false;
     };
-    if super::pr_builds::running().is_some()
+    if !hydra_core::config::ONLINE_SERVICES
+        || super::pr_builds::running().is_some()
         || hydra_core::test_mode::block("update install on start")
     {
         return false;
@@ -383,6 +384,9 @@ fn recheck_pending() {
 /// The check for updates: the feed, then (when this copy can
 /// install itself) the download and staging.
 pub fn check(_cx: &mut App) {
+    if !hydra_core::config::ONLINE_SERVICES {
+        return;
+    }
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(e) => {

@@ -97,7 +97,10 @@ fn has_active_subscription(api: &HydraApi) -> bool {
 /// Whether GET /features (10s) lists multi-part hoster downloads; off on any
 /// error.
 pub async fn multipart_enabled(ctx: &Context) -> bool {
-    let Some(api) = ctx.api.clone() else {
+    if !hydra_core::config::ONLINE_SERVICES {
+        return true;
+    }
+    let Some(api) = ctx.api.clone().filter(|api| api.is_online()) else {
         return false;
     };
     tokio::task::spawn_blocking(move || {

@@ -94,7 +94,16 @@ pub fn fetch(url: &str, etag: Option<&str>, path: &Path) -> Result<Fetched, Fetc
         Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(FETCH_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let secure = attempt.previous().last().is_some_and(|url| url.scheme() == "https");
+                if attempt.previous().len() > MAX_REDIRECTS {
+                    attempt.error("too many redirects")
+                } else if secure && attempt.url().scheme() != "https" {
+                    attempt.error("the address leads to an unprotected one")
+                } else {
+                    attempt.follow()
+                }
+            }))
             .user_agent(USER_AGENT)
             .build()
             .ok()

@@ -295,7 +295,10 @@ impl Manager {
             core.preparing = false;
         }
         log_url(&options.url);
-        let options = options.to_http(text(download, "uri").map(str::to_string));
+        let mut options = options.to_http(text(download, "uri").map(str::to_string));
+        // TorBox finds its files by their own names
+        options.new_file = text(download, "folderName").is_none()
+            && downloader_of(download) != Some(Downloader::TorBox);
         let (this, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
             if let Err(error) = http.start(options).await {
@@ -490,9 +493,10 @@ impl Manager {
             let name = first_filename
                 .clone()
                 .ok_or_else(|| DlError::msg("The first download part has no file name."))?;
-            root = Some(sanitize_filename(&debrid::files::multipart_folder_name(
-                &name,
-            )));
+            root = Some(crate::filename::unused(
+                Path::new(text(download, "downloadPath").unwrap_or_default()),
+                &sanitize_filename(&debrid::files::multipart_folder_name(&name)),
+            ));
         }
         let root = root.unwrap_or_default();
         let mut entries: Vec<Entry> = parts

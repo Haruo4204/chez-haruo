@@ -2,10 +2,13 @@
 //! `hydralauncher://` link, `--hidden`) to the running app over a local
 //! socket and exits.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
 use interprocess::local_socket::{GenericNamespaced, ListenerOptions, Stream, prelude::*};
+
+/// The most a second launch may send (bytes).
+const MAX_ARGUMENTS: u64 = 64 * 1024;
 
 /// The socket name for a data folder, so test instances on other folders
 /// (HYDRA_USER_DATA) run side by side.
@@ -27,7 +30,7 @@ pub enum Lock {
 pub fn acquire(
     user_data: &Path,
     args: &[String],
-    on_args: impl Fn(Vec<String>) + Send + 'static,
+    on_args: impl Fn(Vec<String>) + Send + Sync + 'static,
 ) -> Lock {
     // The X11 retry after a Wayland failure runs while the failed process
     // (which holds the lock) waits for it: it is the one instance.
@@ -56,6 +59,7 @@ pub fn acquire(
         let _ = stream.flush();
         return Lock::Forwarded;
     }
+    let on_args = std::sync::Arc::new(on_args);
     let listener = match ListenerOptions::new().name(ns_name).create_sync() {
         Ok(listener) => listener,
         Err(error) => {
@@ -67,12 +71,20 @@ pub fn acquire(
         .name("single-instance".into())
         .spawn(move || {
             for stream in listener.incoming().filter_map(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(stream).read_line(&mut line).is_ok()
-                    && let Ok(args) = serde_json::from_str::<Vec<String>>(line.trim())
-                {
-                    on_args(args);
-                }
+                // read apart, so a program that connects and says nothing
+                // doesn't block the next one
+                let on_args = on_args.clone();
+                let _ = std::thread::Builder::new()
+                    .name("single-instance: read".into())
+                    .spawn(move || {
+                        let mut line = String::new();
+                        let stream = stream.take(MAX_ARGUMENTS);
+                        if BufReader::new(stream).read_line(&mut line).is_ok()
+                            && let Ok(args) = serde_json::from_str::<Vec<String>>(line.trim())
+                        {
+                            on_args(args);
+                        }
+                    });
             }
         })
         .ok();

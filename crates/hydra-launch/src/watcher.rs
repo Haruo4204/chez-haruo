@@ -22,6 +22,18 @@ pub const INTERVAL_MS: u64 = 2_000;
 /// Ticks between playtime uploads: 3 minutes.
 const TICKS_TO_UPDATE_API: u64 = 3 * 60 * 1000 / INTERVAL_MS;
 
+/// The longest gap between two ticks that counts as play: they come every two
+/// seconds, so a longer one is the PC asleep.
+const LONGEST_TICK: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The play time in a gap between two ticks (ms).
+fn counted(gap: std::time::Duration) -> f64 {
+    if gap > LONGEST_TICK {
+        return 0.0;
+    }
+    gap.as_millis() as f64
+}
+
 /// A running game's playtime session.
 #[derive(Clone, Copy, Debug)]
 struct Session {
@@ -188,7 +200,11 @@ impl Watcher {
             .spawn(move || {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(INTERVAL_MS));
-                    this.watch();
+                    // one bad pass must not end the count of hours
+                    let pass = std::panic::AssertUnwindSafe(|| this.watch());
+                    if std::panic::catch_unwind(pass).is_err() {
+                        log::error!("[ProcessWatcher] a pass failed");
+                    }
                     hydra_core::achievement_wake::set_running(this.session_keys());
                 }
             })
@@ -559,7 +575,7 @@ impl Watcher {
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let s = *sessions.get(key)?;
         let local = if s.count_hydra_playtime {
-            now.duration_since(s.last_tick).as_millis() as f64
+            counted(now.duration_since(s.last_tick))
         } else {
             0.0
         };
@@ -944,5 +960,17 @@ pub fn track_playtime_in(
         library_actions::with_hydra_claim(&key, task)
     } else {
         task()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_sleeping_pc_isnt_play_time() {
+        assert_eq!(counted(Duration::from_secs(2)), 2000.0);
+        assert_eq!(counted(Duration::from_secs(8 * 3600)), 0.0);
     }
 }

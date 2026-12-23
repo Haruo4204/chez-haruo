@@ -21,6 +21,8 @@ pub(crate) struct NetworkState {
     grace: Option<u64>,
     next_grace: u64,
     last_reconnect: Option<Instant>,
+    /// The download stopped for lack of a network: it goes on with it.
+    stopped: Option<String>,
 }
 
 impl Default for NetworkState {
@@ -30,6 +32,7 @@ impl Default for NetworkState {
             grace: None,
             next_grace: 0,
             last_reconnect: None,
+            stopped: None,
         }
     }
 }
@@ -81,6 +84,17 @@ impl NetworkState {
         Step::Reconnect
     }
 
+    /// The stopped download, once the network is back and nothing else runs.
+    fn take_stopped(&mut self, online: bool, active: bool) -> Option<String> {
+        if active {
+            self.stopped = None;
+        }
+        if !online {
+            return None;
+        }
+        self.stopped.take()
+    }
+
     /// The grace window `n` ran out: true when the download should stop.
     fn on_grace_end(&mut self, n: u64, reconnecting: bool) -> bool {
         if self.grace != Some(n) {
@@ -128,9 +142,14 @@ impl Manager {
 
     pub fn on_network_status_changed(self: &Arc<Self>, online: bool) {
         let transfer = self.active_transfer();
-        let step = self
-            .network()
-            .on_change(online, transfer.is_some(), Instant::now());
+        let (step, stopped) = {
+            let mut network = self.network();
+            let step = network.on_change(online, transfer.is_some(), Instant::now());
+            (step, network.take_stopped(online, transfer.is_some()))
+        };
+        if let Some(id) = stopped {
+            self.go_on(id);
+        }
         match (step, transfer) {
             (Step::Offline(grace), Some(transfer)) => {
                 transfer.set_reconnecting(true);
@@ -174,7 +193,37 @@ impl Manager {
             "[DownloadOrchestrator] No connection after the grace window; pausing the download"
         );
         self.pause_download(download, "paused", false);
+        self.stopped_for_network(&id);
         self.emit(super::Event::Updated);
+    }
+
+    /// Remembers a download the network stopped, for when it is back.
+    pub(crate) fn stopped_for_network(&self, id: &str) {
+        self.network().stopped = Some(id.to_string());
+    }
+
+    /// The user paused or removed it: it stays that way.
+    pub(crate) fn forget_stopped(&self, id: &str) {
+        let mut network = self.network();
+        if network.stopped.as_deref() == Some(id) {
+            network.stopped = None;
+        }
+    }
+
+    /// Resumes what the network had stopped.
+    fn go_on(self: &Arc<Self>, id: String) {
+        let paused = layout::get(&self.db, &id).is_some_and(|d| layout::status(&d) == "paused");
+        let Some((shop, object_id)) = id.split_once(':').filter(|_| paused) else {
+            return;
+        };
+        let (this, shop, object_id) = (self.clone(), shop.to_string(), object_id.to_string());
+        let _ = std::thread::Builder::new()
+            .name("download-back-online".into())
+            .spawn(move || {
+                log::info!("[DownloadOrchestrator] Connection available; resuming {shop}:{object_id}");
+                this.resume(&shop, &object_id, "queueIfActive", None);
+                this.emit(super::Event::Updated);
+            });
     }
 
     /// Whether the network is online.
@@ -185,5 +234,31 @@ impl Manager {
     /// Clears the grace window (quitting).
     pub(crate) fn clear_reconnect_grace(&self) {
         self.network().clear_grace();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_the_network_stopped_goes_on_with_it() {
+        let mut network = NetworkState::default();
+        let now = Instant::now();
+        assert_eq!(network.on_change(false, true, now), Step::Offline(Some(1)));
+        assert!(network.on_grace_end(1, true));
+        network.stopped = Some("steam:1".into());
+        assert_eq!(network.take_stopped(false, false), None);
+        assert_eq!(network.take_stopped(true, false).as_deref(), Some("steam:1"));
+        assert_eq!(network.take_stopped(true, false), None);
+    }
+
+    #[test]
+    fn a_short_drop_reconnects_in_place() {
+        let mut network = NetworkState::default();
+        let now = Instant::now();
+        network.on_change(false, true, now);
+        assert_eq!(network.on_change(true, true, now), Step::Reconnect);
+        assert!(!network.on_grace_end(1, true));
     }
 }

@@ -384,6 +384,8 @@
     "pagination": "Pagination"
   },
   "game_details": {
+    "launch_failed_title": "The game didn't start",
+    "launch_failed_description": "Windows refused to run it, or you answered No to its question.",
     "open_download_options": "Open download options",
     "download_options_zero": "No download option",
     "download_options_one": "{{count}} download option",
@@ -1380,6 +1382,8 @@
     "loading": "Loading…"
   },
   "downloads": {
+    "failed_title": "{{title}} stopped downloading",
+    "failed_without_reason": "The link didn't answer as expected. Try again, or choose another source.",
     "eta_very_long": "in a really long time",
     "waiting_for_seeds": "Waiting for seeds…",
     "reconnecting": "Reconnecting…",

@@ -540,7 +540,8 @@ impl Manager {
                 self.emit(Event::Updated);
                 return Ok(());
             };
-            if hold && self.should_hold_queued(&next) {
+            // without a network each start would fail in turn
+            if hold && (!self.is_online() || self.should_hold_queued(&next)) {
                 return Ok(());
             }
             self.release_disk_hold();
@@ -913,6 +914,7 @@ impl Manager {
         let Some(download) = layout::get(&self.db, &id) else {
             return false;
         };
+        self.forget_stopped(&id);
         self.pause_download(download, "paused", true);
         if !self.has_active_download() {
             self.core().advance_pending = false;
@@ -1052,6 +1054,7 @@ impl Manager {
     pub fn cancel_by_id(self: &Arc<Self>, shop: &str, object_id: &str) -> bool {
         let id = format!("{shop}:{object_id}");
         self.interrupt_preparation(&id);
+        self.forget_stopped(&id);
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
         let Some(download) = layout::get(&self.db, &id) else {
             return false;
@@ -1111,10 +1114,12 @@ impl Manager {
         let test_run = hydra_core::test_mode::skip("download resume, seeding");
         let downloads = layout::all(&self.db);
         let mut interrupted: Option<String> = None;
+        let mut extracting: Vec<String> = Vec::new();
         for download in &downloads {
             let mut next = download.clone();
             if next.get("extracting").and_then(Value::as_bool) == Some(true) {
                 next.insert("extracting".into(), json!(false));
+                extracting.push(layout::id(&next));
             }
             if next.get("pinnedToHero").and_then(Value::as_bool) == Some(true) {
                 next.insert("pinnedToHero".into(), json!(false));
@@ -1140,6 +1145,10 @@ impl Manager {
         // the torrents that were seeding seed again
         if !test_run {
             self.resume_startup_seeds();
+            // the app closed while these were unpacked
+            for id in extracting {
+                self.extract(&id);
+            }
         }
         let downloads = layout::all(&self.db);
         let state = layout::sync(&self.db, &downloads);
@@ -1167,6 +1176,8 @@ impl Manager {
             Err(_) if downloader_of(&download) != Some(Downloader::Epic) => {
                 layout::put(&self.db, &download);
                 layout::save(&self.db, state);
+                // started without a network: it goes on once there is one
+                self.stopped_for_network(&layout::id(&download));
             }
             Err(_) => {}
         }

@@ -53,7 +53,23 @@ impl Location {
     /// The page this location mounts.
     pub fn route(&self) -> RouteName {
         let mut parts = self.pathname.trim_start_matches('/').split('/');
-        match parts.next().unwrap_or("") {
+        let name = parts.next().unwrap_or("");
+        // Hydra's own pages have nothing to show without its servers
+        if !hydra_core::config::ONLINE_SERVICES
+            && matches!(
+                name,
+                "catalogue"
+                    | "profile"
+                    | "achievements"
+                    | "notifications"
+                    | "shop"
+                    | "leaderboards"
+                    | "home"
+            )
+        {
+            return RouteName::Library;
+        }
+        match name {
             "catalogue" => RouteName::Catalogue,
             "library" => RouteName::Library,
             "discover" => RouteName::Discover,
