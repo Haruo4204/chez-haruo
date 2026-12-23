@@ -25,7 +25,6 @@ mod cloud_save;
 mod components;
 mod custom_theme;
 mod data;
-mod emulation_saves;
 mod frames;
 mod friends_window;
 mod frost;
@@ -43,13 +42,13 @@ mod hydra_cloud_page;
 mod images;
 mod library;
 mod library_modals;
+mod markdown;
 mod nav;
 mod overlay;
 mod pace;
 mod pages;
 mod palette;
 mod recap_takeover;
-mod retroachievements_window;
 mod screenshot_ui;
 mod screenshots;
 mod scroll;
@@ -373,7 +372,6 @@ fn main() {
             cloud_save::install(cx);
             hydra_cloud::install(cx);
             cloud_gift::install(cx);
-            emulation_saves::install(cx);
             components::content_report::install(cx);
             whats_new::install(cx);
             recap_takeover::install(cx);
@@ -398,18 +396,6 @@ fn main() {
             services::cloud_saves::init();
             services::achievement_export::init();
             services::save_stats::init();
-            services::classics::install(cx);
-            services::classics_scan::install(cx);
-            // the emulators' RetroAchievements credentials, synced at startup
-            ui_thread::invoke(|_| {
-                let db = app::db();
-                std::thread::spawn(move || {
-                    hydra_emulators::ra_credentials::sync(
-                        &db,
-                        hydra_emulators::ra_credentials::Only::All,
-                    )
-                });
-            });
             services::collections::install(cx);
             services::game_menu::init(cx);
             services::features::load(cx);
@@ -421,7 +407,6 @@ fn main() {
             components::leaderboard_notification::dev_hook(cx);
             services::decky::install(cx);
             services::realtime::init(cx);
-            pages::recompilation::install(cx);
             services::notifications::refresh_count(cx);
             // the update check (the sidebar's update card)
             services::app_update::init(cx);
@@ -443,12 +428,10 @@ fn main() {
             cx.bind_keys(chat_window::window_key_bindings());
             cx.bind_keys(components::prompt::key_bindings());
             cx.bind_keys(search::key_bindings());
-            cx.bind_keys(emulation_saves::key_bindings());
             cx.bind_keys(components::content_report::key_bindings());
             cx.bind_keys(whats_new::key_bindings());
             cx.bind_keys(recap_takeover::key_bindings());
             cx.bind_keys(components::feedback_modal::key_bindings());
-            cx.bind_keys(retroachievements_window::key_bindings());
             cx.bind_keys(pages::settings::replacement::key_bindings());
             // Tab / Shift+Tab walk the tab stops
             cx.bind_keys(components::focus::key_bindings());
@@ -615,8 +598,6 @@ fn main() {
             if std::env::var_os("HYDRA_DEV_GAME_LAUNCHER").is_some() {
                 cx.defer(game_launcher::dev_open);
             }
-            // HYDRA_DEV_RA_WINDOW=<s>: the RetroAchievements window after <s>
-            retroachievements_window::dev_hook(cx);
             // HYDRA_DEV_EPIC_WINDOW=1: the Epic sign-in window on its own
             if std::env::var_os("HYDRA_DEV_EPIC_WINDOW").is_some() {
                 cx.defer(services::epic_auth_window::dev_open);
@@ -758,7 +739,6 @@ fn main() {
     // before quitting: pause the active download, close the playtime sessions
     services::quit::mark_exiting();
     services::quit::before_quit();
-    pages::recompilation::shutdown();
     app::shutdown();
     services::quit::will_quit();
     // the staged update installs on quit, last

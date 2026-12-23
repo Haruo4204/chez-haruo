@@ -468,66 +468,6 @@ pub fn resolve_media_key(key: &str) -> &str {
     }
 }
 
-/// A controller's Y: closes an open quality menu, else opens it with the
-/// focus on the selected option; false when there is nothing to choose.
-pub fn toggle_quality_menu(parts: Parts) -> bool {
-    let chrome = parts.chrome;
-    if chrome.quality_open {
-        chrome.quality_open = false;
-        return true;
-    }
-    let Some(player) = parts.player else {
-        return false;
-    };
-    let options = quality_options(player);
-    if options.is_empty() {
-        return false;
-    }
-    chrome.quality_focus = Some(options.iter().position(|o| o.2).unwrap_or(0));
-    chrome.quality_open = true;
-    chrome.quality_in.jump(0.0);
-    chrome.quality_in.set(1.0, Instant::now());
-    true
-}
-
-pub fn quality_menu_open(chrome: &Chrome) -> bool {
-    chrome.quality_open
-}
-
-/// Moves the menu's focus by `delta`, clamped to the options.
-pub fn move_quality_focus(parts: Parts, delta: isize) {
-    let Some(player) = parts.player else { return };
-    let count = quality_options(player).len();
-    if count == 0 {
-        return;
-    }
-    let current = parts.chrome.quality_focus.unwrap_or(0) as isize;
-    parts.chrome.quality_focus = Some((current + delta).clamp(0, count as isize - 1) as usize);
-}
-
-/// Picks the focused option (the menu closes, as a click on it does).
-pub fn select_focused_quality(parts: Parts) {
-    let Some(player) = parts.player else { return };
-    let options = quality_options(player);
-    let Some((pick, _, _)) = parts.chrome.quality_focus.and_then(|i| options.get(i)) else {
-        return;
-    };
-    match *pick {
-        Pick::Level(height) => player.set_quality(height),
-        Pick::Source(index) => player.select_source(index),
-    }
-    parts.chrome.quality_open = false;
-}
-
-/// [`dismiss_menu`] for any host.
-pub fn dismiss_quality(chrome: &mut Chrome) -> bool {
-    if !chrome.quality_open {
-        return false;
-    }
-    chrome.quality_open = false;
-    true
-}
-
 /// Escape closes an open quality menu before anything else.
 pub fn dismiss_menu(page: &mut GamePage) -> bool {
     if !page.chrome.quality_open {
@@ -754,7 +694,7 @@ pub fn render_parts<H: Host>(
                         .items_center()
                         .justify_center()
                         .on_hover(cx.listener(|host: &mut H, h: &bool, _, cx| {
-                            let mut page = host.parts();
+                            let page = host.parts();
                             page.chrome
                                 .big_play_hover
                                 .set(if *h { 1.0 } else { 0.0 }, Instant::now());
@@ -1047,14 +987,14 @@ pub fn render_parts<H: Host>(
             .w_full()
             .cursor_pointer()
             .on_hover(cx.listener(|host: &mut H, h: &bool, _, cx| {
-                let mut page = host.parts();
+                let page = host.parts();
                 if !*h {
                     page.chrome.hover_ratio = None;
                 }
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|host: &mut H, ev: &MouseMoveEvent, _, cx| {
-                let mut page = host.parts();
+                let page = host.parts();
                 page.chrome.hover_ratio = Some(ratio_at(page.chrome.progress.get(), ev.position.x));
                 page.chrome.wake();
                 cx.notify();
@@ -1062,7 +1002,7 @@ pub fn render_parts<H: Host>(
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|host: &mut H, ev: &MouseDownEvent, _, cx| {
-                    let mut page = host.parts();
+                    let page = host.parts();
                     cx.stop_propagation();
                     page.chrome.scrubbing = true;
                     page.chrome.scrub_ratio = ratio_at(page.chrome.progress.get(), ev.position.x);
@@ -1136,7 +1076,7 @@ pub fn render_parts<H: Host>(
             .flex()
             .items_center()
             .on_hover(cx.listener(|host: &mut H, h: &bool, _, cx| {
-                let mut page = host.parts();
+                let page = host.parts();
                 page.chrome.volume_hover = *h;
                 cx.notify();
             }))
@@ -1362,7 +1302,7 @@ pub fn render_parts<H: Host>(
             // chrome, which hides after 0.5s in fullscreen: a press on the
             // gear after a pause would hit the video instead)
             .on_hover(cx.listener(|host: &mut H, h: &bool, _, cx| {
-                let mut page = host.parts();
+                let page = host.parts();
                 page.chrome.over_controls = *h;
                 page.chrome.wake();
                 host.controls_hovered(*h, Instant::now());
@@ -1481,7 +1421,7 @@ pub fn render_parts<H: Host>(
                 ])
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|host: &mut H, _, _, cx| {
-                    let mut page = host.parts();
+                    let page = host.parts();
                     page.chrome.quality_open = false;
                     cx.notify();
                 }))

@@ -13,7 +13,7 @@ fn tables() -> &'static Value {
     TABLES.get_or_init(|| serde_json::from_str(DATA).unwrap_or_default())
 }
 
-fn render(language: &str, token: &str, count: i64, suffix: Option<i32>) -> String {
+fn render(token: &str, count: i64, suffix: Option<i32>) -> String {
     let locale = &tables()["locales"]["enUS"];
     let table = match suffix {
         Some(c) if c > 0 => &locale["future"],
@@ -74,7 +74,7 @@ fn difference_in_months(left: i64, right: i64) -> i64 {
 }
 
 /// `formatDistance(date, baseDate, { addSuffix })` with the language's date-fns locale.
-pub fn format_distance(language: &str, date_ms: i64, base_ms: i64, add_suffix: bool) -> String {
+pub fn format_distance(date_ms: i64, base_ms: i64, add_suffix: bool) -> String {
     let comparison = (date_ms - base_ms).signum() as i32;
     let (later, earlier) = if comparison > 0 {
         (date_ms, base_ms)
@@ -86,7 +86,7 @@ pub fn format_distance(language: &str, date_ms: i64, base_ms: i64, add_suffix: b
         (tz_offset_minutes(&local(later)) - tz_offset_minutes(&local(earlier))) * 60;
     let minutes = ((seconds - offset_seconds) as f64 / 60.0).round() as i64;
     let suffix = add_suffix.then_some(comparison);
-    let say = |token: &str, count: i64| render(language, token, count, suffix);
+    let say = |token: &str, count: i64| render(token, count, suffix);
 
     const MINUTES_IN_DAY: i64 = 1440;
     const MINUTES_IN_ALMOST_TWO_DAYS: i64 = 2520;
@@ -169,133 +169,13 @@ pub fn format_pattern(date_ms: i64, pattern: &str) -> String {
     out
 }
 
-/// date-fns `MMM` (formatting context) in the language's date-fns locale.
-const MONTHS_SHORT: &[(&str, [&str; 12])] = &[
-    (
-        "pt",
-        [
-            "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
-        ],
-    ),
-    (
-        "es",
-        [
-            "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
-        ],
-    ),
-    (
-        "fr",
-        [
-            "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.",
-            "nov.", "déc.",
-        ],
-    ),
-    (
-        "hu",
-        [
-            "jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.", "aug.", "szept.", "okt.",
-            "nov.", "dec.",
-        ],
-    ),
-    (
-        "pl",
-        [
-            "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
-        ],
-    ),
-    (
-        "tr",
-        [
-            "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara",
-        ],
-    ),
-    (
-        "ru",
-        [
-            "янв.",
-            "фев.",
-            "мар.",
-            "апр.",
-            "мая",
-            "июн.",
-            "июл.",
-            "авг.",
-            "сент.",
-            "окт.",
-            "нояб.",
-            "дек.",
-        ],
-    ),
-    (
-        "it",
-        [
-            "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
-        ],
-    ),
-    (
-        "be",
-        [
-            "студз.",
-            "лют.",
-            "сак.",
-            "крас.",
-            "мая",
-            "чэрв.",
-            "ліп.",
-            "жн.",
-            "вер.",
-            "кастр.",
-            "ліст.",
-            "снеж.",
-        ],
-    ),
-    (
-        "zh",
-        [
-            "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
-        ],
-    ),
-    (
-        "da",
-        [
-            "jan.", "feb.", "mar.", "apr.", "maj", "jun.", "jul.", "aug.", "sep.", "okt.", "nov.",
-            "dec.",
-        ],
-    ),
-    (
-        "el",
-        [
-            "Ιαν", "Φεβ", "Μαρ", "Απρ", "Μαΐ", "Ιουν", "Ιουλ", "Αυγ", "Σεπ", "Οκτ", "Νοε", "Δεκ",
-        ],
-    ),
-    (
-        "vi",
-        [
-            "thg 1", "thg 2", "thg 3", "thg 4", "thg 5", "thg 6", "thg 7", "thg 8", "thg 9",
-            "thg 10", "thg 11", "thg 12",
-        ],
-    ),
-    (
-        "ja",
-        [
-            "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
-        ],
-    ),
-    (
-        "sl",
-        [
-            "jan.", "feb.", "mar.", "apr.", "maj", "jun.", "jul.", "avg.", "sep.", "okt.", "nov.",
-            "dec.",
-        ],
-    ),
-];
 const MONTHS_SHORT_EN: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
 /// A "YYYY-MM-DD" release date as `format(date, "MMM d, yyyy", { locale })`;
 /// anything else is kept as is.
-pub fn format_release_date(language: &str, raw: &str) -> String {
+pub fn format_release_date(raw: &str) -> String {
     let b = raw.as_bytes();
     let iso = b.len() == 10
         && b[4] == b'-'
@@ -317,12 +197,7 @@ pub fn format_release_date(language: &str, raw: &str) -> String {
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return raw.to_string();
     }
-    let months = MONTHS_SHORT
-        .iter()
-        .find(|(p, _)| language.starts_with(p))
-        .map(|(_, m)| m)
-        .unwrap_or(&MONTHS_SHORT_EN);
-    format!("{} {day}, {year}", months[month - 1])
+    format!("{} {day}, {year}", MONTHS_SHORT_EN[month - 1])
 }
 
 /// A date and time: "MM-dd-yyyy - hh:mm a" in English, else

@@ -520,7 +520,7 @@ impl Worker {
             .spawn(move || {
                 loop {
                     worker.wait_for_run();
-                    // a Big Picture test run uploads no souvenir (the
+                    // a test run uploads no souvenir (the
                     // records stay for the next normal run)
                     if crate::test_mode::skip("souvenir uploads (presigned URL, PUT achievements)")
                     {

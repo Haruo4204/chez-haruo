@@ -124,16 +124,14 @@ pub trait CloudSaveActions {
     }
 
     /// The missing-executable card: close the cloud modals and open game
-    /// options on Locations ("general" for emulator games).
+    /// options on Locations.
     fn select_executable(&self) {
-        // emulator games pick their ROM or discs in the general category
-        let emulator = with(|s| s.panel.missing_media != MissingMedia::Executable).unwrap_or(false);
         close_all_modals_now();
         if let Some((shop, object_id)) = current_game() {
             crate::game::request_modal(
                 &shop,
                 &object_id,
-                crate::game::PageModal::Options(if emulator { "general" } else { "locations" }),
+                crate::game::PageModal::Options("locations"),
             );
         }
     }
@@ -227,15 +225,6 @@ fn todo(action: &str) {
 
 // ---- the state the backend sets ----------------------------------------------
 
-/// What a game without media asks for (cloud_save_v2_{executable,rom,disc}_required_*).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MissingMedia {
-    #[default]
-    Executable,
-    Rom,
-    Disc,
-}
-
 /// The cloud save state for the widget and the panel.
 #[derive(Clone, Debug, Default)]
 pub struct PanelState {
@@ -243,9 +232,8 @@ pub struct PanelState {
     pub widget_visible: bool,
     /// The cloud save access is "open" (no sign-in or paywall first).
     pub can_use_cloud_saves: bool,
-    /// The game's executable (or ROM, or disc) is set.
+    /// The game's executable is set.
     pub has_executable: bool,
-    pub missing_media: MissingMedia,
     pub overview: Option<Overview>,
     /// The overview is refreshing.
     pub loading: bool,
@@ -262,18 +250,6 @@ pub struct PanelState {
     /// The modal was opened by a blocked launch (its warning shows while the
     /// state is a conflict)
     pub launch_conflict_warning: bool,
-    /// RetroArch's executable status: checking | ready | missing | invalid | error
-    pub retroarch_status: Option<&'static str>,
-    /// The game's disc-based emulator ("rpcs3"), whose cards the panel shows
-    pub disc_provider: Option<&'static str>,
-    /// The disc-based emulator's save location: checking | error | a save
-    /// location status
-    pub emulator_config_status: Option<&'static str>,
-    /// The disc identity status
-    pub disc_status: Option<hydra_cloud_save::emulator_disc_identity::DiscIdentityStatus>,
-    /// The overview failed with the provider's
-    /// `cloud_save_<provider>_save_wrong_game`
-    pub disc_identity_error: bool,
 }
 
 /// The file browser's details.
@@ -307,8 +283,6 @@ pub(super) enum Layer {
     Files,
     Approval,
     Confirm,
-    /// The RetroArch battery pickers (emulator.rs).
-    Battery,
 }
 
 pub(super) struct Trees {
@@ -322,7 +296,7 @@ pub(super) struct Ui {
     pub(super) game: Option<(String, String)>,
     /// The modals' open / close progress: the panel, the file browser, the
     /// approval and the confirmation, stacked in that order.
-    pub(super) layers: [Option<ModalAnim>; 5],
+    pub(super) layers: [Option<ModalAnim>; 4],
     pub(super) panel: PanelState,
     pub(super) browser: FileBrowserState,
     pub(super) approval: ApprovalState,
@@ -427,7 +401,7 @@ pub fn init() {
         *s.borrow_mut() = Some(Ui {
             actions: Rc::new(StubActions),
             game: None,
-            layers: [None, None, None, None, None],
+            layers: [None, None, None, None],
             panel: PanelState::default(),
             browser: FileBrowserState::default(),
             approval: ApprovalState::default(),
@@ -785,9 +759,8 @@ pub fn close_conflict_confirmation() {
 /// Unmount everything at once (no exit animation), when the page or game
 /// changes.
 pub(super) fn close_all_modals_now() {
-    super::destinations::reset();
     with(|s| {
-        s.layers = [None, None, None, None, None];
+        s.layers = [None, None, None, None];
         s.confirm = None;
         s.approval = ApprovalState::default();
         s.panel.launch_conflict_warning = false;
@@ -812,7 +785,6 @@ fn index(layer: Layer) -> usize {
         Layer::Files => 1,
         Layer::Approval => 2,
         Layer::Confirm => 3,
-        Layer::Battery => 4,
     }
 }
 
@@ -999,13 +971,6 @@ pub mod mock {
     //!   `launch-conflict` (the conflict opened from a blocked launch),
     //!   `signed-out` (the widget without access), `progress` (a simulated
     //!   sync running in a loop)
-    //! - the emulators' setup cards: `missing-disc`, `retroarch-config`,
-    //!   `rpcs3-config`, `rpcs3-identity`, and shadPS4's
-    //!   `shadps4-missing-disc`, `shadps4-config[:<status>]` (a save location
-    //!   status or `error`; default `missing`) and `shadps4-identity[:<status>]`
-    //!   (a disc identity status, or `remote` for a cloud snapshot of another
-    //!   game, or `missing-error` for no disc and a failed overview; default
-    //!   `unverified`)
     //!
     //! `HYDRA_CLOUD_SAVE_MOCK_FILES=local|conflict|empty|many|loading|error|refresh-error`
     //! picks the file browser's details (default: `conflict` for the
@@ -1151,97 +1116,6 @@ pub mod mock {
             }
             "missing-executable" => {
                 p.has_executable = false;
-            }
-            // the emulators' setup cards
-            "missing-disc" => {
-                p.has_executable = false;
-                p.disc_provider = Some("rpcs3");
-                p.missing_media = MissingMedia::Disc;
-            }
-            "retroarch-config" => {
-                p.missing_media = MissingMedia::Rom;
-                p.retroarch_status = Some("invalid");
-                p.overview = o(CloudSaveState::Synced, SyncAction::None);
-            }
-            "rpcs3-config" => {
-                p.disc_provider = Some("rpcs3");
-                p.missing_media = MissingMedia::Disc;
-                p.emulator_config_status = Some("ambiguous");
-                p.overview = o(CloudSaveState::Synced, SyncAction::None);
-            }
-            "rpcs3-identity" => {
-                p.disc_provider = Some("rpcs3");
-                p.missing_media = MissingMedia::Disc;
-                p.emulator_config_status = Some("ready");
-                p.disc_status = Some(
-                    hydra_cloud_save::emulator_disc_identity::DiscIdentityStatus {
-                        status: "mismatch",
-                        path: Some("D:/PS3/Demon's Souls (USA).iso".into()),
-                        title_id: Some("BLES00932".into()),
-                    },
-                );
-                p.overview = o(CloudSaveState::Synced, SyncAction::None);
-            }
-            "shadps4-missing-disc" => {
-                p.has_executable = false;
-                p.disc_provider = Some("shadps4");
-                p.missing_media = MissingMedia::Disc;
-            }
-            config if config.starts_with("shadps4-config") => {
-                let status = match config.split_once(':').map(|(_, s)| s) {
-                    Some("not-configured") => "not-configured",
-                    Some("ambiguous") => "ambiguous",
-                    Some("invalid-selection") => "invalid-selection",
-                    Some("error") => "error",
-                    Some("checking") => "checking",
-                    _ => "missing",
-                };
-                p.disc_provider = Some("shadps4");
-                p.missing_media = MissingMedia::Disc;
-                p.emulator_config_status = Some(status);
-                p.overview = o(CloudSaveState::Synced, SyncAction::None);
-            }
-            identity if identity.starts_with("shadps4-identity") => {
-                let status = identity.split_once(':').map(|(_, s)| s);
-                p.disc_provider = Some("shadps4");
-                p.missing_media = MissingMedia::Disc;
-                p.emulator_config_status = Some("ready");
-                let path = "D:/PS4/The Last of Us Remastered/CUSA00552".to_string();
-                p.disc_status = Some(
-                    hydra_cloud_save::emulator_disc_identity::DiscIdentityStatus {
-                        status: match status {
-                            Some("mismatch") => "mismatch",
-                            Some("stale-sku") => "stale-sku",
-                            Some("catalogue-unavailable") => "catalogue-unavailable",
-                            Some("remote") => "ready",
-                            Some("missing-error") => "missing",
-                            _ => "unverified",
-                        },
-                        path: (!matches!(status, Some("catalogue-unavailable" | "missing-error")))
-                            .then_some(path),
-                        title_id: matches!(status, Some("mismatch" | "stale-sku"))
-                            .then(|| "CUSA00556".to_string()),
-                    },
-                );
-                if status == Some("remote") {
-                    // the overview failed with the wrong-game code: no
-                    // switch value yet, and with a ready disc the main
-                    // window keeps its load error
-                    p.disc_identity_error = true;
-                    p.has_error = true;
-                    p.error_key = Some("cloud_save_v2_load_error".into());
-                    p.automatic_sync = None;
-                    p.overview = None;
-                } else if status == Some("missing-error") {
-                    // no disc, and the overview failed: the main window
-                    // keeps its load error, Big Picture hides it
-                    p.has_error = true;
-                    p.error_key = Some("cloud_save_v2_load_error".into());
-                    p.automatic_sync = None;
-                    p.overview = None;
-                } else {
-                    p.overview = o(CloudSaveState::Synced, SyncAction::None);
-                }
             }
             "signed-out" => {
                 p.can_use_cloud_saves = false;
@@ -1416,48 +1290,7 @@ pub mod mock {
             comparisons,
             variants: vec![],
             unresolved_remote_variant_count: 0,
-            emulator_destinations: (variant == "destinations").then(mock_destinations),
         }
-    }
-
-    /// `destinations`: a pending save folder, an unavailable state folder
-    /// and a bound one.
-    pub(in super::super) fn mock_destinations()
-    -> Vec<hydra_cloud_save::emulator_destination::Destination> {
-        let d =
-            |raw: &str, kind: &str, hint: Option<&str>, selected: Option<&str>, status: &str| {
-                hydra_cloud_save::emulator_destination::Destination {
-                    raw_path: raw.into(),
-                    kind: kind.into(),
-                    path_hint: hint.map(Into::into),
-                    selected_path: selected.map(Into::into),
-                    file_count: 3,
-                    status: status.into(),
-                }
-            };
-        vec![
-            d(
-                "<emulator>/rpcs3/BLUS30443/00000001",
-                "save",
-                Some("C:/RPCS3/dev_hdd0/home/00000001/savedata"),
-                None,
-                "pending",
-            ),
-            d(
-                "<emulator>/rpcs3-state/BLUS30443",
-                "state",
-                None,
-                None,
-                "unavailable",
-            ),
-            d(
-                "<emulator>/rpcs3-gamedata/BLUS30443",
-                "save",
-                Some("C:/RPCS3/dev_hdd0/game"),
-                Some("C:/RPCS3/dev_hdd0/game"),
-                "bound",
-            ),
-        ]
     }
 
     fn approval(variant: &str) -> CustomPathApproval {
@@ -1736,17 +1569,6 @@ pub mod mock {
                 });
             }
             "options" => open_options(),
-            "battery-local" | "battery-legacy" => {
-                open_panel_modal(false);
-                let legacy = open == "battery-legacy";
-                later(450, move || {
-                    super::super::emulator::open_mock_picker(legacy)
-                });
-            }
-            "destination" => {
-                actions.open_file_browser();
-                later(900, || super::super::destinations::open_mock());
-            }
             other => {
                 eprintln!("HYDRA_CLOUD_SAVE_MOCK_OPEN: unknown modal {other:?} (files: {files})")
             }

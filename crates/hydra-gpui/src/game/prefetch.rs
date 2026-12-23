@@ -243,32 +243,7 @@ fn run_job(job: Job) {
             .map(str::to_string)
     };
     let mut art: Vec<(String, Recipe)> = Vec::new();
-    let assets = if job.shop == "launchbox" {
-        let (details, assets) =
-            super::classics_data::fetch(Some(&job.db), Some(&job.api), &job.object_id, &job.locale);
-        let classics =
-            super::classics_data::classics(details.as_ref(), assets.as_ref(), record.as_ref());
-        if let Some(cover) = classics.cover {
-            // set_classics' cover recipe
-            art.push((cover, Recipe::MaxWidth((400.0 * job.scale).ceil() as u32)));
-        }
-        let field = |key: &str| {
-            assets
-                .as_ref()
-                .and_then(|a| a.get(key))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        };
-        steam::Assets {
-            hero: field("libraryHeroImageUrl"),
-            hero_position_y: None,
-            logo: field("logoImageUrl"),
-            cover: field("coverImageUrl"),
-            library: field("libraryImageUrl"),
-            icon: field("iconUrl"),
-        }
-    } else {
+    let assets = {
         let app_id = if job.shop == "steam" {
             job.object_id.parse::<u64>().unwrap_or(0)
         } else {

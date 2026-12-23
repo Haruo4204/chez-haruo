@@ -790,14 +790,13 @@ impl<'a> Call<'a> {
             .unwrap_or_else(|| "null".into())
     }
 
-    /// The account library pages, the Epic connection/import calls and the
-    /// PS4 PKG keys only log their shape.
+    /// The account library pages and the Epic connection/import calls only log
+    /// their shape.
     fn summarize_body(&self) -> bool {
         let path = self.path.split('?').next().unwrap_or_default();
         path.starts_with("/profile/integrations/epic")
             || path.starts_with("/profile/games/epic/")
             || (self.method == "get" && path.starts_with("/profile/games"))
-            || path == "/emulators/ps4/pkg-keys"
     }
 
     fn log_request(&self) {

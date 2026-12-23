@@ -6,9 +6,8 @@ use serde_json::Value;
 
 use crate::contract;
 use crate::ctx::Ctx;
-use crate::error::{fail, Result};
+use crate::error::{Result, fail};
 use crate::model::{GameId, RemoteSnapshotSummary, RestoreManifest, SnapshotFile, SnapshotRef};
-use crate::recompilation;
 use crate::snapshot::aggregate_hash;
 
 /// GET /profile/cloud-saves/snapshots (at most one active).
@@ -16,7 +15,10 @@ pub fn list_snapshots(ctx: &Ctx, game: &GameId) -> Result<Vec<RemoteSnapshotSumm
     ctx.assert_subscription()?;
     let value = ctx.api.get(
         "/profile/cloud-saves/snapshots",
-        &recompilation::api_game_query(&game.shop, &game.object_id),
+        &[
+            ("shop", game.shop.clone()),
+            ("objectId", game.object_id.clone()),
+        ],
         Options::default(),
     )?;
     let Value::Array(items) = value else {

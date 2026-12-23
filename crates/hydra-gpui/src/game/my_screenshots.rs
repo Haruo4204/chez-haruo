@@ -64,28 +64,6 @@ fn redraw(cx: &mut App) {
     }
 }
 
-/// Big Picture's danger zone: the same
-/// counts for the game shown there, repainted through `notify`.
-pub(crate) fn mount_for(shop: &str, object_id: &str, notify: fn(&mut App)) {
-    with(|s| s.notify = Some(notify));
-    mount_game(shop, object_id);
-}
-
-/// The counts and whether a deletion runs: (local, published, deleting).
-pub(crate) fn counts() -> (usize, usize, bool) {
-    with(|s| (s.local, s.published, s.deleting))
-}
-
-/// The deletion for Big Picture's confirmation: the same worker, the
-/// counts and the lists refreshed; `done` shows its own toasts.
-pub(crate) fn run_for(
-    deletion: Deletion,
-    done: impl FnOnce(&logic::DeletionResult, &mut App) + Send + 'static,
-    cx: &mut App,
-) {
-    run_with(deletion, Some(Box::new(done)), cx);
-}
-
 /// The API and the local screenshots for `screenshots::my_game` (on a
 /// worker).
 struct AppBridge {

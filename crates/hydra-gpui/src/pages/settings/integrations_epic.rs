@@ -488,8 +488,6 @@ pub(super) fn card(s: &super::Integrations, signed_in: bool) -> Card {
         description: None,
         profile: None,
         messages: Vec::new(),
-        hint: None,
-        note: None,
         plain: None,
         progress: None,
     };

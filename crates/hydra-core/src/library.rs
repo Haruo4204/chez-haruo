@@ -115,17 +115,10 @@ impl LibraryGame {
         .sum()
     }
     pub fn is_installed(&self) -> bool {
-        self.executable_path().is_some()
-            || self.get("installedSizeInBytes").is_some()
-            || (self.shop() == "launchbox" && self.discs_len() > 0)
+        self.executable_path().is_some() || self.get("installedSizeInBytes").is_some()
     }
     pub fn is_playable(&self) -> bool {
-        self.executable_path().is_some() || (self.shop() == "launchbox" && self.discs_len() > 0)
-    }
-    fn discs_len(&self) -> usize {
-        self.get("discs")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len)
+        self.executable_path().is_some()
     }
     /// `collectionIds`, or the single `collectionId` of an older record.
     pub fn collection_ids(&self) -> Vec<String> {
@@ -178,6 +171,12 @@ pub enum Collection {
 }
 
 /// Not deleted, and concealed or not as the collection asks.
+/// Console games of older versions: their records stay in the database, but
+/// the app doesn't show or run them.
+pub fn is_unsupported(key: &str) -> bool {
+    key.starts_with("launchbox:")
+}
+
 fn belongs_to(game: &Obj, collection: Collection) -> bool {
     !truthy(game.get("isDeleted"))
         && match collection {
@@ -258,7 +257,7 @@ pub fn load_library(
     let stored: Vec<(String, Obj)> = db.entries(keys::GAMES)?;
     let entries: Vec<(String, Obj)> = stored
         .into_iter()
-        .filter(|(_, game)| belongs_to(game, collection))
+        .filter(|(key, game)| !is_unsupported(key) && belongs_to(game, collection))
         .map(|(key, game)| (key, contextual_epic_game(game, auth)))
         .filter(|(_, game)| !truthy(game.get("isDeleted")))
         .collect();
@@ -270,7 +269,6 @@ pub fn load_library(
     let selections: HashMap<String, Obj> =
         db.entries(keys::ARTWORK_SELECTION)?.into_iter().collect();
 
-    let mut shop_cache_platforms: Option<HashMap<String, String>> = None;
     let mut steam_libraries: Option<Vec<PathBuf>> = None;
     let mut library = Vec::with_capacity(entries.len());
     for (key, game) in entries {
@@ -325,7 +323,7 @@ pub fn load_library(
         {
             installed_size = None;
         }
-        let checks_files = shop != "custom" && shop != "launchbox";
+        let checks_files = shop != "custom";
         let stored_executable = game
             .get("executablePath")
             .and_then(Value::as_str)
@@ -335,21 +333,13 @@ pub fn load_library(
                 .is_some_and(|exe| missing_on_available_storage(exe, &mut steam_libraries));
         let download_gone = !executable_gone
             && stored_executable.is_none()
-            && shop != "launchbox"
             && installed_size.as_ref().is_some_and(truthy_value)
             && download_folder_gone(download.as_ref(), &mut steam_libraries);
         if executable_gone || download_gone {
             installed_size = None;
         }
 
-        let mut platform = game.get("platform").filter(|v| !v.is_null()).cloned();
-        if shop == "launchbox" && platform.is_none() {
-            let cache = shop_cache_platforms.get_or_insert_with(|| platforms_from_shop_cache(db));
-            if let Some(found) = cache.get(&key) {
-                platform = Some(Value::String(found.clone()));
-            }
-        }
-
+        let platform = game.get("platform").filter(|v| !v.is_null()).cloned();
         let mut row = LibraryGame::default();
         row.set("id", Value::String(key.clone()));
         for (k, v) in &game {
@@ -417,8 +407,7 @@ pub fn load_library(
 
 /// One stored game with its download, without the shop assets
 /// [`load_library`] adds. `None` for a missing or deleted game (an Epic
-/// import of another account counts as deleted). A LaunchBox game without a
-/// platform takes the first one in the shop cache, and the record keeps it.
+/// import of another account counts as deleted).
 /// The achievement counts are the larger of the record's and the watcher's
 /// memory.
 pub fn game_by_object_id(
@@ -431,20 +420,13 @@ pub fn game_by_object_id(
     use crate::achievement_store::{resolve_achievement_count, resolve_unlocked_achievement_count};
 
     let key = keys::game(shop, object_id);
-    let stored: Obj = db.get_in(keys::GAMES, &key)?;
-    let mut game = contextual_epic_game(stored, auth);
-    if truthy(game.get("isDeleted")) {
+    if is_unsupported(&key) {
         return None;
     }
-
-    if game.get("shop").and_then(Value::as_str) == Some("launchbox")
-        && !truthy(game.get("platform"))
-        && let Some(platform) = cached_platform(db, &key)
-    {
-        game.insert("platform".into(), Value::String(platform.clone()));
-        let _ = crate::library_actions::update_game_record(db, &key, |record| {
-            record.insert("platform".into(), Value::String(platform));
-        });
+    let stored: Obj = db.get_in(keys::GAMES, &key)?;
+    let game = contextual_epic_game(stored, auth);
+    if truthy(game.get("isDeleted")) {
+        return None;
     }
 
     let unlocked = resolve_unlocked_achievement_count(
@@ -482,22 +464,6 @@ fn json_count(count: f64) -> Value {
     } else {
         Value::from(count)
     }
-}
-
-/// The first cached shop details of the game (any language) that name a
-/// platform.
-fn cached_platform(db: &Db, game_key: &str) -> Option<String> {
-    let prefix = format!("{game_key}:");
-    db.entries_with_prefix::<Obj>(keys::GAME_SHOP_CACHE, &prefix)
-        .ok()?
-        .into_iter()
-        .find_map(|(_, value)| {
-            value
-                .get("platform")
-                .and_then(Value::as_str)
-                .filter(|p| !p.is_empty())
-                .map(str::to_string)
-        })
 }
 
 fn truthy_value(value: &Value) -> bool {
@@ -601,24 +567,6 @@ fn resolve_installer_size(game: &Obj, download: Option<&Obj>) -> Option<Value> {
         (Some(folder), Some(base)) if !Path::new(base).join(folder).exists() => Some(Value::Null),
         _ => size,
     }
-}
-
-/// The first cached shop details with a platform, per game key.
-fn platforms_from_shop_cache(db: &Db) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    if let Ok(entries) = db.entries::<Obj>(keys::GAME_SHOP_CACHE) {
-        for (key, value) in entries {
-            let Some(platform) = value.get("platform").and_then(Value::as_str) else {
-                continue;
-            };
-            // `shop:objectId:language`
-            if let Some((game_key, _language)) = key.rsplit_once(':') {
-                out.entry(game_key.to_string())
-                    .or_insert_with(|| platform.to_string());
-            }
-        }
-    }
-    out
 }
 
 fn store_priority(shop: &str) -> u8 {
@@ -1095,38 +1043,6 @@ fn achievement_rate(a: &LibraryGame, b: &LibraryGame) -> Ordering {
         .unwrap_or(Ordering::Equal)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Category {
-    All,
-    Pc,
-    Classics,
-}
-
-impl Category {
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "pc" | "steam_library" => Category::Pc,
-            "classics" => Category::Classics,
-            _ => Category::All,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Pc => "pc",
-            Self::Classics => "classics",
-        }
-    }
-
-    pub fn shows_sources(self) -> bool {
-        matches!(self, Category::All | Category::Pc)
-    }
-    pub fn shows_platforms(self) -> bool {
-        matches!(self, Category::All | Category::Classics)
-    }
-}
-
 /// Where the game came from: an Epic or Steam import, else Hydra.
 pub fn game_source(game: &LibraryGame) -> &'static str {
     if game.shop() == "epic" && game.flag("hasActiveEpicImport") {
@@ -1138,45 +1054,12 @@ pub fn game_source(game: &LibraryGame) -> &'static str {
     }
 }
 
-/// The rows of a category with the chosen sources (PC games) and platforms
-/// (classics).
-pub fn filter_games<'a>(
-    games: &'a [Presentation],
-    category: Category,
-    sources: &[String],
-    platforms: &[String],
-) -> Vec<&'a Presentation> {
-    let classics = |p: &Presentation| p.game.shop() == "launchbox";
-    let in_category: Vec<&Presentation> = games
+/// The rows with the chosen sources.
+pub fn filter_games<'a>(games: &'a [Presentation], sources: &[String]) -> Vec<&'a Presentation> {
+    let sources: HashSet<&str> = sources.iter().map(String::as_str).collect();
+    games
         .iter()
-        .filter(|p| match category {
-            Category::Pc => !classics(p),
-            Category::Classics => classics(p),
-            Category::All => true,
-        })
-        .collect();
-    let sources: HashSet<&str> = if category.shows_sources() {
-        sources.iter().map(String::as_str).collect()
-    } else {
-        HashSet::new()
-    };
-    let platforms: HashSet<&str> = if category.shows_platforms() {
-        platforms.iter().map(String::as_str).collect()
-    } else {
-        HashSet::new()
-    };
-    if sources.is_empty() && platforms.is_empty() {
-        return in_category;
-    }
-    in_category
-        .into_iter()
         .filter(|p| {
-            if classics(p) {
-                return platforms.is_empty()
-                    || p.game
-                        .str("platform")
-                        .is_some_and(|pl| platforms.contains(pl));
-            }
             sources.is_empty() || p.members.iter().any(|m| sources.contains(game_source(m)))
         })
         .collect()

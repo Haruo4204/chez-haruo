@@ -240,7 +240,7 @@ impl Render for DirectoryReplacement {
                             .child(
                                 div()
                                     .text_color(hex(theme::BODY))
-                                    .child(tr("settings.replace_saved_big_picture_directory")),
+                                    .child(tr("settings.replace_saved_directory")),
                             )
                             .child(select),
                     )

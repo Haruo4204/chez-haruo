@@ -275,73 +275,6 @@ fn apply_picked_prefix(picked: PathBuf, cx: &mut App) -> Result<(), (&'static st
 
 // ---- Big Picture's Compatibility tab
 
-/// The tab mounted on a game: the same availability and Proton loads.
-pub(crate) fn bp_opened(shop: &str, object_id: &str) {
-    opened(shop, object_id);
-}
-
-/// GameMode / MangoHud on PATH and the Proton options (title, folder ("" is
-/// Auto), description) once [`bp_opened`]'s load has answered.
-pub(crate) fn bp_tools() -> (bool, bool, Vec<(SharedString, String, SharedString)>) {
-    with(|s| {
-        let options = s
-            .proton
-            .iter()
-            .map(|o| (o.name.clone(), o.path.clone(), o.description.clone()))
-            .collect();
-        (s.gamemode, s.mangohud, options)
-    })
-}
-
-/// What a managed Epic install runs with (`linux_compatibility`).
-pub(crate) fn bp_linux_compatibility(
-    shop: &str,
-    object_id: &str,
-    game: &Map<String, Value>,
-) -> Option<GameCompatibility> {
-    linux_compatibility(shop, object_id, game)
-}
-
-/// Sets the game's Wine prefix: a folder from Big Picture's own explorer,
-/// or None to clear. Err holds a toast's keys.
-pub(crate) fn bp_set_wine_prefix(
-    path: Option<String>,
-    cx: &mut App,
-) -> Result<(), (&'static str, &'static str)> {
-    match path {
-        Some(path) => apply_picked_prefix(PathBuf::from(path), cx),
-        None => {
-            let previous = record()
-                .get("winePrefixPath")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            update(
-                |g| {
-                    g.insert("winePrefixPath".into(), Value::Null);
-                },
-                cx,
-            );
-            prefix_changed(previous, None);
-            Ok(())
-        }
-    }
-}
-
-/// Sets the game's Proton folder ("" is Auto).
-pub(crate) fn bp_select_proton(path: String, cx: &mut App) {
-    select_proton(path, cx);
-}
-
-/// Sets the game's GameMode or MangoHud flag to `checked`.
-pub(crate) fn bp_set_flag(key: &'static str, checked: bool, cx: &mut App) {
-    update(
-        |g| {
-            g.insert(key.into(), json!(checked));
-        },
-        cx,
-    );
-}
-
 /// Flips the game's GameMode or MangoHud flag.
 fn toggle(key: &'static str, cx: &mut App) {
     let next = record().get(key).and_then(Value::as_bool) != Some(true);
@@ -380,7 +313,7 @@ fn select_proton(path: String, cx: &mut App) {
 
 /// Opens winetricks on the game's prefix; a managed Epic install opens it
 /// through umu in its prepared prefix (on a worker).
-fn open_winetricks(_prefix: String, managed_epic: Option<String>, cx: &mut App) {
+fn open_winetricks(_prefix: String, managed_epic: Option<String>, _cx: &mut App) {
     let toast_result = |opened: bool, cx: &mut App| {
         if opened {
             toast::success(t("game_details.winetricks_opened"), cx);

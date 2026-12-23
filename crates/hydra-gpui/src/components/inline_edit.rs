@@ -176,10 +176,6 @@ impl InlineEdit {
         }
     }
 
-    pub fn is_editing(&self) -> bool {
-        self.editing.is_some()
-    }
-
     /// The field has the keyboard (keys typed into it aren't the page's).
     pub fn input_focused(&self, window: &Window, cx: &App) -> bool {
         self.editing

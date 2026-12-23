@@ -65,20 +65,6 @@ pub fn running_keys() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The running games' keys and session lengths (ms), from any thread
-/// (Big Picture's running games store).
-pub fn running_sessions() -> Vec<(String, u64)> {
-    WATCHER
-        .get()
-        .map(|w| {
-            w.running()
-                .into_iter()
-                .map(|r| (r.id, r.session_millis))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// Start the process watcher.
 pub fn init(cx: &mut App) {
     let entity = cx.new(|_| Games::default());
@@ -87,27 +73,6 @@ pub fn init(cx: &mut App) {
     // meanwhile would write lastTimePlayed / playtime (into the data copy
     // and, through track_playtime_in, the account)
     if hydra_core::test_mode::block("process watcher") {
-        // HYDRA_DEV_STAND_IN_EMULATOR: the stand-in's emulator session is
-        // the one running game a test run reports (no process is scanned),
-        // so the game page's Close and the sidebar's playing row show as in
-        // a normal run
-        if std::env::var_os("HYDRA_DEV_STAND_IN_EMULATOR").is_some() {
-            let watcher = Watcher::new(
-                app::core().db.clone(),
-                None,
-                Box::new(|running: Vec<Running>| {
-                    ui_thread::invoke(move |cx| on_running(running, cx));
-                }),
-            );
-            let _ = std::thread::Builder::new()
-                .name("stand-in-sessions".into())
-                .spawn(move || {
-                    loop {
-                        std::thread::sleep(std::time::Duration::from_secs(1));
-                        watcher.notify();
-                    }
-                });
-        }
         return;
     }
     let core = app::core();
@@ -131,18 +96,16 @@ pub fn init(cx: &mut App) {
         }
     }
     // HYDRA_DEV_RUNNING_GAME=<shop:objectId>: the sidebar profile shows that
-    // library game as playing (a classic's disc); nothing is launched
+    // library game as playing; nothing is launched
     if let Ok(id) = std::env::var("HYDRA_DEV_RUNNING_GAME") {
         ui_thread::invoke(move |cx| {
             let running = [Running {
                 id,
                 session_millis: 0,
-                recompilation_slug: None,
             }];
-            if let Some((_, title, icon, disc)) = shown_game(&running) {
+            if let Some((_, title, icon)) = shown_game(&running) {
                 app::session(cx).update(cx, |s, cx| {
                     s.running_game = Some((title, icon));
-                    s.running_disc = disc;
                     cx.notify();
                 });
             }
@@ -177,19 +140,15 @@ fn on_running(running: Vec<Running>, cx: &mut App) {
     }
     if shown_changed {
         // the sidebar's "playing" row
-        let running_disc = shown.as_ref().and_then(|(.., disc)| disc.clone());
-        let running_game = shown.map(|(_, title, icon, _)| (title, icon));
+        let running_game = shown.map(|(_, title, icon)| (title, icon));
         app::session(cx).update(cx, |s, cx| {
             s.running_game = running_game;
-            s.running_disc = running_disc;
             cx.notify();
         });
     }
     // hideToTrayOnGameStart hides the main window when the process watcher
-    // finds a game; emulator and recompilation sessions don't hide it
-    let watcher_session = started
-        .iter()
-        .any(|id| !hydra_launch::watcher::is_external_running(id));
+    // finds a game
+    let watcher_session = !started.is_empty();
     for id in started {
         // the achievement files of each game that just started are synced
         super::achievements::on_game_opened(&id);
@@ -213,9 +172,8 @@ fn on_running(running: Vec<Running>, cx: &mut App) {
 
 /// The last running library game, unless a concealed duplicate that is
 /// also running shares its executable. The game under the sidebar profile's
-/// name: its id, title and icon, and for a PlayStation / GameCube / Wii
-/// classic the disc's art (`customIconUrl`, else `iconUrl`).
-type Shown = (String, SharedString, SharedString, Option<SharedString>);
+/// name: its id, title and icon.
+type Shown = (String, SharedString, SharedString);
 
 fn shown_game(running: &[Running]) -> Option<Shown> {
     let db = app::db();
@@ -246,16 +204,7 @@ fn shown_game(running: &[Running]) -> Option<Shown> {
             .to_string()
             .into()
     };
-    let disc = (last.id.starts_with("launchbox:")
-        && hydra_core::emulation::platform_to_system(game.get("platform").and_then(Value::as_str))
-            .is_some())
-    .then(|| {
-        game.get("customIconUrl")
-            .and_then(Value::as_str)
-            .map(|url| SharedString::from(url.to_string()))
-            .unwrap_or_else(|| text("iconUrl"))
-    });
-    Some((last.id.clone(), text("title"), text("iconUrl"), disc))
+    Some((last.id.clone(), text("title"), text("iconUrl")))
 }
 
 /// Between the preflight and the launch.
@@ -288,10 +237,6 @@ pub fn play_member(
     on_epic_failure: Option<EpicLaunchFailed>,
     cx: &mut App,
 ) {
-    if shop == "launchbox" {
-        super::classics::play(object_id, cx);
-        return;
-    }
     let db = app::db();
     let key = keys::game(shop, object_id);
     let game: Option<Value> = db.get_in(keys::GAMES, &key);
@@ -444,20 +389,11 @@ fn play_managed_epic(
     );
 }
 
-/// Close the game: an emulator session, then the processes running the
-/// game's executables.
+/// Close the game: the processes running the game's executables.
 pub fn close(shop: &str, object_id: &str) {
     let db = app::db();
     let (shop, object_id) = (shop.to_string(), object_id.to_string());
-    std::thread::spawn(move || {
-        if hydra_emulators::session::close(&keys::game(&shop, &object_id)) {
-            return;
-        }
-        if shop == "launchbox" && crate::pages::recompilation::close_running(&object_id) {
-            return;
-        }
-        hydra_launch::close_game(&db, &shop, &object_id)
-    });
+    std::thread::spawn(move || hydra_launch::close_game(&db, &shop, &object_id));
 }
 
 /// Send the running games now instead of on the watcher's next tick.

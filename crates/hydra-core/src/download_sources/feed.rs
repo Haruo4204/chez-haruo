@@ -14,7 +14,7 @@ const TEXT_MAX_LENGTH: usize = 255;
 const TAGS_MAX_COUNT: usize = 10;
 const TAG_MAX_LENGTH: usize = 64;
 const LAUNCH_ARGS_MAX_LENGTH: usize = 4096;
-const SHOPS: [&str; 3] = ["steam", "epic", "launchbox"];
+const SHOPS: [&str; 2] = ["steam", "epic"];
 /// The upload date of a download without a readable one.
 const UNKNOWN_DATE: &str = "1970-01-01T00:00:00.000Z";
 
@@ -26,7 +26,7 @@ pub struct Download {
     /// ISO 8601, UTC.
     pub upload_date: String,
     pub file_size: String,
-    /// A console, such as `ps2`; PC when missing.
+    /// Another platform the source names; PC when missing.
     pub platform: Option<String>,
     pub tags: Vec<String>,
     pub file_password: Option<String>,
@@ -221,10 +221,7 @@ fn download(value: Value) -> Option<Download> {
         uri_groups: uri_groups(fields.remove("uriGroups"))?,
         upload_date: iso_date(&required(fields, "uploadDate")?),
         file_size: required(fields, "fileSize")?,
-        platform: platform.map(|platform| match platform.as_str() {
-            "gc" | "ngc" => "gamecube".to_string(),
-            _ => platform,
-        }),
+        platform,
         tags: tags(fields.remove("tags"))?,
         file_password: optional(fields, "filePassword", 1..=TEXT_MAX_LENGTH)?,
         launch_args: optional(fields, "defaultCommandArgs", 0..=LAUNCH_ARGS_MAX_LENGTH)?,

@@ -125,10 +125,6 @@ fn split_path(path: &str) -> Vec<String> {
         .collect()
 }
 
-fn is_retroarch_v2_path(raw_path: &str) -> bool {
-    raw_path.starts_with("<emulator>/retroarch-v2/")
-}
-
 fn trim_trailing_separators(path: &str) -> &str {
     path.trim_end_matches(['/', '\\'])
 }
@@ -189,9 +185,6 @@ fn absolute_path(file: &V2File) -> &str {
 }
 
 fn local_root_path(file: &V2File) -> String {
-    if is_retroarch_v2_path(&file.raw_path) {
-        return directory_path(absolute_path(file));
-    }
     let levels = split_path(&file.relative_path).len().max(1);
     let mut root = absolute_path(file).to_string();
     for _ in 0..levels {
@@ -273,11 +266,7 @@ fn primary_compare(left: &str, right: &str, numeric: bool) -> Ordering {
             let trim = |run: &[char]| -> String {
                 let s: String = run.iter().collect();
                 let t = s.trim_start_matches('0');
-                if t.is_empty() {
-                    "0".into()
-                } else {
-                    t.into()
-                }
+                if t.is_empty() { "0".into() } else { t.into() }
             };
             let (x, y) = (trim(&a[start_a..i]), trim(&b[start_b..j]));
             let order = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));
@@ -469,16 +458,10 @@ fn add_comparison(
         ];
         id_parts.extend(directory_segments.iter().map(String::as_str));
         let directory_id = json_id(&id_parts);
-        let local_directory_path = match (
-            &comparison.local,
-            is_retroarch_v2_path(&comparison.raw_path),
-        ) {
-            (Some(local), true) => Some(directory_path(absolute_path(local))),
-            _ => local_root
-                .as_deref()
-                .filter(|r| !r.is_empty())
-                .map(|r| join_path(r, &directory_segments)),
-        };
+        let local_directory_path = local_root
+            .as_deref()
+            .filter(|r| !r.is_empty())
+            .map(|r| join_path(r, &directory_segments));
         if let Some(existing) = parent.branches.get_mut(&directory_id) {
             update_sources(existing, local_directory_path, has_local, has_remote);
         } else {
@@ -607,15 +590,7 @@ fn add_local_file(roots: &mut IndexMap<String, Branch>, file: &V2File) {
         );
     }
 
-    let mut segments = if is_retroarch_v2_path(&file.raw_path) {
-        split_path(absolute_path(file))
-            .last()
-            .cloned()
-            .into_iter()
-            .collect()
-    } else {
-        split_path(&file.relative_path)
-    };
+    let mut segments = split_path(&file.relative_path);
     let file_name = segments.pop().unwrap_or_else(|| file.relative_path.clone());
     let mut parent = roots.get_mut(&root_identity).expect("root inserted above");
     let mut directory_segments: Vec<String> = Vec::new();

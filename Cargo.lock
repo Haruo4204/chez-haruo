@@ -3687,7 +3687,6 @@ dependencies = [
  "hydra-brand",
  "hydra-db",
  "icu_collator",
- "icu_locale_core",
  "icu_properties",
  "image",
  "inotify",
@@ -3752,41 +3751,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hydra-emulators"
-version = "0.1.0"
-dependencies = [
- "aes 0.8.4",
- "cbc 0.1.2",
- "chrono",
- "filetime",
- "flate2",
- "fs2",
- "gethostname",
- "hmac 0.12.1",
- "hydra-archive",
- "hydra-brand",
- "hydra-cloud-save",
- "hydra-core",
- "hydra-db",
- "hydra-launch",
- "hydra-safe-storage",
- "log",
- "md-5",
- "num-bigint",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha1",
- "sha2 0.10.9",
- "unicode-normalization",
- "uuid",
- "windows-sys 0.61.2",
- "zstd",
-]
-
-[[package]]
 name = "hydra-epic"
 version = "0.1.0"
 dependencies = [
@@ -3832,7 +3796,6 @@ dependencies = [
  "hydra-core",
  "hydra-db",
  "hydra-downloads",
- "hydra-emulators",
  "hydra-epic",
  "hydra-i18n",
  "hydra-launch",
@@ -3841,7 +3804,6 @@ dependencies = [
  "hydra-theme",
  "hydra-torrent",
  "hydra-update",
- "icu_collator",
  "if-addrs",
  "image",
  "inotify",
@@ -3869,7 +3831,6 @@ dependencies = [
  "tokio",
  "tray-icon",
  "ttf-parser",
- "unicode-normalization",
  "uuid",
  "webkit2gtk",
  "webview2-com",

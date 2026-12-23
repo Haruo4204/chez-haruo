@@ -1,13 +1,10 @@
-//! Achievement souvenirs for PC games and ports: when the watcher merges new unlocks
+//! Achievement souvenirs for PC games: when the watcher merges new unlocks
 //! it would notify about, a game with a remote id, souvenirs on
 //! (enableAchievementSouvenirs, off by default on Linux) and an active
 //! subscription get one screenshot of the game's window recorded as a
 //! pending grouped souvenir for the grouped souvenir worker, which the merge
 //! then triggers. A failed capture only logs; a
 //! capture finished after the account changed is deleted.
-//!
-//! The emulator path (souvenir sessions, launch arguments, the emulator
-//! souvenir watcher) is in hydra_emulators.
 //!
 //! Runs on the watcher's thread: everything here reads the shared
 //! screenshot service's database handle, never the UI thread's.
@@ -17,7 +14,7 @@ use hydra_core::souvenir_worker::{self, Pending, Status};
 use hydra_db::keys;
 use serde_json::Value;
 
-use crate::screenshots::{CaptureTarget, capture_game_screenshot, running_port_target};
+use crate::screenshots::{CaptureTarget, capture_game_screenshot};
 
 /// `enableAchievementSouvenirs`, off by default on Linux.
 fn souvenirs_enabled(prefs: &serde_json::Map<String, Value>) -> bool {
@@ -137,13 +134,7 @@ pub fn capture(request: SouvenirRequest, current: &dyn Fn() -> bool) -> bool {
         return false;
     };
     let game = service.game(&request.game_key);
-    let port = game
-        .as_ref()
-        .and_then(|game| running_port_target(&service, &request.game_key, game));
-    let process_id = match &port {
-        Some(port) => port.process_id,
-        None => hydra_launch::watcher::launched_pid(&request.game_key),
-    };
+    let process_id = hydra_launch::watcher::launched_pid(&request.game_key);
     if process_id.is_none() && !cfg!(any(windows, target_os = "linux")) {
         log::error!(
             target: "achievements",
@@ -152,14 +143,9 @@ pub fn capture(request: SouvenirRequest, current: &dyn Fn() -> bool) -> bool {
         );
         return false;
     }
-    let (executable_paths, wine_prefix_path) = match port {
-        Some(port) => (port.executable_paths, port.wine_prefix_path),
-        None => {
-            let executables = executable_paths(game.as_ref());
-            let prefix = wine_prefix_path(game.as_ref(), &request.object_id, &executables, &prefs);
-            (executables, prefix)
-        }
-    };
+    let executable_paths = executable_paths(game.as_ref());
+    let wine_prefix_path =
+        wine_prefix_path(game.as_ref(), &request.object_id, &executable_paths, &prefs);
     let target = CaptureTarget {
         process_id,
         executable_paths,

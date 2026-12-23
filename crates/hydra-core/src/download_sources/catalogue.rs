@@ -25,11 +25,6 @@ impl GameId {
     pub fn steam(object_id: &str) -> Self {
         Self::new("steam", object_id)
     }
-
-    /// `shop:objectId`.
-    pub fn key(&self) -> String {
-        format!("{}:{}", self.shop, self.object_id)
-    }
 }
 
 #[derive(Deserialize)]
@@ -83,33 +78,9 @@ impl From<EpicRow> for EpicListing {
 }
 
 #[derive(Deserialize)]
-#[serde(from = "(String, String, Vec<String>, Vec<String>)")]
-pub struct ConsoleGame {
-    pub id: String,
-    pub title: String,
-    pub alternate_names: Vec<String>,
-    pub skus: Vec<String>,
-}
-
-impl From<(String, String, Vec<String>, Vec<String>)> for ConsoleGame {
-    fn from(
-        (id, title, alternate_names, skus): (String, String, Vec<String>, Vec<String>),
-    ) -> Self {
-        Self {
-            id,
-            title,
-            alternate_names,
-            skus,
-        }
-    }
-}
-
-#[derive(Deserialize)]
 pub struct Catalogue {
     pub steam: Vec<SteamGame>,
     pub epic: Vec<EpicListing>,
-    /// By platform key, such as `ps2`.
-    pub launchbox: HashMap<String, Vec<ConsoleGame>>,
 }
 
 impl Catalogue {

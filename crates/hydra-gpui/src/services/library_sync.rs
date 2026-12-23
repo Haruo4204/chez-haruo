@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use gpui::App;
 use hydra_core::api::{HydraApi, Options};
 use hydra_core::library_sync::{self as sync, MergeContext, MergeStop};
-use hydra_db::{Db, keys};
-use serde_json::{Value, json};
+use hydra_db::Db;
+use serde_json::Value;
 
 use crate::{app, ui_thread};
 
@@ -163,7 +163,7 @@ pub fn upload_games_batch(cx: &mut App) {
                 return false;
             }
             let current = || api.is_generation_current(generation);
-            // a Big Picture test run never pushes the library
+            // a test run never pushes the library
             let upload =
                 if hydra_core::test_mode::skip("library upload (POST /profile/games/batch)") {
                     Ok(0)

@@ -4,7 +4,7 @@
 //! code string; every check is a substring match. The keys are in the
 //! `game_details` namespace.
 
-use crate::presentation::{sync_error_kind, SyncErrorKind};
+use crate::presentation::{SyncErrorKind, sync_error_kind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApprovalError {
@@ -118,7 +118,7 @@ pub fn is_sync_cancelled(message: &str) -> bool {
         || message.contains("cloud_save_executable_missing")
 }
 
-/// The panel's error message key (emulator overrides aside).
+/// The panel's error message key.
 pub fn panel_error_key(has_sync_error: bool, has_refresh_error: bool) -> Option<&'static str> {
     if has_sync_error {
         Some("cloud_save_v2_sync_error")

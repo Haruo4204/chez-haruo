@@ -26,7 +26,6 @@ static DEMO: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(?:demo|trial)\b"));
 static DIRECTORS_CUT: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bdirector'?s?~+cut\b"));
 static GREATEST_HITS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bgreatest~+hits\b"));
 static JAPAN: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bjap(?:an)?\b"));
-static TRAILING_ARTICLE: LazyLock<Regex> = LazyLock::new(|| pattern(r",~*(the|a|an)\b"));
 
 struct Tag<'a> {
     start: usize,
@@ -116,14 +115,6 @@ fn is_official_tag(tag: &str) -> bool {
 
 pub fn has_official_tag(title: &str) -> bool {
     round_tags(title).any(is_official_tag)
-}
-
-/// "Title, The" as "The Title".
-pub fn leading_article(title: &str) -> Option<String> {
-    let found = TRAILING_ARTICLE.captures(title)?;
-    let whole = found.get(0)?;
-    let head = title[..whole.start()].trim_start_matches(is_space);
-    (!head.is_empty()).then(|| format!("{} {head}{}", &found[1], &title[whole.end()..]))
 }
 
 fn strip_tags(title: &str, options: SegmentOptions) -> String {

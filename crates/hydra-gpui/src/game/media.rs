@@ -120,8 +120,6 @@ pub enum Recipe {
     Fill(u32, u32),
     /// A backdrop blur: quarter size, blurred.
     Blur { sigma: f32 },
-    /// object-fit: cover into w x h, then blurred (the classics backdrop).
-    CoverBlur { w: u32, h: u32, sigma: f32 },
 }
 
 #[derive(Clone)]
@@ -287,7 +285,7 @@ pub(super) fn load(http: &reqwest::blocking::Client, url: &str, recipe: Recipe) 
 fn decode(bytes: &[u8], recipe: Recipe) -> Option<Img> {
     // Animated GIFs, avatars and profile banners (GIF / WebP / APNG) play,
     // decoded while they play.
-    if !matches!(recipe, Recipe::Blur { .. } | Recipe::CoverBlur { .. })
+    if !matches!(recipe, Recipe::Blur { .. })
         && let Some(img) = decode_animated(bytes, recipe)
     {
         return Some(img);
@@ -300,9 +298,6 @@ fn decode(bytes: &[u8], recipe: Recipe) -> Option<Img> {
         }
         Recipe::MaxWidth(_) => img,
         Recipe::Fill(w, h) => img.resize_to_fill(w.max(1), h.max(1), FilterType::CatmullRom),
-        Recipe::CoverBlur { w, h, sigma } => img
-            .resize_to_fill(w.max(1), h.max(1), FilterType::Triangle)
-            .blur(sigma),
         Recipe::Blur { sigma } => {
             let small = img.resize_exact(
                 (img.width() / 4).max(1),
@@ -635,19 +630,6 @@ impl Player {
         self.start(time);
         if !playing {
             self.pause();
-        }
-    }
-
-    /// "Auto" follows the view: the viewer asks for more than the carousel.
-    pub fn set_auto_height(&mut self, height: u32) {
-        let height = auto_height(height);
-        if self.auto_height != height {
-            self.auto_height = height;
-            if self.quality == 0
-                && let Some(session) = self.session.as_mut()
-            {
-                session.set_quality(height);
-            }
         }
     }
 

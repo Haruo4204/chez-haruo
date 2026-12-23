@@ -90,7 +90,6 @@ struct State {
     has_preview: bool,
     preview_failed: bool,
     has_custom: bool,
-    classics_warning: bool,
     skeleton_started: Instant,
     scroll: ScrollHandle,
     /// The tabs' and the row's bounds from the last frame (the underline).
@@ -127,7 +126,6 @@ impl Default for State {
             has_preview: false,
             preview_failed: false,
             has_custom: false,
-            classics_warning: false,
             skeleton_started: Instant::now(),
             scroll: ScrollHandle::new(),
             tab_bounds: [None; 4],
@@ -213,10 +211,8 @@ fn opened(shop: &str, object_id: &str, cx: &mut App) {
         pick(&["libraryHeroImageUrl"]),
         pick(&["coverImageUrl", "libraryImageUrl", "iconUrl"]),
     ];
-    let launchbox_warning = shop == "launchbox" && !app::preference("classicsUseHeroLayout");
     with(|s| {
         s.defaults = defaults;
-        s.classics_warning = launchbox_warning;
     });
     refresh_preview(cx);
     reload(cx);
@@ -1803,7 +1799,6 @@ struct Snapshot {
     has_preview: bool,
     has_custom: bool,
     preview: Option<Picture>,
-    classics_warning: bool,
     tiles: Vec<Option<TileView>>,
     empty: bool,
     failed: bool,
@@ -1852,7 +1847,6 @@ fn snapshot() -> Snapshot {
             has_preview: s.has_preview && !s.preview_failed,
             has_custom: s.has_custom,
             preview: s.preview.clone(),
-            classics_warning: s.classics_warning && (s.tab == "hero" || s.tab == "logo"),
             empty: !s.loading && s.items.is_empty(),
             failed: s.failed,
             stale: s.stale,
@@ -1871,13 +1865,7 @@ fn snapshot() -> Snapshot {
 }
 
 /// The tab's panel in the options modal.
-pub(crate) fn panel(
-    shop: &str,
-    object_id: &str,
-    on_open_settings: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+pub(crate) fn panel(shop: &str, object_id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
     if with(|s| s.shop != shop || s.object_id != object_id) {
         opened(shop, object_id, cx);
     }
@@ -1907,40 +1895,6 @@ pub(crate) fn panel(
         .flex_col()
         .gap(px(16.))
         .child(tabs(snap.tab, snap.busy, now, window));
-    // classics_hero_layout_warning (launchbox, hero/logo, classics layout)
-    if snap.classics_warning {
-        out = out.child(
-            div()
-                .p(px(13.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(theme::rgba8(255, 193, 7, 0.3))
-                .bg(theme::rgba8(255, 193, 7, 0.1))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(
-                    svg()
-                        .path(icon("alert"))
-                        .size(px(16.))
-                        .flex_none()
-                        .text_color(hex(theme::WARNING)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(theme::HINT_SIZE))
-                        .text_color(hex(theme::BODY))
-                        .child(t("sidebar.classics_hero_layout_warning")),
-                )
-                .child(
-                    button("asset-classics-settings", ButtonTheme::Outline)
-                        .label(t("sidebar.classics_hero_layout_open_settings"))
-                        .on_click(move |_, window, cx| on_open_settings(window, cx)),
-                ),
-        );
-    }
     out = out.child(preview_box(&snap));
     // .subscription-required-button (margin-top 8px)
     if subscription_notice {

@@ -23,43 +23,6 @@ pub const MAX_VISIBLE_FRIENDS: usize = 5;
 /// Friends per page in the all-friends modal.
 pub const FRIENDS_PAGE_SIZE: usize = 20;
 
-/// The library's platform filter, saved in localStorage "profile-platform".
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Platform {
-    #[default]
-    All,
-    Pc,
-    Classics,
-}
-
-impl Platform {
-    /// The stored filter (all platforms when unknown).
-    pub fn parse(value: Option<&str>) -> Self {
-        match value {
-            Some("pc") => Platform::Pc,
-            Some("classics") => Platform::Classics,
-            _ => Platform::All,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Platform::All => "all",
-            Platform::Pc => "pc",
-            Platform::Classics => "classics",
-        }
-    }
-
-    /// The shops the filter keeps.
-    pub fn shops(self) -> &'static [&'static str] {
-        match self {
-            Platform::Classics => &["launchbox"],
-            Platform::Pc => &["steam", "epic"],
-            Platform::All => &["steam", "epic", "launchbox"],
-        }
-    }
-}
-
 /// The library's sort, saved in localStorage "profile-sort-by".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
@@ -107,40 +70,32 @@ pub fn souvenir_sort(value: Option<&str>) -> &'static str {
     }
 }
 
-/// `/users/{id}/library` query: take, skip, the platform's shops, sortBy.
-pub fn library_query(
-    skip: usize,
-    platform: Platform,
-    sort: Option<Sort>,
-) -> Vec<(&'static str, String)> {
+/// The shops a profile lists.
+const SHOPS: [&str; 2] = ["steam", "epic"];
+
+/// `/users/{id}/library` query: take, skip, Steam and Epic, sortBy.
+pub fn library_query(skip: usize, sort: Option<Sort>) -> Vec<(&'static str, String)> {
     let mut query = vec![
         ("take", LIBRARY_PAGE_SIZE.to_string()),
         ("skip", skip.to_string()),
     ];
-    query.extend(
-        platform
-            .shops()
-            .iter()
-            .map(|shop| ("shop", shop.to_string())),
-    );
+    query.extend(SHOPS.iter().map(|shop| ("shop", shop.to_string())));
     if let Some(sort) = sort {
         query.push(("sortBy", sort.as_str().to_string()));
     }
     query
 }
 
-/// `/users/{id}/stats` query: the platform's shops.
-pub fn stats_query(platform: Platform) -> Vec<(&'static str, String)> {
-    platform
-        .shops()
+/// `/users/{id}/stats` query: Steam and Epic.
+pub fn stats_query() -> Vec<(&'static str, String)> {
+    SHOPS
         .iter()
         .map(|shop| ("shop", shop.to_string()))
         .collect()
 }
 
-/// `GET /users/{id}/library` with the caller's query: the main window's
-/// [`library_query`], or Big Picture's queries (which put `sortBy` before
-/// the shops and send it authenticated).
+/// `GET /users/{id}/library` with the caller's query: see
+/// [`library_query`].
 pub fn get_user_library(
     api: &HydraApi,
     user_id: &str,
@@ -155,10 +110,9 @@ pub fn fetch_library_page(
     api: &HydraApi,
     user_id: &str,
     skip: usize,
-    platform: Platform,
     sort: Option<Sort>,
 ) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
-    let query = library_query(skip, platform, sort);
+    let query = library_query(skip, sort);
     let options = Options {
         needs_auth: false,
         timeout: Some(LIBRARY_TIMEOUT),
@@ -177,8 +131,7 @@ pub fn fetch_library_page(
 
 /// `GET /profile/friends` (`user_id` None: the signed-in user) or
 /// `/users/{id}/friends`, authenticated: `take`, `skip`, then one `shop` per
-/// entry of `shops` (the main window's friends modal sends Steam and
-/// LaunchBox; Big Picture's profile none, with a growing `take`).
+/// entry of `shops` .
 pub fn fetch_friends(
     api: &HydraApi,
     user_id: Option<&str>,
@@ -257,8 +210,7 @@ pub fn friend_action(api: &HydraApi, action: &str, target: &str) -> Result<(), A
 }
 
 /// `GET /users/{id}/souvenirs`: `take`, `skip`, `sortBy`, Steam and
-/// LaunchBox, then `language` when given (the main window sends the UI
-/// language, Big Picture none); authenticated when signed in.
+/// Epic, then `language` when given ; authenticated when signed in.
 pub fn fetch_souvenirs(
     api: &HydraApi,
     user_id: &str,
@@ -274,7 +226,6 @@ pub fn fetch_souvenirs(
         ("sortBy", sort_by.to_string()),
         ("shop", "steam".to_string()),
         ("shop", "epic".to_string()),
-        ("shop", "launchbox".to_string()),
     ];
     if let Some(language) = language {
         query.push(("language", language.to_string()));

@@ -59,8 +59,6 @@ pub fn sign_out(cx: &mut App) {
             let _ = core.db.delete_in(sublevel, &key);
         }
     }
-    // the emulator and RetroArch scan data
-    hydra_emulators::config::reset_scan_data(&core.db);
     app::reload_user(cx);
     shell::reload_library(cx);
     crate::services::downloads::touch(cx);

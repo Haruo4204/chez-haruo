@@ -54,16 +54,6 @@ pub struct PageState {
     pub approval_selecting: bool,
     pub approval_confirming: bool,
     pub approval_gate: bool,
-    /// The game's emulator: "retroarch" | "rpcs3"
-    pub provider: Option<&'static str>,
-    /// RetroArch's executable status
-    pub retroarch_status: Option<&'static str>,
-    /// A disc-based emulator's save location status
-    pub emulator_config: Option<&'static str>,
-    /// The disc identity status
-    pub disc_status: Option<hydra_cloud_save::emulator_disc_identity::DiscIdentityStatus>,
-    /// The overview's last disc emulator error (its error code).
-    pub refresh_error_code: Option<String>,
 }
 
 impl PageState {
@@ -75,35 +65,8 @@ impl PageState {
         self.refresh_error || self.sync_error
     }
 
-    /// The emulator, when its games are discs ("rpcs3").
-    pub fn disc_provider(&self) -> Option<&'static str> {
-        self.provider
-            .filter(|p| eligibility::is_disc_provider(Some(p)))
-    }
-
-    /// The overview failed on a save of another game.
-    pub fn has_wrong_game_error(&self) -> bool {
-        self.disc_provider().is_some_and(|provider| {
-            self.refresh_error_code.as_deref()
-                == Some(eligibility::disc_wrong_game_error_code(provider).as_str())
-        })
-    }
-
-    /// The panel's error message key: the emulators' setup cards replace it.
+    /// The panel's error message key.
     pub fn error_key(&self) -> Option<&'static str> {
-        if self.emulator_config.is_some_and(|s| s != "ready")
-            || (self.provider == Some("retroarch")
-                && self.retroarch_status.is_some_and(|s| s != "ready"))
-        {
-            return None;
-        }
-        let disc = self.disc_status.as_ref().map(|d| d.status);
-        if disc != Some("ready")
-            && disc != Some("missing")
-            && (disc.is_some() || self.has_wrong_game_error())
-        {
-            return None;
-        }
         if self.sync_error {
             Some("cloud_save_v2_sync_error")
         } else if self.refresh_error {
@@ -122,11 +85,6 @@ pub(super) struct Controller {
     details_in_flight: bool,
     page_sync_in_flight: bool,
     was_running: bool,
-    /// The game record's platform.
-    platform: Option<String>,
-    /// The record the screens use: the recompilation page hands its port's
-    /// record (or none) instead of the library's.
-    record_override: Option<Option<Value>>,
 }
 
 thread_local! {
@@ -164,16 +122,6 @@ pub(super) fn render() {
         p.widget_visible = s.game.is_some() && s.hero_mode == Some("v2") && s.eligible;
         p.can_use_cloud_saves = s.access == "open";
         p.has_executable = s.has_executable_path;
-        p.disc_provider = s.disc_provider();
-        p.missing_media = match (p.disc_provider, s.provider) {
-            (Some(_), _) => cloud_save_ui::MissingMedia::Disc,
-            (None, Some(_)) => cloud_save_ui::MissingMedia::Rom,
-            (None, None) => cloud_save_ui::MissingMedia::Executable,
-        };
-        p.retroarch_status = s.retroarch_status;
-        p.emulator_config_status = s.emulator_config;
-        p.disc_status = s.disc_status.clone();
-        p.disc_identity_error = s.has_wrong_game_error();
         p.overview = s.overview.clone();
         p.loading = s.refreshing;
         p.syncing = s.syncing;
@@ -220,9 +168,6 @@ fn access_action() -> &'static str {
 }
 
 pub(super) fn game_record(game: &GameId) -> Option<Value> {
-    if let Some(record) = with(|c| c.record_override.clone()) {
-        return record;
-    }
     crate::app::db().get_in::<Value>(hydra_db::keys::GAMES, &game.level_key())
 }
 
@@ -298,7 +243,7 @@ pub fn open(shop: &str, object_id: &str, open_conflict: bool, open_path_approval
 
 pub(crate) struct OptionsGame {
     target: GameId,
-    previous: Option<(GameId, Option<Option<Value>>)>,
+    previous: Option<GameId>,
 }
 
 impl OptionsGame {
@@ -307,13 +252,7 @@ impl OptionsGame {
         if is_current(&target) {
             return None;
         }
-        let previous = with(|controller| {
-            controller
-                .state
-                .game
-                .clone()
-                .map(|game| (game, controller.record_override.clone()))
-        });
+        let previous = with(|controller| controller.state.game.clone());
         super::ui::on_game_opened(shop, object_id);
         open(shop, object_id, false, false);
         Some(Self { target, previous })
@@ -324,10 +263,7 @@ impl OptionsGame {
             return;
         }
         match self.previous {
-            Some((game, Some(record))) => {
-                open_with_record(&game.shop, &game.object_id, record, false);
-            }
-            Some((game, None)) => {
+            Some(game) => {
                 super::ui::on_game_opened(&game.shop, &game.object_id);
                 open(&game.shop, &game.object_id, false, false);
             }
@@ -340,27 +276,9 @@ pub(crate) fn shows_game(shop: &str, object_id: &str) -> bool {
     is_current(&GameId::new(shop, object_id))
 }
 
-/// The recompilation page opening its port with the page's own record
-/// (None while it shouldn't show).
-pub fn open_with_record(shop: &str, object_id: &str, record: Option<Value>, open_conflict: bool) {
-    let game = GameId::new(shop, object_id);
-    if with(|c| c.state.game.as_ref() != Some(&game)) {
-        super::ui::on_game_opened(shop, object_id);
-        with(|c| {
-            *c = Controller::default();
-            c.state.game = Some(game.clone());
-        });
-    }
-    with(|c| c.record_override = Some(record));
-    refresh_game();
-    if open_conflict {
-        open_from_launch_conflict();
-    }
-}
-
-/// Leaving the recompilation page: the port's state goes (another page may
-/// have taken the controller already).
-pub fn close_game(shop: &str, object_id: &str) {
+/// Closes the game's state (another page may have taken the controller
+/// already).
+fn close_game(shop: &str, object_id: &str) {
     if is_current(&GameId::new(shop, object_id)) {
         close();
         super::ui::on_game_closed();
@@ -378,50 +296,22 @@ pub fn refresh_game() {
         return;
     };
     let record = game_record(&game);
-    let platform = record.as_ref().and_then(|g| {
-        g.get("platform")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    });
-    let executable = record
-        .as_ref()
-        .and_then(|g| {
-            g.get("executablePath")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .filter(|p| !p.is_empty());
     let access = access_action();
-    let eligible = record.is_some()
-        && eligibility::is_v2_supported(&game.shop, platform.as_deref(), &game.object_id);
-    // emulator games need their ROM or disc
-    let has_exe = match &record {
-        Some(record) if hydra_cloud_save::emulator::provider_kind(Some(record)).is_some() => {
-            eligibility::has_executable_selection_for(record)
-        }
-        _ => eligibility::has_executable_selection(&game.shop, executable.as_deref()),
-    };
+    let eligible = record.is_some() && eligibility::is_v2_eligible(&game.shop);
+    let has_exe = record
+        .as_ref()
+        .is_some_and(eligibility::has_executable_selection_for);
     let running = is_running(&game);
     let (was_enabled, now_enabled) = with(|c| {
         let before = c.state.can_check();
         c.state.access = access;
         c.state.eligible = eligible;
-        // the recompilation hero shows the widget whenever it has a record
-        c.state.hero_mode = if c.record_override.is_some() {
-            Some("v2")
-        } else {
-            eligibility::hero_mode(&game.shop, platform.as_deref())
-        };
+        c.state.hero_mode = eligibility::hero_mode(&game.shop);
         c.state.has_executable_path = has_exe;
         c.state.is_game_running = running;
         c.was_running = running;
-        c.platform = platform.clone();
-        c.state.provider = record
-            .as_ref()
-            .and_then(|r| hydra_cloud_save::emulator::provider_kind(Some(r)));
         (before, c.state.can_check())
     });
-    super::emulator::on_game_state(record.as_ref());
     if now_enabled && (!was_enabled || with(|c| c.state.overview.is_none() && !c.refresh_in_flight))
     {
         refresh();
@@ -471,14 +361,12 @@ pub fn refresh() {
                 c.refresh_in_flight = false;
                 match result {
                     Ok(overview) => {
-                        c.state.refresh_error_code = None;
                         c.state.automatic_sync = Some(overview.is_automatic_sync_enabled);
                         c.state.overview = Some(overview);
                     }
                     Err(error) => {
                         log::error!("[Cloud Save] Overview failed: {error}");
                         c.state.refresh_error = true;
-                        c.state.refresh_error_code = eligibility::disc_error_code(&error.message);
                     }
                 }
             });
@@ -566,23 +454,15 @@ fn maybe_sync_on_page_open() {
     let Some(game) = with(|c| c.state.game.clone()) else {
         return;
     };
-    // a RetroArch game waits while the cloud save modal is open (its
-    // RetroArch setup), and runs once RetroArch is ready
-    let modal_visible = cloud_save_ui::is_panel_open();
     let should = with(|c| {
         let s = &c.state;
-        let retroarch = s.provider == Some("retroarch");
         !s.approval_gate
-            && !(retroarch && modal_visible)
             && s.eligible
             && presentation::should_sync_on_game_page(presentation::GamePageSyncInput {
                 overview: s.overview.as_ref(),
                 shop: &game.shop,
-                platform: c.platform.as_deref(),
-                object_id: Some(&game.object_id),
                 can_use_cloud_saves: s.access == "open",
                 has_executable_path: s.has_executable_path,
-                retroarch_executable_status: s.retroarch_status,
                 is_game_running: s.is_game_running,
                 is_syncing: s.syncing,
                 is_in_flight: c.page_sync_in_flight,
@@ -680,7 +560,6 @@ pub fn on_event(event: Event) {
 /// syncing state ends.
 fn after_operation() {
     with(|c| c.state.syncing = false);
-    super::emulator::refresh_disc_status();
     refresh();
     refresh_file_details();
     render();
@@ -710,7 +589,7 @@ pub fn on_games_running() {
 /// The known sync errors: the upload limits and restore metadata errors
 /// get their own toast. Returns whether it was one of them.
 fn show_known_error(message: &str) -> bool {
-    super::emulator::show_known_error(message) || cloud_save_ui::show_known_sync_error(message)
+    cloud_save_ui::show_known_sync_error(message)
 }
 
 /// A failed operation: a known error gets its toast, any other the panel's
@@ -747,7 +626,6 @@ pub fn open_manager() {
     if paywall_or_sign_in(access) {
         return;
     }
-    super::emulator::recheck();
     cloud_save_ui::open_panel_modal(false);
 }
 
@@ -767,8 +645,7 @@ fn open_pending_approval() {
     let Some(game) = with(|c| c.state.game.clone()) else {
         return;
     };
-    let platform = with(|c| c.platform.clone());
-    if !eligibility::is_v2_eligible(&game.shop, platform.as_deref(), &game.object_id) {
+    if !eligibility::is_v2_eligible(&game.shop) {
         return;
     }
     let loaded = ctx()
@@ -1117,27 +994,6 @@ pub fn approval_error_key(error: Option<&str>, purpose: Option<&str>) -> Option<
     })
 }
 
-/// Big Picture's approval modal: the approval, its error key, selecting,
-/// confirming.
-pub fn bp_approval() -> Option<(CustomPathApproval, Option<&'static str>, bool, bool)> {
-    with(|c| {
-        c.state.approval.clone().map(|a| {
-            (
-                a,
-                c.state.approval_error,
-                c.state.approval_selecting,
-                c.state.approval_confirming,
-            )
-        })
-    })
-}
-
-/// Big Picture's path pick: the path its file explorer picked (no system
-/// dialog) goes through the same selection.
-pub fn approval_select_path(path: String) {
-    approval_select_with(move |_| Some(std::path::PathBuf::from(path)));
-}
-
 /// The approval's Select / Folder / File: the system dialog.
 pub fn approval_select(file: bool) {
     approval_select_with(move |approval: &CustomPathApproval| {
@@ -1386,8 +1242,7 @@ impl CloudSaveActions for Backend {
         run_operation(None);
     }
 
-    /// The page-open sync runs again once the modal closes (a RetroArch game
-    /// waits for it).
+    /// The page-open sync runs again once the modal closes.
     fn panel_closed(&self) {
         maybe_sync_on_page_open();
     }
@@ -1456,11 +1311,7 @@ impl CloudSaveActions for Backend {
     }
 
     fn approval_choose_path(&self, _approval_id: &str, kind: CustomPathKind) {
-        if super::destinations::is_open() {
-            super::destinations::select();
-        } else {
-            approval_select(kind == CustomPathKind::File);
-        }
+        approval_select(kind == CustomPathKind::File);
     }
 
     fn approval_use_suggested_path(&self, _approval_id: &str) {

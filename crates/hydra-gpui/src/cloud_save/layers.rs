@@ -63,7 +63,6 @@ fn escape() {
     })
     .flatten();
     match top {
-        Some(4) => super::emulator::picker_closed(),
         Some(3) => confirm_cancelled(),
         Some(2) => super::modals::approval_close(),
         Some(1) => super::files::files_close_requested(),
@@ -175,7 +174,6 @@ impl Render for Layers {
                 s.layers[1].is_some(),
                 s.layers[2].is_some(),
                 s.layers[3].is_some(),
-                s.layers[4].is_some(),
             ]
         }) else {
             return div().into_any_element();
@@ -245,11 +243,6 @@ impl Render for Layers {
                     |_, _| confirm_cancelled(),
                 ));
             }
-        }
-        if open[4]
-            && let Some(el) = super::emulator::render_picker(now, window)
-        {
-            stack = stack.child(el);
         }
         div()
             .size_full()

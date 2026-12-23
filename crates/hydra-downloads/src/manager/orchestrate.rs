@@ -787,7 +787,7 @@ impl Manager {
             .iter()
             .find(|d| layout::is_active_like(d) && layout::id(d) != id)
             .cloned();
-        let view = layout::big_picture_view(&downloads, &state);
+        let view = layout::area_view(&downloads, &state);
         let is_hero = view.hero_id.as_deref() == Some(id);
         let queue_ids: Vec<String> = view.queue_ids.into_iter().filter(|e| e != id).collect();
         let paused_ids: Vec<String> = view.paused_ids.into_iter().filter(|e| e != id).collect();

@@ -98,12 +98,7 @@ pub fn init(user_data: &Path, enabled: bool, language: &str) {
         http_client: hydra_store::http_client,
         usage_changed: || crate::ui_thread::invoke(follow_usage),
     });
-    hydra_analytics::set_known_codes(
-        hydra_cloud_save::ERROR_CODES
-            .iter()
-            .chain(hydra_emulators::ERROR_CODES)
-            .copied(),
-    );
+    hydra_analytics::set_known_codes(hydra_cloud_save::ERROR_CODES.iter().copied());
     logger::set_hooks(logger::Hooks {
         error: hydra_analytics::error_at,
         panic: hydra_analytics::panic_at,
@@ -628,7 +623,7 @@ fn show_view(is: impl Fn(&Shown) -> bool, screen: &'static str, view: u64) {
     });
 }
 
-/// The window was just hidden (to the tray, or by Big Picture): gpui reports
+/// The window was just hidden (to the tray): gpui reports
 /// that later.
 pub fn hidden(window: &Window) {
     let id = window.window_handle().window_id();

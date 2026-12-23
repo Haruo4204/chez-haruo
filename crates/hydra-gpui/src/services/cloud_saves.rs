@@ -13,7 +13,7 @@ use crate::{app, nav, shell, ui_thread};
 
 pub fn init() {
     let core = app::core();
-    // the automatic sync and emulator cloud save defaults' migrations, once,
+    // the automatic sync default's migration, once,
     // before anything reads the mode
     hydra_cloud_save::default_migration::run_startup_migrations(&core.db);
     hydra_cloud_save::init(Ctx {
@@ -27,25 +27,6 @@ pub fn init() {
             ui_thread::invoke(move |_| crate::cloud_save::page::on_event(event));
         }),
     });
-    // the emulator saves providers (RetroArch, RPCS3, shadPS4)
-    hydra_emulators::cloud_save_retroarch::register(core.db.clone(), core.native_dir.clone());
-    hydra_emulators::cloud_save_rpcs3::register(core.db.clone(), core.api.clone());
-    hydra_emulators::cloud_save_shadps4::register(core.db.clone(), core.api.clone());
-    // the recompilation ports
-    let db = core.db.clone();
-    hydra_emulators::cloud_save_recompilation::register(
-        core.db.clone(),
-        Box::new(move || {
-            let prefs: Option<Value> = db.get(hydra_db::keys::USER_PREFERENCES);
-            prefs
-                .as_ref()
-                .and_then(|p| p.get("downloadsPath"))
-                .and_then(Value::as_str)
-                .filter(|p| !p.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| crate::game::default_downloads_path().into())
-        }),
-    );
     // a Windows game's default Wine prefix on Linux. It runs on the
     // overview's worker thread: the database handle is captured (app::db()
     // is the UI thread's and panicked there, leaving the cloud saves modal
@@ -88,15 +69,9 @@ pub fn init() {
     hydra_launch::watcher::add_lifecycle_hook(on_lifecycle);
 }
 
-/// The game is running: a watched session, an emulator or recompilation
-/// session on the game, or the recompilation port itself.
+/// The game is running: a watched session.
 pub fn is_game_running(game: &GameId) -> bool {
-    let key = game.level_key();
-    super::games::is_running_now(&key)
-        || hydra_launch::watcher::is_external_running(&key)
-        || hydra_cloud_save::recompilation::parse_cloud_save_object_id(&game.shop, &game.object_id)
-            .and_then(|(id, slug)| hydra_emulators::recompilation::Ref::parse(&id, &slug))
-            .is_some_and(|port| hydra_emulators::recompilation::is_running(&port))
+    super::games::is_running_now(&game.level_key())
 }
 
 /// The cloud save half of a launch's Linux compatibility setup: a Windows

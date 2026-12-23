@@ -1,5 +1,5 @@
-//! The Large view's card: 300px tall, the hero filling it (or, for classics,
-//! the art over its blurred backdrop), the 35deg sheen, size bars and badges
+//! The Large view's card: 300px tall, the hero filling it (or, with
+//! only an icon, the icon over its blurred backdrop), the 35deg sheen, size bars and badges
 //! at the top, the logo (or the title) in the middle and the achievement bar
 //! at the bottom.
 //! Hover: scale 1.01, a `0 8px 16px rgba(0,0,0,.3)` shadow and a white .1
@@ -12,12 +12,12 @@ use std::sync::Arc;
 
 use gpui::{
     Bounds, BoxShadow, FontWeight, IntoElement, PaintQuad, ParentElement, RenderImage,
-    SharedString, Styled, canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*,
-    px, size, svg,
+    SharedString, Styled, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px,
+    size, svg,
 };
 
 use crate::assets::icon;
-use crate::card::{CardCtx, badge_tip, frost_badge, installed_title, rainbow_badge};
+use crate::card::{CardCtx, badge_tip, frost_badge, installed_title};
 use crate::data::{ArtMode, CardInfo};
 use crate::geom::{contain_fit, cover_fit, image_aspect, radii, scaled};
 use crate::gradients::paint_vertical;
@@ -45,19 +45,19 @@ pub fn card_large(
 ) -> gpui::Div {
     let (x, y, w, h) = slot;
     let (bx, by, bw, bh) = (x, y, w, h);
-    let classics = art.mode == ArtMode::Classics;
+    let framed = art.mode == ArtMode::Framed;
     let hero = art.hero.map(|a| a.image.clone());
-    let frost = if classics {
+    let frost = if framed {
         None
     } else {
         art.hero.and_then(|a| a.frost.clone())
     };
     let backdrop = art.hero.and_then(|a| a.backdrop.clone());
     let placeholder = art.placeholder.clone();
-    let playing = art.playing.clone().filter(|_| !classics);
+    let playing = art.playing.clone().filter(|_| !framed);
     let hero_bounds: crate::card::CoverBounds = Rc::new(Cell::new(None));
     let native = ctx.native_backdrop;
-    let fade = !classics && info.has_achievements();
+    let fade = !framed && info.has_achievements();
     let sheen = ctx.sheen.clone();
 
     // ---- background, sheen, gradient, border (the second pass is a drag
@@ -78,7 +78,7 @@ pub fn card_large(
                     .background(hex(theme::BACKGROUND))
                     .corner_radii(radii(8.)),
             );
-            if classics {
+            if framed {
                 // blur(18px) saturate(1.1), scale(1.2), opacity .6 (baked)
                 if let Some(backdrop) = backdrop.clone() {
                     let fit = scaled(cover_fit(b, image_aspect(&backdrop)), 1.2);
@@ -336,30 +336,7 @@ pub fn card_large(
         }
         right.push(imports.into_any_element());
     }
-    if !info.platform_label.is_empty() {
-        right.push(
-            rainbow_badge(ctx.grads.clone(), ctx.scale_factor)
-                .h(px(28.))
-                .max_w(px(96.))
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(theme::TINY_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hex(theme::MUTED))
-                        .child(info.platform_label.clone()),
-                )
-                .into_any_element(),
-        );
-    }
-    if info.ready && info.emulator == 0 {
+    if info.ready {
         right.push(
             installed_title(
                 &info.id,
@@ -380,31 +357,6 @@ pub fn card_large(
                             .text_size(px(theme::SMALL_SIZE))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(white(0.95))
-                            .child(ctx.installed_label.clone()),
-                    ),
-            )
-            .into_any_element(),
-        );
-    }
-    if info.ready && info.emulator > 0 {
-        right.push(
-            installed_title(
-                &info.id,
-                rainbow_badge(ctx.grads.clone(), ctx.scale_factor)
-                    .h(px(28.))
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .when_some(ctx.emulator.clone(), |d, emu| {
-                        d.child(img(emu).size(px(16.)).rounded(px(4.)).flex_none())
-                    })
-                    .child(
-                        div()
-                            .whitespace_nowrap()
-                            .text_size(px(theme::SMALL_SIZE))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hex(theme::MUTED))
                             .child(ctx.installed_label.clone()),
                     ),
             )

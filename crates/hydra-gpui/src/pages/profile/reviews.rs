@@ -430,7 +430,7 @@ impl ProfilePage {
                 tr("game_details.delete_review_modal_delete_button"),
                 tr("game_details.delete_review_modal_cancel_button"),
                 true,
-                move |_, cx| {
+                move |_, _cx| {
                     let api = app::api();
                     let path = format!(
                         "/games/{}/{}/reviews/{id}",
@@ -629,8 +629,7 @@ impl ProfilePage {
                 let seconds = num(r, "playTimeInSeconds");
                 let created = hydra_core::library::parse_iso_millis(&text(r, "createdAt"))
                     .unwrap_or_default();
-                let date =
-                    hydra_i18n::date::format_distance(&language, created, app::now_ms(), true);
+                let date = hydra_i18n::date::format_distance(created, app::now_ms(), true);
                 let game = r.get("game").cloned().unwrap_or_default();
                 if let Some(url) = game.get("iconUrl").and_then(Value::as_str) {
                     self.load_review_icon(review, &id, url, cx);

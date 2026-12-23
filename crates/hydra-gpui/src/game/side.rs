@@ -15,7 +15,6 @@ use gpui::{
 use super::widgets::skeleton;
 use super::{GamePage, rich};
 use crate::assets::icon;
-use crate::nav::NavEvent;
 use crate::theme::{self, Tween, black, ease, hex, white};
 
 thread_local! {
@@ -297,10 +296,6 @@ impl GamePage {
 
         let _shared = self.shared.clone();
         let i18n = crate::app::i18n();
-        // ---- PC versions
-        if let Some(section) = self.lazy_part("ports", |p| p.render_ports(now, cx)) {
-            sections.push(section);
-        }
         // ---- ProtonDB (Linux only)
         if crate::pages::catalogue::show_proton()
             && let Some(section) = self.lazy_part("protondb", |p| p.render_protondb(now, cx))
@@ -431,12 +426,6 @@ impl GamePage {
         // ---- screenshots (not for custom games)
         if let Some(section) =
             self.lazy_part("screenshots", |p| p.render_screenshots(sidebar_w, now, cx))
-        {
-            sections.push(section);
-        }
-
-        // ---- LaunchBox details (classics; launchbox_details.rs)
-        if let Some(section) = self.lazy_part("launchbox", |p| p.render_launchbox_details(now, cx))
         {
             sections.push(section);
         }
@@ -631,7 +620,7 @@ impl GamePage {
         // ---- requirements
         if !self.lazy.near("requirements") {
             sections.push(self.lazy.placeholder("requirements"));
-        } else if self.details.is_some() && self.route.shop != "launchbox" {
+        } else if self.details.is_some() {
             let recommended = self.requirements_recommended;
             let which = if recommended { 1 } else { 0 };
             let lines: Vec<AnyElement> = self.requirements[which]
@@ -1099,179 +1088,5 @@ impl GamePage {
             }
         };
         Some(self.section("protondb", self.tr("catalogue.protondb"), now, content, cx))
-    }
-
-    /// GET /games/launchbox/:id/recompilations (classics only).
-    pub(super) fn fetch_ports(&mut self, cx: &mut Context<Self>) {
-        if self.route.shop != "launchbox" {
-            return;
-        }
-        let api = crate::app::api();
-        let object_id = self.route.object_id.clone();
-        let weak = cx.entity().downgrade();
-        crate::ui_thread::spawn(
-            "game-ports",
-            move || match api.get(
-                &format!("/games/launchbox/{object_id}/recompilations"),
-                &[],
-                hydra_core::api::Options::public(),
-            ) {
-                Ok(serde_json::Value::Array(items)) => items,
-                _ => Vec::new(),
-            },
-            move |list, cx| {
-                let _ = weak.update(cx, |page, cx| {
-                    crate::pages::recompilation::preload_ports(&page.route.object_id, &list, cx);
-                    page.ports = list;
-                    page.check_port_tip(cx);
-                    cx.notify();
-                });
-            },
-        );
-    }
-
-    /// The PC versions section: a row per port (icon, name, tested medal and
-    /// author) opening its project page.
-    fn render_ports(&mut self, now: Instant, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // the RECOMPILATIONS flag, read when drawn (the flags may land later)
-        if self.ports.is_empty() || !crate::services::features::enabled("RECOMPILATIONS") {
-            return None;
-        }
-        let text = |v: &serde_json::Value, k: &str| {
-            v.get(k)
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_string()
-        };
-        let object_id = self.route.object_id.clone();
-        let ports = self.ports.clone();
-        let rows: Vec<AnyElement> = ports
-            .iter()
-            .map(|port| {
-                let slug = text(port, "slug");
-                let level = port
-                    .pointer("/tested/level")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("untested")
-                    .to_string();
-                let key = format!("port:{slug}");
-                let icon_url = text(port, "iconUrl");
-                let has_icon = !icon_url.is_empty();
-                if has_icon {
-                    // drawn inside the 1px border
-                    self.images
-                        .request(&key, &icon_url, super::Recipe::Fill(52, 52));
-                }
-                let picture = self.images.get(&key).map(|i| i.image.clone());
-                let meta = format!(
-                    "{} · {}",
-                    crate::app::tr(&format!("recompilation.tested_level_short_{level}")),
-                    text(port, "author")
-                );
-                let path = format!(
-                    "/recompilation/{}/{}",
-                    crate::nav::encode(&object_id),
-                    crate::nav::encode(&slug)
-                );
-                div()
-                    .id(SharedString::from(key))
-                    .p(px(8.))
-                    .rounded(px(4.))
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .cursor_pointer()
-                    .bg(white(0.0))
-                    .transitions(|t| t.bg(millis(100).with_easing(ease)))
-                    .hover(|s| s.bg(white(0.15)))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(NavEvent::Navigate(path.clone().into()))
-                    }))
-                    // list__item-image: the icon on a light backdrop (0.14)
-                    // with a 1px border (0.08), so dark transparent icons
-                    // stand out; a plain box without one
-                    .child(
-                        div()
-                            .size(px(54.))
-                            .flex_none()
-                            .rounded(px(4.))
-                            .overflow_hidden()
-                            .map(|d| {
-                                if has_icon {
-                                    d.bg(white(0.14))
-                                        .border_1()
-                                        .border_color(white(0.08))
-                                        .children(picture.map(|image| {
-                                            gpui::img(image).rounded(px(3.)).size_full()
-                                        }))
-                                } else {
-                                    d.bg(white(0.06))
-                                }
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(theme::BODY_SIZE))
-                                    .text_color(hex(theme::MUTED))
-                                    .child(text(port, "name")),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .child(crate::pages::recompilation::tested_medal(&level, 12.))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .text_size(px(11.67))
-                                            .text_color(hex(theme::MUTED))
-                                            .child(meta),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        svg()
-                            .path(icon("chevron-right"))
-                            .size(px(16.))
-                            .flex_none()
-                            .text_color(hex(theme::MUTED))
-                            .opacity(0.6),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        let content = div()
-            .p(px(16.))
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .children(rows)
-            .into_any_element();
-        let title = crate::app::tr("recompilation.pc_versions");
-        let section = self.section("pcversions", title, now, content, cx);
-        // the first-visit tip around the section
-        Some(match self.port_tip_layer(now, cx) {
-            Some(layer) => div()
-                .relative()
-                .child(section)
-                .child(layer)
-                .into_any_element(),
-            None => section,
-        })
     }
 }

@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::model::{
-    file_key, FileIdentity, ManifestSnapshot, RemoteSnapshotSummary, RestoreManifest, SnapshotFile,
-    SnapshotVariant, StateMetadata,
+    FileIdentity, ManifestSnapshot, RemoteSnapshotSummary, RestoreManifest, SnapshotFile,
+    SnapshotVariant, file_key,
 };
 
 pub type Error = String;
@@ -82,23 +82,6 @@ fn is_safe_folder_segment(value: &str) -> bool {
         && !value.contains('/')
         && !value.contains('\\')
         && !value.contains('\0')
-}
-
-fn is_state_metadata(value: &Value) -> bool {
-    let Some(metadata) = value.as_object() else {
-        return false;
-    };
-    let short = |v: &Value| {
-        v.as_str()
-            .is_some_and(|s| !s.is_empty() && s.encode_utf16().count() <= 255)
-    };
-    metadata
-        .keys()
-        .all(|key| ["emulatorId", "coreId", "version", "hostPlatform"].contains(&key.as_str()))
-        && metadata.get("emulatorId").is_some_and(short)
-        && ["coreId", "version", "hostPlatform"]
-            .iter()
-            .all(|field| metadata.get(*field).is_none_or(short))
 }
 
 /// A 17-digit SteamID64 in the individual account range.
@@ -192,7 +175,7 @@ pub fn check_variants(variants: &[SnapshotVariant], shop: Option<&str>) -> Resul
 pub fn validate_file(value: &Value) -> Result<SnapshotFile, Error> {
     let invalid = || "Invalid Cloud Save snapshot file".to_string();
     let file = value.as_object().ok_or_else(invalid)?;
-    let mut keys = vec![
+    let keys = [
         "variantId",
         "rawPath",
         "relativePath",
@@ -200,10 +183,6 @@ pub fn validate_file(value: &Value) -> Result<SnapshotFile, Error> {
         "sizeBytes",
         "lastModifiedAt",
     ];
-    let metadata = file.get("stateMetadata");
-    if metadata.is_some() {
-        keys.push("stateMetadata");
-    }
     let variant_id = non_empty(file.get("variantId"));
     let raw_path = non_empty(file.get("rawPath"));
     let relative_path = file.get("relativePath").and_then(Value::as_str);
@@ -211,7 +190,6 @@ pub fn validate_file(value: &Value) -> Result<SnapshotFile, Error> {
     let size = safe_integer(file.get("sizeBytes"), 0);
     let modified = non_empty(file.get("lastModifiedAt"));
     let ok = has_only_keys(file, &keys)
-        && metadata.is_none_or(is_state_metadata)
         && variant_id.is_some_and(is_hash)
         && raw_path.is_some_and(|p| !p.contains('\\'))
         && relative_path.is_some_and(is_safe_relative_path)
@@ -228,10 +206,6 @@ pub fn validate_file(value: &Value) -> Result<SnapshotFile, Error> {
         hash: hash.unwrap_or_default().to_string(),
         size_bytes: size.unwrap_or_default(),
         last_modified_at: modified.unwrap_or_default().to_string(),
-        state_metadata: metadata
-            .map(|m| serde_json::from_value::<StateMetadata>(m.clone()))
-            .transpose()
-            .map_err(|_| invalid())?,
     })
 }
 
@@ -410,31 +384,19 @@ pub fn validate_restore_manifest(value: &Value) -> Result<RestoreManifest, Error
         .get("snapshot")
         .and_then(Value::as_object)
         .ok_or_else(invalid_snapshot)?;
-    let has_slug = snapshot.contains_key("recompilationSlug");
-    let keys: &[&str] = if has_slug {
-        &["id", "version", "shop", "objectId", "recompilationSlug"]
-    } else {
-        &["id", "version", "shop", "objectId"]
-    };
     let shop = snapshot.get("shop").and_then(Value::as_str);
-    let slug = snapshot.get("recompilationSlug").filter(|v| !v.is_null());
-    let ok = has_only_keys(snapshot, keys)
+    let ok = has_only_keys(snapshot, &["id", "version", "shop", "objectId"])
         && non_empty(snapshot.get("id")).is_some()
         && safe_integer(snapshot.get("version"), 1).is_some()
-        && matches!(shop, Some("steam" | "epic" | "launchbox"))
-        && non_empty(snapshot.get("objectId")).is_some()
-        && slug.is_none_or(|s| shop == Some("launchbox") && non_empty(Some(s)).is_some());
+        && matches!(shop, Some("steam" | "epic"))
+        && non_empty(snapshot.get("objectId")).is_some();
     if !ok {
         return Err(invalid_snapshot());
     }
     let shop = shop.unwrap_or_default().to_string();
-    let base_object_id = non_empty(snapshot.get("objectId")).unwrap_or_default();
-    let object_id = match slug.and_then(Value::as_str) {
-        Some(slug) if !slug.is_empty() => {
-            crate::recompilation::to_cloud_save_object_id(base_object_id, slug)
-        }
-        _ => base_object_id.to_string(),
-    };
+    let object_id = non_empty(snapshot.get("objectId"))
+        .unwrap_or_default()
+        .to_string();
     let variants = validate_variants(&response["variants"], Some(&shop))?;
     let files = validate_files(&response["files"], Some(&variants))?;
     let custom = match response.get("customPathRawPaths") {

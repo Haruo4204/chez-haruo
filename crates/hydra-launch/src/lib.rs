@@ -208,7 +208,7 @@ pub(crate) fn detach(command: &mut Command) {
 fn spawn_detached(mut command: Command) -> std::io::Result<u32> {
     if hydra_core::test_mode::block("detached process spawn (hydra-launch)") {
         drop(command);
-        return Err(std::io::Error::other("Big Picture test run"));
+        return Err(std::io::Error::other("test run"));
     }
     detach(&mut command);
     let mut child = command.spawn()?;

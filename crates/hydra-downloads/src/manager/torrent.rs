@@ -530,7 +530,6 @@ impl Manager {
             let id = id.clone();
             std::thread::spawn(move || {
                 this.bind_executable(&id);
-                this.auto_link_classics_discs(&id);
             });
         }
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());

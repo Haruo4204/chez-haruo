@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::SharedString;
-use hydra_core::library::{self, Category, Collection, Presentation, SortBy};
+use hydra_core::library::{self, Collection, Presentation, SortBy};
 use hydra_db::{Db, keys};
 use hydra_i18n::I18n;
 use serde_json::Value;
@@ -98,9 +98,7 @@ impl ViewMode {
 pub struct PageFilters {
     pub sort_by: SortBy,
     pub view: ViewMode,
-    pub category: Category,
     pub sources: Vec<String>,
-    pub platforms: Vec<String>,
     pub installed_only: bool,
     pub collection: Option<String>,
     pub query: String,
@@ -110,8 +108,8 @@ impl PageFilters {
     /// The library page's filters saved in `localStorage`.
     pub fn stored(db: &Db) -> Self {
         let stored_category = local_storage(db, "library-category");
-        let (category, sources) = if stored_category.as_deref() == Some("steam_library") {
-            (Category::Pc, vec!["steam".to_string()])
+        let sources = if stored_category.as_deref() == Some("steam_library") {
+            vec!["steam".to_string()]
         } else {
             let sources = parse_list(local_storage(db, "library-sources"));
             let known: Vec<String> = ["hydra", "steam", "epic"]
@@ -119,15 +117,11 @@ impl PageFilters {
                 .filter(|s| sources.iter().any(|v| v == *s))
                 .map(|s| s.to_string())
                 .collect();
-            let sources = if !known.is_empty() && known.len() < 3 {
+            if !known.is_empty() && known.len() < 3 {
                 known
             } else {
                 Vec::new()
-            };
-            (
-                Category::parse(stored_category.as_deref().unwrap_or_default()),
-                sources,
-            )
+            }
         };
         let view = ViewMode::parse(&local_storage(db, "library-view-mode").unwrap_or_default());
         PageFilters {
@@ -135,9 +129,7 @@ impl PageFilters {
                 .map(|v| SortBy::parse(&v))
                 .unwrap_or(SortBy::TitleAsc),
             view,
-            category,
             sources,
-            platforms: parse_list(local_storage(db, "library-platforms")),
             installed_only: local_storage(db, "library-installed-only").as_deref() == Some("true"),
             collection: local_storage(db, "library-collection").filter(|c| !c.is_empty()),
             query: String::new(),
@@ -158,22 +150,6 @@ pub fn fuzzy_matches(title: &str, query: &str) -> bool {
         }
     }
     query_chars.peek().is_none()
-}
-
-pub fn platform_options(groups: &[Rc<Presentation>]) -> Vec<String> {
-    let mut set: Vec<String> = Vec::new();
-    for group in groups {
-        for member in &group.members {
-            if member.shop() == "launchbox"
-                && let Some(platform) = member.str("platform").filter(|p| !p.is_empty())
-                && !set.iter().any(|s| s == platform)
-            {
-                set.push(platform.to_string());
-            }
-        }
-    }
-    set.sort_by(|a, b| library::compare_titles(a, b));
-    set
 }
 
 /// The library's sources (hydra always) and whether any game is imported.
@@ -203,44 +179,14 @@ fn available_sources_rc(groups: &[Rc<Presentation>]) -> (Vec<&'static str>, bool
     )
 }
 
-fn filter_rc(
-    games: &[Rc<Presentation>],
-    category: Category,
-    sources: &[String],
-    platforms: &[String],
-) -> Vec<Rc<Presentation>> {
-    let classics = |p: &Presentation| p.game.shop() == "launchbox";
-    let sources: HashSet<&str> = if category.shows_sources() {
-        sources.iter().map(String::as_str).collect()
-    } else {
-        HashSet::new()
-    };
-    let platforms: HashSet<&str> = if category.shows_platforms() {
-        platforms.iter().map(String::as_str).collect()
-    } else {
-        HashSet::new()
-    };
+fn filter_rc(games: &[Rc<Presentation>], sources: &[String]) -> Vec<Rc<Presentation>> {
     games
         .iter()
-        .filter(|p| match category {
-            Category::Pc => !classics(p),
-            Category::Classics => classics(p),
-            Category::All => true,
-        })
         .filter(|p| {
-            if sources.is_empty() && platforms.is_empty() {
-                return true;
-            }
-            if classics(p) {
-                return platforms.is_empty()
-                    || p.game
-                        .str("platform")
-                        .is_some_and(|pl| platforms.contains(pl));
-            }
             sources.is_empty()
                 || p.members
                     .iter()
-                    .any(|m| sources.contains(library::game_source(m)))
+                    .any(|m| sources.iter().any(|s| s == library::game_source(m)))
         })
         .cloned()
         .collect()
@@ -260,16 +206,6 @@ pub fn filter_ordered(groups: &[Rc<Presentation>], f: &PageFilters) -> Vec<Rc<Pr
     } else {
         Vec::new()
     };
-    let platform_options = platform_options(groups);
-    let platforms: Vec<String> = if platform_options.is_empty() {
-        Vec::new()
-    } else {
-        f.platforms
-            .iter()
-            .filter(|p| platform_options.contains(p))
-            .cloned()
-            .collect()
-    };
     let mut base: Vec<Rc<Presentation>> = groups.to_vec();
     match f.collection.as_deref() {
         Some(FAVORITES_COLLECTION_ID) => base.retain(|g| g.game.flag("favorite")),
@@ -278,7 +214,7 @@ pub fn filter_ordered(groups: &[Rc<Presentation>], f: &PageFilters) -> Vec<Rc<Pr
             base.retain(|g| g.game.collection_ids().iter().any(|id| id == collection))
         }
     }
-    let mut out = filter_rc(&base, f.category, &effective_sources, &platforms);
+    let mut out = filter_rc(&base, &effective_sources);
     if f.installed_only {
         out.retain(|g| g.game.is_installed());
     }
@@ -296,8 +232,8 @@ pub enum ArtMode {
     Cover,
     /// a picked cover: contain on #0a0a0a
     Contain,
-    /// classics: blurred backdrop + the art at up to 80% x 80%
-    Classics,
+    /// only an icon: blurred backdrop + the icon at up to 80% x 80%
+    Framed,
     /// no art at all: the image icon placeholder
     None,
 }
@@ -385,7 +321,6 @@ pub fn plan_for(
             .and_then(Value::as_array)
             .is_some_and(|types| types.iter().any(|t| t.as_str() == Some(kind)))
     };
-    let classics = game.shop() == "launchbox";
     let candidates = art_candidates(group, large, &selected);
     let Some(&(raw, chosen)) = candidates.get(level) else {
         return Plan {
@@ -396,8 +331,8 @@ pub fn plan_for(
         };
     };
     // The large card fills its hero box even for a chosen grid cover.
-    let mode = if classics && !chosen {
-        ArtMode::Classics
+    let mode = if !chosen && game.str("iconUrl") == Some(raw) {
+        ArtMode::Framed
     } else if chosen && !large {
         ArtMode::Contain
     } else {
@@ -441,15 +376,12 @@ fn art_candidates<'a>(
     selected: &dyn Fn(&str) -> bool,
 ) -> Vec<(&'a str, bool)> {
     let game = &group.game;
-    let classics = game.shop() == "launchbox";
     let mut candidates: Vec<(Option<&str>, bool)> = Vec::new();
     if large {
         candidates.push((game.str("customHeroImageUrl"), true));
         candidates.push((game.str("libraryHeroImageUrl"), selected("hero")));
-        if !classics {
-            candidates.push((game.str("customCoverImageUrl"), true));
-            candidates.push((game.str("coverImageUrl"), selected("grid")));
-        }
+        candidates.push((game.str("customCoverImageUrl"), true));
+        candidates.push((game.str("coverImageUrl"), selected("grid")));
     } else {
         candidates.push((game.str("customCoverImageUrl"), true));
         candidates.push((game.str("coverImageUrl"), selected("grid")));
@@ -529,9 +461,7 @@ pub struct CardInfo {
     pub concealed: bool,
     pub steam_badge: bool,
     pub epic_badge: bool,
-    pub platform_label: SharedString,
     pub ready: bool,
-    pub emulator: i32,
     pub show_achievements: bool,
     pub achievements: i32,
     pub unlocked: i32,
@@ -576,55 +506,6 @@ pub fn format_play_time(i18n: &I18n, ms: f64, short: bool) -> String {
     }
 }
 
-/// The classics badge: the platform label and the emulator icon.
-pub fn classics_badge(shop: &str, platform: Option<&str>) -> (Option<&'static str>, i32) {
-    if shop != "launchbox" {
-        return (None, 0);
-    }
-    let Some(platform) = platform else {
-        return (None, 0);
-    };
-    let p = platform.to_lowercase();
-    let squashed: String = p.chars().filter(|c| !c.is_whitespace()).collect();
-    let word = |w: &str| {
-        p.split(|c: char| !c.is_alphanumeric() && c != '_')
-            .any(|part| part == w)
-    };
-    // the emulator's system, then its label (Dolphin's: GC or Wii)
-    let system = match hydra_emulators::known::platform_to_system(Some(platform)) {
-        Some("psp") => Some(("PSP", 4)),
-        Some("ps4") => Some(("PS4", 7)),
-        Some("ps3") => Some(("PS3", 3)),
-        Some("ps2") => Some(("PS2", 2)),
-        Some("ps1") => Some(("PS", 1)),
-        Some("dolphin") if squashed.contains("gamecube") => Some(("GC", 5)),
-        Some("dolphin") => Some(("Wii", 5)),
-        _ => None,
-    };
-    if let Some((label, emulator)) = system {
-        return (Some(label), emulator);
-    }
-    let retro = if squashed.contains("gameboyadvance") || word("gba") {
-        Some("GBA")
-    } else if squashed.contains("gameboycolor") || word("gbc") {
-        Some("GBC")
-    } else if squashed.contains("gameboy") || word("gb") {
-        Some("GB")
-    } else if squashed.contains("nintendo64") || word("n64") {
-        Some("N64")
-    } else if squashed.contains("supernintendo") || word("snes") {
-        Some("SNES")
-    } else if squashed.contains("nintendoentertainmentsystem") || word("nes") || word("famicom") {
-        Some("NES")
-    } else {
-        None
-    };
-    match retro {
-        Some(label) => (Some(label), 6),
-        None => (None, 0),
-    }
-}
-
 pub fn card_info(group: &Presentation, prefs: &Value, i18n: &I18n) -> CardInfo {
     let game = &group.game;
     let active: Vec<&library::LibraryGame> = group
@@ -646,12 +527,7 @@ pub fn card_info(group: &Presentation, prefs: &Value, i18n: &I18n) -> CardInfo {
     .iter()
     .map(|k| game.number(k).unwrap_or(0.0).max(0.0))
     .sum::<f64>();
-    let (label, emulator) = classics_badge(game.shop(), game.str("platform"));
-    let ready = if game.shop() == "launchbox" {
-        game.str("selectedDiscPath").is_some_and(|p| !p.is_empty())
-    } else {
-        game.is_installed()
-    };
+    let ready = game.is_installed();
     let achievements = game.number("achievementCount").unwrap_or(0.0).max(0.0) as i32;
     let unlocked = game
         .number("unlockedAchievementCount")
@@ -694,14 +570,7 @@ pub fn card_info(group: &Presentation, prefs: &Value, i18n: &I18n) -> CardInfo {
         concealed: game.flag("isConcealed"),
         steam_badge: steam_import && !pref(prefs, "hideSteamLibraryBadges"),
         epic_badge: epic_import && !pref(prefs, "hideEpicLibraryBadges"),
-        platform_label: if pref(prefs, "hideLibraryClassicsBadges") {
-            ""
-        } else {
-            label.unwrap_or("")
-        }
-        .into(),
         ready: ready && !pref(prefs, "hideLibraryReadySizeBadges"),
-        emulator,
         show_achievements: !pref(prefs, "hideLibraryAchievementProgress"),
         achievements: achievements.max(unlocked),
         unlocked,
@@ -715,9 +584,7 @@ pub struct SidebarFilters {
     pub sort_by: SortBy,
     pub favorites_first: bool,
     pub playable_only: bool,
-    pub category: Category,
     pub sources: Vec<String>,
-    pub platforms: Vec<String>,
     pub width: f32,
 }
 
@@ -737,9 +604,7 @@ impl SidebarFilters {
             favorites_first: local_storage(db, "sidebar-favorites-first").as_deref()
                 != Some("false"),
             playable_only: local_storage(db, "sidebar-playable-only").as_deref() == Some("true"),
-            category: Category::parse(&local_storage(db, "sidebar-category").unwrap_or_default()),
             sources: parse_list(local_storage(db, "sidebar-sources")),
-            platforms: parse_list(local_storage(db, "sidebar-platforms")),
             width: local_storage(db, "sidebarWidth")
                 .and_then(|w| w.parse::<f32>().ok())
                 .unwrap_or(250.0)
@@ -857,29 +722,17 @@ pub fn sidebar_row(group: &Presentation, prefs: &Value) -> SidebarRow {
     }
 }
 
-/// Whether a filter applies: a search, a category, a source or console that
-/// applies, or Playable only (the "no results" line shows for any).
+/// Whether a filter applies: a search, a source that applies, or Playable only (the "no results" line shows for any).
 pub fn sidebar_has_filter(ordered: &[Presentation], filter: &str, f: &SidebarFilters) -> bool {
     if ordered.is_empty() {
         return false;
     }
     let (available, imported) = library::available_sources(ordered);
     let sources = imported && f.sources.iter().any(|x| available.contains(&x.as_str()));
-    let has_platforms = ordered.iter().any(|group| {
-        group
-            .members
-            .iter()
-            .any(|m| m.shop() == "launchbox" && m.str("platform").is_some_and(|p| !p.is_empty()))
-    });
-    let platforms = has_platforms && !f.platforms.is_empty();
-    f.category != Category::All
-        || (f.category.shows_sources() && sources)
-        || (f.category.shows_platforms() && platforms)
-        || f.playable_only
-        || !filter.trim().is_empty()
+    sources || f.playable_only || !filter.trim().is_empty()
 }
 
-/// The rows the sidebar shows: the category, source and platform filters,
+/// The rows the sidebar shows: the source filter,
 /// then the text filter over the whole ordered library or "playable only".
 pub fn sidebar_visible(
     ordered: &[Presentation],
@@ -903,7 +756,7 @@ pub fn sidebar_visible(
     } else {
         Vec::new()
     };
-    let filtered = library::filter_games(ordered, f.category, &sources, &f.platforms);
+    let filtered = library::filter_games(ordered, &sources);
     let allowed: HashSet<*const Presentation> =
         filtered.into_iter().map(|p| p as *const _).collect();
     (0..ordered.len())

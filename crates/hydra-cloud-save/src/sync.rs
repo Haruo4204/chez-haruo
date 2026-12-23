@@ -14,7 +14,7 @@ use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
 use crate::eligibility;
-use crate::error::{fail, Error, Result};
+use crate::error::{Error, Result, fail};
 use crate::merge::{Direction, MergeResult};
 use crate::model::{
     AnchorEntry, CloudSaveState, ConflictResolution, FileIdentity, GameId, ProgressStage,
@@ -22,7 +22,7 @@ use crate::model::{
     SyncTrigger,
 };
 use crate::restore::{self, RestoreStage};
-use crate::snapshot::{aggregate_hash, LocalSnapshot};
+use crate::snapshot::{LocalSnapshot, aggregate_hash};
 use crate::upload::{self, CreateOptions, ProgressFn};
 
 /// Analytics' `cloud_save`: the outcome, what started the sync and, when it
@@ -441,46 +441,10 @@ fn run_operation(
 /// A PC game with an executable that still exists. A missing executable is
 /// cleared from the game record.
 pub fn assert_runtime_available(ctx: &Ctx, game: &GameId) -> Result<serde_json::Value> {
-    let record = ctx.cloud_save_game(game);
-    let platform = record
-        .as_ref()
-        .and_then(|g| g.get("platform"))
-        .and_then(|p| p.as_str())
-        .map(str::to_string);
-    let eligible = eligibility::is_v2_eligible(&game.shop, platform.as_deref(), &game.object_id);
-    let Some(mut record) = record.filter(|_| eligible) else {
+    let record = ctx.game(game);
+    let Some(mut record) = record.filter(|_| eligibility::is_v2_eligible(&game.shop)) else {
         return fail("cloud_save_v2_not_available");
     };
-    if !eligibility::is_v2_supported(&game.shop, platform.as_deref(), &game.object_id) {
-        return fail("cloud_save_v2_not_available");
-    }
-    // A recompilation port: its executable must exist (nothing is cleared).
-    if crate::recompilation::parse_cloud_save_object_id(&game.shop, &game.object_id).is_some() {
-        let executable = crate::ctx::game_str(Some(&record), "executablePath").unwrap_or_default();
-        if !std::path::Path::new(executable).exists() || executable.is_empty() {
-            return fail("cloud_save_executable_missing");
-        }
-        return Ok(record);
-    }
-    // A disc-based emulator's game needs a disc.
-    if let Some(disc_provider) = eligibility::disc_provider(&game.shop, platform.as_deref()) {
-        if !eligibility::has_cloud_save_disc(&record) {
-            return fail(format!("cloud_save_{disc_provider}_disc_missing"));
-        }
-    }
-    if let Some(provider) = crate::emulator::provider_for(Some(&record)) {
-        // RetroArch's ROM, then the emulator's own executable.
-        provider.assert_runtime_available(&record)?;
-        let executable = context::game_context(ctx, game, None)?
-            .path_context
-            .executable_path;
-        if !executable.is_some_and(|p| std::path::Path::new(&p).exists()) {
-            return fail("cloud_save_executable_missing");
-        }
-        // The discs must boot as the catalogue's titles.
-        crate::emulator_disc_identity::assert_disc_identity(Some(&record))?;
-        return Ok(record);
-    }
     let Some(executable) =
         crate::ctx::game_str(Some(&record), "executablePath").map(str::to_string)
     else {
@@ -913,7 +877,7 @@ impl Run<'_> {
                     0,
                     0,
                     None,
-                ))
+                ));
             }
             _ => {}
         }
@@ -1036,7 +1000,7 @@ impl Run<'_> {
                     0,
                     0,
                     None,
-                ))
+                ));
             }
         };
         custom_path_store::confirm(
@@ -1297,11 +1261,10 @@ pub fn sync_game(
     ]))
     .unwrap_or_default();
     run_operation(ctx, game, &operation_key, on_progress, |emit| {
-        let record = assert_runtime_available(ctx, game)?;
+        assert_runtime_available(ctx, game)?;
         if ctx.game_running(game) {
             return fail("cloud_save_game_running");
         }
-        let context = prepare_emulator_layout(ctx, game, &record, &context)?;
         let run = Run {
             ctx,
             game: game.clone(),
@@ -1311,25 +1274,6 @@ pub fn sync_game(
         };
         run_sync(&run, None, 0)
     })
-}
-
-/// Prepares the provider's sync layout, then returns the context the sync
-/// runs with: a disc-based emulator's is read again, its layout may have
-/// moved.
-fn prepare_emulator_layout(
-    ctx: &Ctx,
-    game: &GameId,
-    record: &serde_json::Value,
-    context: &GameContext,
-) -> Result<GameContext> {
-    let Some(provider) = crate::emulator::provider_for(Some(record)) else {
-        return Ok(context.clone());
-    };
-    provider.prepare_sync_layout(record)?;
-    if crate::emulator_disc_identity::requires_fresh_context(Some(record)) {
-        return context::game_context(ctx, game, None);
-    }
-    Ok(context.clone())
 }
 
 pub fn resolve_conflict(
@@ -1346,11 +1290,10 @@ pub fn resolve_conflict(
     let context = context::game_context(ctx, game, None)?;
     let key = format!("resolve:{}:{}", resolution.as_str(), context.environment_id);
     run_operation(ctx, game, &key, on_progress, |emit| {
-        let record = assert_runtime_available(ctx, game)?;
+        assert_runtime_available(ctx, game)?;
         if ctx.game_running(game) {
             return fail("cloud_save_game_running");
         }
-        let context = prepare_emulator_layout(ctx, game, &record, &context)?;
         let run = Run {
             ctx,
             game: game.clone(),

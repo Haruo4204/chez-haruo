@@ -239,12 +239,7 @@ impl Indicator {
             self.downloads = layout::all(&db);
             self.queue_order = layout::normalized(&db, &self.downloads).queue_order;
         }
-        // a PS4 PKG being extracted or applied shows like a download extracting
-        let extraction = d
-            .extraction
-            .as_ref()
-            .map(|(_, p)| *p)
-            .or_else(|| d.ps4_pkg_job.as_ref().map(|job| job.progress));
+        let extraction = d.extraction.as_ref().map(|(_, p)| *p);
         let live = compute(
             &self.downloads,
             d.last_packet.as_ref(),

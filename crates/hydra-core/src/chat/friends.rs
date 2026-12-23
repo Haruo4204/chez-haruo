@@ -7,8 +7,8 @@ use super::dto::{ProfileFriends, UserFriend};
 use super::time::{js_trim, parse_ms};
 
 /// GET path for the friends list: the API reports a friend's current game
-/// for Steam and Epic only unless asked, so Classics are asked for too.
-pub const PROFILE_FRIENDS_PATH: &str = "/profile/friends?shop=steam&shop=launchbox";
+/// for Steam and Epic only unless asked.
+pub const PROFILE_FRIENDS_PATH: &str = "/profile/friends?shop=steam";
 pub const PROFILE_FRIENDS_PAGE_SIZE: u32 = 100;
 
 /// Page size of /profile/friends/search.

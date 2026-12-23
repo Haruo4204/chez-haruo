@@ -22,9 +22,6 @@ pub const COMMON_REDIST_PASSED: &str = "commonRedistPassed";
 /// The app version that last installed the WebView2 runtime on its own
 /// (once per version).
 pub const WEBVIEW2_AUTO_INSTALL: &str = "webview2AutoInstall";
-pub const EMULATORS: &str = "emulators";
-pub const RETROARCH: &str = "retroarch";
-pub const RETROACHIEVEMENTS_EMULATOR_ACCOUNT: &str = "retroachievements-emulator-account";
 pub const SOCIAL_WINDOWS_SESSION: &str = "social-windows-session";
 pub const SOCIAL_WINDOWS_BOUNDS: &str = "social-windows-bounds";
 pub const PENDING_ACHIEVEMENT_SOUVENIRS: &str = "pending-achievement-souvenirs";
@@ -40,8 +37,6 @@ pub const CLOUD_SAVE_PREFIX_GENERATIONS: &str = "cloud-save-prefix-generations";
 pub const CLOUD_SAVE_SYNC_ANCHORS: &str = "cloud-save-sync-anchors";
 pub const CLOUD_SAVE_AUTOMATIC_SYNC_SETTINGS: &str = "cloud-save-automatic-sync-settings";
 pub const CLOUD_SAVE_CUSTOM_PATHS: &str = "cloud-save-custom-paths";
-pub const CLOUD_SAVE_EMULATOR_DESTINATIONS: &str = "cloud-save-emulator-destinations";
-pub const CLOUD_SAVE_RETROARCH_BINDINGS: &str = "cloud-save-retroarch-bindings";
 pub const CLOUD_SAVE_PENDING_DELETIONS: &str = "cloud-save-pending-deletions";
 /// Per "userId:shop:objectId": the save files and document of the last save
 /// stats run (`hydra-gpui` services::save_stats).
@@ -49,8 +44,6 @@ pub const SAVE_STATS_SENT: &str = "save-stats-sent";
 pub const STEAM_SYNC_RUN: &str = "steamSyncRun";
 pub const CHAT_NOTIFICATION_CURSOR: &str = "chatNotificationCursor";
 pub const LEADERBOARD_NOTIFICATIONS_SHOWN: &str = "leaderboardNotificationsShown";
-pub const RECOMPILATION_INSTALLS: &str = "recompilationInstalls";
-pub const RECOMPILATION_LAST_PARENT: &str = "recompilationLastParent";
 pub const THEMES: &str = "themes";
 
 /// The Electron app's `localStorage` (sidebar width, filters, …), imported

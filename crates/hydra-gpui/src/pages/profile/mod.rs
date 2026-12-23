@@ -29,7 +29,7 @@ use gpui::{
     Styled, Task, Window, canvas, div, prelude::*, px, svg,
 };
 use hydra_core::api::Options;
-use hydra_core::profile::{self, Platform, Relation, Sort, Tab};
+use hydra_core::profile::{self, Relation, Sort, Tab};
 use serde_json::Value;
 
 use crate::app::{self, tr};
@@ -103,7 +103,6 @@ pub struct ProfilePage {
     profile: Option<Value>,
     stats: Option<Value>,
     badge_catalog: Vec<Value>,
-    platform: Platform,
     sort: Sort,
     /// The stored sort when the page opened (the prefetch).
     prefetched_sort: Option<Sort>,
@@ -161,7 +160,6 @@ pub struct ProfilePage {
     section_tweens: [Tween; 8],
     section_cells: [Rc<std::cell::Cell<Option<f32>>>; 8],
     section_heights: HashMap<usize, f32>,
-    platform_anchor: BoundsCell,
     /// the library grid's top in the scrolled content
     grid_top: Rc<std::cell::Cell<Option<f32>>>,
     autoplay_animated: bool,
@@ -214,7 +212,6 @@ impl ProfilePage {
             profile: None,
             stats: None,
             badge_catalog: Vec::new(),
-            platform: Platform::parse(None),
             sort: Sort::parse(None),
             prefetched_sort: None,
             loaded_sort: None,
@@ -265,7 +262,6 @@ impl ProfilePage {
             section_tweens: std::array::from_fn(|_| Tween::new(1.0, 300.0, theme::ease)),
             section_cells: Default::default(),
             section_heights: HashMap::new(),
-            platform_anchor: Default::default(),
             grid_top: Default::default(),
             autoplay_animated: false,
             reviews_top: Default::default(),
@@ -415,7 +411,6 @@ impl ProfilePage {
         if resume {
             self.covers.retry_failed();
         }
-        self.platform = Platform::parse(app::storage_get("profile-platform").as_deref());
         self.sort = Sort::parse(app::storage_get("profile-sort-by").as_deref());
         self.prefetched_sort = Some(self.sort);
         self.copied = false;
@@ -572,7 +567,7 @@ impl ProfilePage {
                 };
                 api.get(
                     &format!("/users/{user_id}"),
-                    &[("shop", "steam".into()), ("shop", "launchbox".into())],
+                    &[("shop", "steam".into())],
                     options,
                 )
             },
@@ -655,19 +650,14 @@ impl ProfilePage {
 
     fn load_stats(&mut self, cx: &mut Context<Self>) {
         self.stats_request += 1;
-        let (api, user_id, platform, request) = (
-            app::api(),
-            self.user_id.clone(),
-            self.platform,
-            self.stats_request,
-        );
+        let (api, user_id, request) = (app::api(), self.user_id.clone(), self.stats_request);
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "profile-stats",
             move || {
                 api.get(
                     &format!("/users/{user_id}/stats"),
-                    &profile::stats_query(platform),
+                    &profile::stats_query(),
                     Options::public(),
                 )
             },
@@ -704,16 +694,11 @@ impl ProfilePage {
             self.loading_library = true;
             self.requested_sort = Some(sort);
         }
-        let (api, user_id, platform, request) = (
-            app::api(),
-            self.user_id.clone(),
-            self.platform,
-            self.library_request,
-        );
+        let (api, user_id, request) = (app::api(), self.user_id.clone(), self.library_request);
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "profile-library",
-            move || profile::fetch_library_page(&api, &user_id, 0, platform, Some(sort)),
+            move || profile::fetch_library_page(&api, &user_id, 0, Some(sort)),
             move |result, cx| {
                 let _ = weak.update(cx, |page, cx| {
                     if page.library_request != request {
@@ -754,12 +739,7 @@ impl ProfilePage {
         let sort = self.effective_sort();
         self.loading_library = true;
         let next = self.library_page + 1;
-        let (api, user_id, platform, request) = (
-            app::api(),
-            self.user_id.clone(),
-            self.platform,
-            self.library_request,
-        );
+        let (api, user_id, request) = (app::api(), self.user_id.clone(), self.library_request);
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "profile-library-more",
@@ -768,7 +748,6 @@ impl ProfilePage {
                     &api,
                     &user_id,
                     next * profile::LIBRARY_PAGE_SIZE,
-                    platform,
                     Some(sort),
                 )
             },

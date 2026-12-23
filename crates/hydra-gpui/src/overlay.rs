@@ -16,10 +16,9 @@ pub mod priority {
     pub const GIFT: usize = 9;
     pub const MODAL: usize = 10;
     /// The game page's hosts, bottom to top:
-    /// options (MODAL), the emulation saves' modals, playtime, the
+    /// options (MODAL), playtime, the
     /// confirmations (reset achievements and the rest), repacks, download
     /// settings, Real-Debrid, the torrent step, cloud save.
-    pub const EMULATION_SAVES: usize = MODAL + 1;
     pub const PLAYTIME: usize = MODAL + 2;
     pub const CONFIRM: usize = MODAL + 3;
     pub const REPACKS: usize = MODAL + 4;

@@ -18,7 +18,6 @@ pub struct GameTarget {
     /// The game's `executablePath` and `trackingExecutablePaths`.
     pub executable_paths: Vec<String>,
     pub wine_prefix_path: Option<String>,
-    pub is_emulator: bool,
 }
 
 /// The foreground window's owners.

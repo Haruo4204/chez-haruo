@@ -18,9 +18,9 @@ use gpui::{
     svg,
 };
 
+use super::GamePage;
 use super::actions::LibraryAction;
 use super::widgets::{outline_button_in, paint_skeleton};
-use super::{GamePage, Recipe};
 use crate::assets::icon;
 use crate::gradients::paint_vertical;
 use crate::theme::{self, black, ease, hex, white};
@@ -45,25 +45,16 @@ fn cover_rect(b: Bounds<Pixels>, aspect: f32, position_y: f32) -> Bounds<Pixels>
     }
 }
 
+/// The hero's cover mapping, for the frosted surfaces over it.
 #[derive(Clone, Copy)]
-enum FrostMap {
-    Cover { aspect: f32, position_y: f32 },
-    Classics,
+struct FrostMap {
+    aspect: f32,
+    position_y: f32,
 }
 
 impl FrostMap {
     fn rect(self, hero: Bounds<Pixels>) -> Bounds<Pixels> {
-        match self {
-            Self::Cover { aspect, position_y } => cover_rect(hero, aspect, position_y),
-            Self::Classics => super::classics_hero::backdrop_bounds(hero),
-        }
-    }
-
-    fn shade(self) -> Option<f32> {
-        match self {
-            Self::Cover { .. } => None,
-            Self::Classics => Some(super::classics_hero::CLASSICS_SHADE),
-        }
+        cover_rect(hero, self.aspect, self.position_y)
     }
 }
 
@@ -96,13 +87,6 @@ fn frosted(
                             0,
                             false,
                         );
-                        if let Some(shade) = map.shade() {
-                            window.paint_quad(
-                                PaintQuad::new(bounds)
-                                    .background(black(shade))
-                                    .corner_radii(Corners::all(px(radius))),
-                            );
-                        }
                     }
                     window.paint_quad(
                         PaintQuad::new(bounds)
@@ -131,75 +115,31 @@ impl GamePage {
         let position_y = if wide { self.hero_position_y() } else { 0.0 };
         let hero = self.images.get("hero").cloned();
         let logo = self.images.get("logo").cloned();
-        // a classic in the regular hero layout (its cover when it has no
-        // hero art); with `hideClassicsBookmark`, no bookmark
-        let hero_layout = self.classics_hero_layout();
-        let hide_bookmark = self.classics.is_some()
-            && crate::services::prefs::flag(&crate::services::prefs::get(), "hideClassicsBookmark");
-        let classics = self.classics.is_some() && !hero_layout;
         let frost = (!self.native_blur && loaded)
             .then(|| {
-                if classics {
-                    self.images
-                        .get("classics-backdrop")
-                        .map(|i| (i.image.still(), FrostMap::Classics))
-                } else {
-                    self.images.get("hero-blur").map(|i| {
-                        (
-                            i.image.still(),
-                            FrostMap::Cover {
-                                aspect: i.aspect(),
-                                position_y,
-                            },
-                        )
-                    })
-                }
+                self.images.get("hero-blur").map(|i| {
+                    (
+                        i.image.still(),
+                        FrostMap {
+                            aspect: i.aspect(),
+                            position_y,
+                        },
+                    )
+                })
             })
             .flatten();
         let native = self.native_blur;
         let hero_bounds: HeroBounds = Rc::new(Cell::new(None));
         let started = self.skeleton_started;
-        let hero_h = self.hero_height();
-        // the hero art, else the LaunchBox cover
-        let cover_url = self
-            .classics
-            .as_ref()
-            .filter(|_| hero_layout && self.assets.as_ref().is_some_and(|a| a.hero.is_none()))
-            .and_then(|c| c.cover.clone());
-        if let Some(url) = &cover_url {
-            self.images.request("classics-hero", url, Recipe::Full);
-            // the cover stands in for the hero: the panel and the glass
-            // buttons frost it too
-            if !self.native_blur {
-                self.images.request(
-                    "hero-blur",
-                    url,
-                    Recipe::Blur {
-                        sigma: super::HERO_BLUR_SIGMA,
-                    },
-                );
-            }
-        }
-        let hero = hero.or_else(|| {
-            cover_url
-                .is_some()
-                .then(|| self.images.get("classics-hero").cloned())
-                .flatten()
-        });
+        let hero_h = super::HERO_HEIGHT;
         // no artwork, or it didn't load: the title fills the hero
         let no_art = !ONLINE_SERVICES
             && loaded
-            && !classics
             && hero.is_none()
             && self
                 .assets
                 .as_ref()
                 .is_some_and(|a| a.hero.is_none() || self.images.settled("hero"));
-        let backdrop = self
-            .images
-            .get("classics-backdrop")
-            .map(|i| i.image.still());
-
         // .game-details__hero-image: cover, radius 0 0 8px 8px
         let art = {
             let hero_bounds = hero_bounds.clone();
@@ -216,10 +156,6 @@ impl GamePage {
                     };
                     if !loaded {
                         paint_skeleton(window, bounds, 0.0, started);
-                        return;
-                    }
-                    if classics {
-                        GamePage::paint_classics_art(window, bounds, radii, backdrop.clone());
                         return;
                     }
                     let top = if no_art { 0x2a2a2a } else { 0x101010 };
@@ -247,19 +183,7 @@ impl GamePage {
 
         // The logo: 300x150, contain, bottom-left, its bottom 104px above the hero's.
         let content_bottom = hero_h - 88.0 - 16.0;
-        // the hero's meta: the logo (else the title), then the classics chips,
-        // 8px apart
-        let chips = (loaded && !classics)
-            .then(|| self.classics_chips())
-            .flatten();
-        let meta_bottom = content_bottom - if chips.is_some() { 32.0 } else { 0.0 };
-        let chips = chips.map(|chips| {
-            div()
-                .absolute()
-                .left(px(24.))
-                .top(px(content_bottom - 24.0))
-                .child(chips)
-        });
+        let meta_bottom = content_bottom;
         // without artwork, the title's first letter large and faint behind it
         let initial = no_art
             .then(|| self.title.trim().chars().next())
@@ -294,7 +218,6 @@ impl GamePage {
             (page - 57.0).clamp(300.0, 720.0)
         };
         let logo_text = (loaded
-            && !classics
             && self.assets.as_ref().is_some_and(|a| {
                 a.logo.is_none()
                     || (!ONLINE_SERVICES && logo.is_none() && self.images.settled("logo"))
@@ -306,7 +229,7 @@ impl GamePage {
                 .left(px(24.))
                 .bottom(px(hero_h - meta_bottom))
         });
-        let logo_el = (loaded && !classics && logo.is_some()).then(|| {
+        let logo_el = (loaded && logo.is_some()).then(|| {
             let logo = logo.unwrap();
             canvas(
                 |_, _, _| (),
@@ -342,12 +265,6 @@ impl GamePage {
         } else {
             None
         };
-        // the "Cloud save" button of a classics game's emulation saves (it
-        // opens them in the options)
-        let emulation_cloud = ONLINE_SERVICES
-            && in_library
-            && crate::emulation_saves::game_platform(&self.route.shop, &self.route.object_id)
-                .is_some();
         let (route_shop, route_id) = (self.route.shop.clone(), self.route.object_id.clone());
         // (the simple page has them all in Options)
         let edit = (ONLINE_SERVICES && loaded && in_library).then(|| {
@@ -479,16 +396,6 @@ impl GamePage {
                         .bg(hex(0xffffff))
                 }))
             });
-            // .game-details__cloud-sync-button: signed out it opens the sign-in
-            let emulation = emulation_cloud.then(|| {
-                let (shop, id) = (route_shop.clone(), route_id.clone());
-                glass(
-                    "hero-emulation-cloud",
-                    Some(crate::custom_theme::slot::GAME_DETAILS_CLOUD_SYNC),
-                )
-                .on_click(move |_, _, _| emulation_cloud_clicked(&shop, &id))
-                .child(emulation_cloud_content())
-            });
             let wrapper = div()
                 .absolute()
                 .right(px(24.))
@@ -501,7 +408,6 @@ impl GamePage {
                     crate::app::tr("game_details.edit_game_modal_button"),
                     crate::components::tooltip::Place::Top,
                 ))
-                .children(emulation)
                 .children(cloud);
             // Element opacity is an offscreen pass in GPUI CE: only while it slides in.
             if t < 0.999 {
@@ -515,46 +421,6 @@ impl GamePage {
         if self.favorite_fx.animating(now) {
             window.request_animation_frame();
         }
-        // the classics content and the bookmark's bands (sliding in once)
-        let classics_content = (loaded && classics)
-            .then(|| self.classics_content())
-            .flatten();
-        let bookmark = (loaded && self.classics.is_some() && !hide_bookmark).then(|| {
-            let shown = *self.classics_shown.get_or_insert_with(Instant::now);
-            if shown.elapsed().as_millis() < 900 {
-                window.request_animation_frame();
-            }
-            // the bands' tv-effect.mp4: decoded once, composited per frame
-            // while the hero is on screen (it loops, muted, even while the
-            // window is unfocused); not on software rendering, where each
-            // frame is drawn on the CPU
-            if self.bookmark_video.is_none() && !crate::theme::software_rendering() {
-                self.bookmark_video = Some(super::bookmark_video::start(
-                    window.scale_factor(),
-                    cx.entity().downgrade(),
-                ));
-            }
-            let in_view = self.scroll.offset(now) < hero_h;
-            let video = self.bookmark_video.as_mut().and_then(|v| {
-                v.set_visible(in_view);
-                v.drop_retired(window);
-                v.current.clone()
-            });
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    window.with_content_mask(
-                        Some(gpui::ContentMask {
-                            bounds,
-                            ..Default::default()
-                        }),
-                        |window| super::classics_hero::paint_bookmark(window, bounds, shown, video),
-                    )
-                },
-            )
-            .absolute()
-            .inset_0()
-        });
         // div.game-details__hero
         div()
             .relative()
@@ -570,11 +436,8 @@ impl GamePage {
             })
             .child(art)
             .children(initial)
-            .children(bookmark)
-            .children(classics_content)
             .children(logo_el)
             .children(logo_text)
-            .children(chips)
             .children(edit)
             .child(panel)
     }
@@ -750,7 +613,7 @@ impl GamePage {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_millis() as i64)
                         .unwrap_or_default();
-                    let period = hydra_i18n::date::format_distance(i18n.language(), at, now, true);
+                    let period = hydra_i18n::date::format_distance(at, now, true);
                     let played = i18n.t_with(
                         "game_details.last_time_played",
                         &[("period", period.into())],
@@ -900,29 +763,19 @@ impl GamePage {
                 } else if let Some(epic) = epic_buttons {
                     epic
                 } else if playable {
-                    // Play launches the member; it waits while a PS4 PKG is
-                    // extracted or applied (the game files are being written)
+                    // Play launches the member
                     let member = operational.clone();
-                    let pkg_job =
-                        crate::services::ps4_pkg::is_job_running_for(&op_shop, &op_id, cx);
                     outline_button_in(
                         crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
                         "hero-play",
                         Some("play"),
                         Some(self.tr("game_details.play")),
                         border,
-                        !pkg_job,
+                        true,
                     )
-                    .map(|b| {
-                        if pkg_job {
-                            // the disabled button look
-                            b.opacity(crate::theme::DISABLED_OPACITY)
-                        } else {
-                            b.on_click(cx.listener(move |page: &mut GamePage, _, _, cx| {
-                                page.launch_member(&member, Default::default(), cx)
-                            }))
-                        }
-                    })
+                    .on_click(cx.listener(move |page: &mut GamePage, _, _, cx| {
+                        page.launch_member(&member, Default::default(), cx)
+                    }))
                     .into_any_element()
                 } else if let Some(finished) = finished_button {
                     finished
@@ -932,29 +785,19 @@ impl GamePage {
                         install_button(app_id, has, border, cx)
                     }
                 } else if choose {
-                    // a game from elsewhere: its program on this PC (a
-                    // console game's discs are in the options)
-                    let discs = op_shop == "launchbox";
+                    // a game from elsewhere: its program on this PC
                     let (shop, id) = (op_shop.clone(), op_id.clone());
                     outline_button_in(
                         crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
                         "hero-choose-program",
                         Some("file"),
-                        Some(self.tr(if discs {
-                            "game_simple.choose_game_file"
-                        } else {
-                            "game_simple.choose_program"
-                        })),
+                        Some(self.tr("game_simple.choose_program")),
                         border,
                         true,
                     )
-                    .on_click(cx.listener(move |page: &mut GamePage, _, window, cx| {
-                        if discs {
-                            page.open_options("general", window, cx)
-                        } else {
-                            crate::services::installer::pick_executable(&shop, &id, cx)
-                        }
-                    }))
+                    .on_click(move |_, _, cx| {
+                        crate::services::installer::pick_executable(&shop, &id, cx)
+                    })
                     .into_any_element()
                 } else {
                     // disabled while the download member downloads; dimmed
@@ -1188,7 +1031,7 @@ impl GamePage {
             .absolute()
             .left(px(24.))
             .right(px(24.))
-            .top(px(self.hero_height() - 88.0 + 8.0))
+            .top(px(super::HERO_HEIGHT - 88.0 + 8.0))
             .h(px(72.))
             .border_1()
             .border_color(white(0.15))
@@ -1339,52 +1182,4 @@ fn bottom_bar(value: f32, color: gpui::Rgba, opacity: f32) -> gpui::AnyElement {
 
 fn skel(w: f32, h: f32, started: Instant) -> impl IntoElement {
     super::widgets::skeleton(Some(w), h, 6.0, started)
-}
-
-/// The emulation saves button's content: the animated cloud (26px over a
-/// 20x16 box) and "Cloud save".
-fn emulation_cloud_content() -> gpui::AnyElement {
-    div()
-        .px(px(CLOUD_ACTION_HORIZONTAL_PADDING))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(div().relative().w(px(20.)).h(px(16.)).flex_none().children(
-            crate::gifs::get("cloud-animated", 26.).map(|gif| {
-                gpui::img(gif)
-                    .absolute()
-                    .left(px(-3.))
-                    .top(px(-3.))
-                    .size(px(26.))
-            }),
-        ))
-        .child(
-            div()
-                .text_size(px(theme::SMALL_SIZE))
-                .text_color(hex(theme::MUTED))
-                .map(|d| {
-                    crate::custom_theme::apply::text(
-                        d,
-                        crate::custom_theme::slot::GAME_DETAILS_CLOUD_SYNC,
-                    )
-                })
-                .child(crate::app::tr("game_details.cloud_save")),
-        )
-        .into_any_element()
-}
-
-/// The emulation saves button: signed out the sign-in, else the options on
-/// the emulation saves category.
-fn emulation_cloud_clicked(shop: &str, object_id: &str) {
-    if !crate::app::api().is_logged_in() {
-        crate::ui_thread::invoke(|cx| crate::services::auth::sign_in(cx));
-        return;
-    }
-    crate::game::request_modal(
-        shop,
-        object_id,
-        crate::game::PageModal::Options(
-            hydra_core::cloud_save_visibility::EMULATION_SAVES_CATEGORY,
-        ),
-    );
 }

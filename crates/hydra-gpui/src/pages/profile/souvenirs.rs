@@ -467,9 +467,7 @@ impl ProfilePage {
         let likes = item.get("likeCount").and_then(Value::as_i64).unwrap_or(0);
         let liking = self.souvenirs.liking.contains(&id);
         let (count, rolling_now) = rolling(likes, self.souvenirs.like_roll.get(&id).copied(), now);
-        let language = app::i18n().language().to_string();
         let time = hydra_i18n::date::format_distance(
-            &language,
             millis_of(achievement.get("unlockTime")),
             app::now_ms(),
             true,

@@ -1559,7 +1559,7 @@ impl FriendsWindow {
     fn skeleton_row(&self, index: usize, name_w: u32, status_w: u32, opacity: f32) -> AnyElement {
         let started =
             self.opened + Duration::from_millis(chat::SKELETON_ROW_STAGGER_MS * index as u64);
-        let base = hex(0x444444);
+        let _base = hex(0x444444);
         div()
             .h(px(56.))
             .flex_none()

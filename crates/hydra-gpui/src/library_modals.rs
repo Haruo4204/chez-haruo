@@ -332,12 +332,6 @@ impl LibraryModals {
                     .on_click(cx.listener(|m, _, _, cx| m.add_installer_folder(cx))),
             )
             .child(choice("program", "device-desktop").on_click(|_, _, cx| open_custom_game(cx)))
-            .child(
-                choice("roms", "gamepad-2").on_click(cx.listener(|m, _, _, cx| {
-                    m.close(cx);
-                    crate::shell::navigate("/settings?tab=emulation", cx);
-                })),
-            )
             .children(folders)
             .into_any_element()
     }

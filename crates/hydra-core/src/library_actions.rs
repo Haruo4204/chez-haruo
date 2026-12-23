@@ -653,24 +653,7 @@ pub fn add_to_library(
 ) -> Result<(), ActionError> {
     let key = game_key(shop, object_id);
     let assets: Option<Obj> = db.get_in(keys::GAME_SHOP_ASSETS, &key);
-    let resolved_platform = platform.map(str::to_string).or_else(|| {
-        (shop == "launchbox")
-            .then(|| {
-                let prefix = format!("{shop}:{object_id}:");
-                db.entries::<Obj>(keys::GAME_SHOP_CACHE)
-                    .ok()?
-                    .into_iter()
-                    .find(|(k, v)| {
-                        k.starts_with(&prefix) && v.get("platform").is_some_and(|p| !p.is_null())
-                    })
-                    .and_then(|(_, v)| {
-                        v.get("platform")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    })
-            })
-            .flatten()
-    });
+    let resolved_platform = platform.map(str::to_string);
     {
         let _guard = WRITE_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         let game = match local_game(db, &key) {

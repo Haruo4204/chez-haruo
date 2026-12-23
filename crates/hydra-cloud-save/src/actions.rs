@@ -5,11 +5,12 @@
 
 use hydra_core::api::Options;
 
+use crate::approval;
 use crate::context;
 use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
-use crate::error::{fail, Error, Result};
+use crate::error::{Error, Result, fail};
 use crate::model::{
     CustomPath, CustomPathBindings, FileIdentity, GameId, SnapshotRef, SyncResult, SyncTrigger,
 };
@@ -17,7 +18,6 @@ use crate::remote;
 use crate::snapshot;
 use crate::sync::{self, SyncProgressFn};
 use crate::upload::{self, CreateOptions};
-use crate::{approval, recompilation};
 
 fn assert_can_change(ctx: &Ctx, game: &GameId) -> Result<()> {
     if ctx.game_running(game) {
@@ -39,12 +39,7 @@ pub fn assert_can_select_custom_path(ctx: &Ctx, game: &GameId, kind: &str) -> Re
         return fail("cloud_save_custom_path_invalid_kind");
     }
     if kind == "file" {
-        // Only emulator games may pick a single file.
-        let record = ctx.game(game);
-        let platform = crate::ctx::game_str(record.as_ref(), "platform");
-        if crate::eligibility::emulator_provider(&game.shop, platform).is_none() {
-            return fail("cloud_save_custom_path_file_not_supported");
-        }
+        return fail("cloud_save_custom_path_file_not_supported");
     }
     assert_can_change(ctx, game)
 }
@@ -83,8 +78,7 @@ pub fn add_custom_path(ctx: &Ctx, game: &GameId, selected_path: &str) -> Result<
     add_custom_path_of_kind(ctx, game, selected_path, "dir")
 }
 
-/// Adds the location the user picked; emulator games may pick a single save
-/// file. A location without eligible save files is refused.
+/// Adds the location the user picked. A location without eligible save files is refused.
 pub fn add_custom_path_of_kind(
     ctx: &Ctx,
     game: &GameId,
@@ -95,15 +89,6 @@ pub fn add_custom_path_of_kind(
     let context = context::game_context(ctx, game, None)?;
     let custom_context = custom_path::context_from_path_context(&context.path_context);
     let custom = custom_path::canonicalize_selected(selected_path, &custom_context, kind)?;
-    let provider = crate::emulator::provider_for(context.game.as_ref());
-    if let (Some(provider), Some(record), "file") = (&provider, context.game.as_ref(), kind) {
-        let path = std::path::Path::new(&custom.path);
-        if !(provider.is_game_save_file(record, None)(path)
-            || provider.is_extra_manual_file(record, path))
-        {
-            return fail("cloud_save_custom_path_empty");
-        }
-    }
     custom_path_store::assert_no_overlap(ctx, game, &custom.path, &context, None, Vec::new())?;
     let local = snapshot::build(
         ctx,
@@ -114,33 +99,9 @@ pub fn add_custom_path_of_kind(
             unresolved: Vec::new(),
         }),
         &[],
-        None,
     )?;
-    // a location that holds the emulator's own save files is accepted
-    let holds_provider_file = match (&provider, context.game.as_ref()) {
-        (Some(provider), Some(record)) => {
-            let (_, discovery) = crate::emulator::discover(
-                provider.as_ref(),
-                record,
-                &context.environment_id,
-                &[],
-                None,
-            );
-            discovery.files.iter().any(|f| {
-                if kind == "file" {
-                    f.absolute_path == custom.path
-                } else {
-                    f.absolute_path.starts_with(&format!("{}/", custom.path))
-                        || f.absolute_path.starts_with(&format!("{}\\", custom.path))
-                }
-            })
-        }
-        _ => false,
-    };
-    if !holds_provider_file {
-        if let Some(code) = selection_failure(&local, &custom.raw_path) {
-            return fail(code);
-        }
+    if let Some(code) = selection_failure(&local, &custom.raw_path) {
+        return fail(code);
     }
     assert_can_change(ctx, game)?;
     custom_path_store::register_without_overlap(
@@ -156,18 +117,10 @@ pub fn add_custom_path_of_kind(
 }
 
 pub fn delete_snapshots_url(game: &GameId) -> String {
-    let mut query = Vec::new();
-    match recompilation::parse_cloud_save_object_id(&game.shop, &game.object_id) {
-        Some((object_id, slug)) => {
-            query.push(format!("objectId={}", form_encode(&object_id)));
-            query.push(format!("shop={}", form_encode(&game.shop)));
-            query.push(format!("recompilationSlug={}", form_encode(&slug)));
-        }
-        None => {
-            query.push(format!("objectId={}", form_encode(&game.object_id)));
-            query.push(format!("shop={}", form_encode(&game.shop)));
-        }
-    }
+    let query = [
+        format!("objectId={}", form_encode(&game.object_id)),
+        format!("shop={}", form_encode(&game.shop)),
+    ];
     format!("/profile/cloud-saves/snapshots?{}", query.join("&"))
 }
 
@@ -238,11 +191,6 @@ fn publish_custom_path_removal(
             .filter(|v| used.contains(&v.variant_id))
             .cloned()
             .collect();
-        if let Some(identity) =
-            crate::emulator_disc_identity::assert_disc_identity(context.game.as_ref())?
-        {
-            identity.assert_snapshot_files(&files, &bindings.ready)?;
-        }
         if files.is_empty() && !variants.is_empty() {
             return fail("cloud_save_custom_path_removal_invalid_empty_snapshot");
         }
@@ -250,7 +198,7 @@ fn publish_custom_path_removal(
             return delete_remote_snapshots(ctx, game);
         }
         let hash = snapshot::aggregate_hash(&variants, &files)?;
-        let local = snapshot::build(ctx, game, context, Some(bindings.clone()), &[], None)?;
+        let local = snapshot::build(ctx, game, context, Some(bindings.clone()), &[])?;
         upload::create_remote_snapshot(
             ctx,
             game,

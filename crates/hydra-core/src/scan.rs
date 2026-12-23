@@ -756,7 +756,7 @@ pub(crate) fn executable_gone(path: &str, steam_libraries: &[PathBuf]) -> bool {
     std::fs::read_dir(ancestor).is_ok_and(|mut e| e.next().is_some())
 }
 
-/// Clears the executables that are gone (not custom or classics games).
+/// Clears the executables that are gone (not custom games).
 fn clear_missing(db: &Db, games: &mut [(String, Obj)]) {
     let libraries = steam_apps::steam_location()
         .map(|s| steam_apps::library_folders(&s))
@@ -764,7 +764,7 @@ fn clear_missing(db: &Db, games: &mut [(String, Obj)]) {
     let mut cleared = 0;
     for (key, game) in games.iter_mut() {
         let shop = game.get("shop").and_then(Value::as_str).unwrap_or_default();
-        if shop == "custom" || shop == "launchbox" {
+        if shop == "custom" || crate::library::is_unsupported(key) {
             continue;
         }
         let Some(path) = str_of(game, "executablePath") else {

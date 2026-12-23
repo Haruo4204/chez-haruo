@@ -154,12 +154,6 @@ pub enum Event {
     Halted { title: String, game_id: String },
     /// Archives left after an extraction that the user may delete.
     ArchiveDeletionPrompt(Vec<String>),
-    /// A classics (LaunchBox) download's files are in place (downloaded or
-    /// extracted); the app links its ROMs or discs.
-    ClassicsFilesReady {
-        game_id: String,
-        folder: std::path::PathBuf,
-    },
 }
 
 type Listener = Box<dyn Fn(Event) + Send + Sync>;
@@ -1057,8 +1051,6 @@ impl Manager {
     /// Stops, marks it "removed", starts the next one.
     pub fn cancel_by_id(self: &Arc<Self>, shop: &str, object_id: &str) -> bool {
         let id = format!("{shop}:{object_id}");
-        // a PS4 PKG extraction stops with the download
-        crate::ps4_pkg::cancel(&id);
         self.interrupt_preparation(&id);
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
         let Some(download) = layout::get(&self.db, &id) else {
@@ -1114,7 +1106,7 @@ impl Manager {
     /// Startup: normalizes the saved downloads and restores the interrupted
     /// one.
     pub fn bootstrap(self: &Arc<Self>) {
-        // (a Big Picture test run starts no transfer: no GoFile guest
+        // (a test run starts no transfer: no GoFile guest
         // account, no seeding, no resumed download)
         let test_run = hydra_core::test_mode::skip("download resume, seeding");
         let downloads = layout::all(&self.db);
@@ -1365,38 +1357,10 @@ impl Manager {
             let id = id.clone();
             std::thread::spawn(move || {
                 this.bind_executable(&id);
-                this.auto_link_classics_discs(&id);
             });
         }
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
         self.activate_next_queued();
-    }
-
-    /// For a classics (LaunchBox) download, the folder its files are in goes to
-    /// the app, which links the ROMs or discs found there (hydra-emulators).
-    pub(crate) fn auto_link_classics_discs(&self, id: &str) {
-        if !id.starts_with("launchbox:") {
-            return;
-        }
-        let Some(download) = layout::get(&self.db, id) else {
-            return;
-        };
-        let (Some(base), Some(folder)) = (
-            download.get("downloadPath").and_then(Value::as_str),
-            download
-                .get("folderName")
-                .and_then(Value::as_str)
-                .filter(|f| !f.is_empty()),
-        ) else {
-            return;
-        };
-        let folder = std::path::Path::new(base).join(folder);
-        if folder.exists() {
-            self.emit(Event::ClassicsFilesReady {
-                game_id: id.to_string(),
-                folder,
-            });
-        }
     }
 
     /// The download folder's size in `installerSizeInBytes`, measured in the

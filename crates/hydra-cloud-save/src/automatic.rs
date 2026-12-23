@@ -13,7 +13,7 @@ use crate::analyze::Analysis;
 use crate::context::{self, GameContext};
 use crate::ctx::{Ctx, Event};
 use crate::eligibility;
-use crate::error::{fail, Result};
+use crate::error::{Result, fail};
 use crate::model::{
     AutomaticSyncEvent, AutomaticSyncStatus, GameId, ProgressStage, SyncAction, SyncResult,
     SyncTrigger,
@@ -39,19 +39,10 @@ impl Mode {
     }
 }
 
-/// Steam, Epic, the emulator providers and the recompilations sync through
-/// v2 unless it is stored off; the other games don't sync.
-fn resolve_stored_mode_for_shop(
-    shop: &str,
-    stored_v2_enabled: Option<bool>,
-    platform: Option<&str>,
-    object_id: &str,
-) -> Mode {
-    let v2_shop = shop == "steam"
-        || shop == "epic"
-        || eligibility::emulator_provider(shop, platform).is_some()
-        || crate::recompilation::parse_cloud_save_object_id(shop, object_id).is_some();
-    if v2_shop && stored_v2_enabled.unwrap_or(true) {
+/// Steam and Epic sync through v2 unless it is stored off; the other games
+/// don't sync.
+fn resolve_stored_mode_for_shop(shop: &str, stored_v2_enabled: Option<bool>) -> Mode {
+    if eligibility::is_v2_eligible(shop) && stored_v2_enabled.unwrap_or(true) {
         Mode::V2
     } else {
         Mode::Disabled
@@ -83,11 +74,7 @@ pub fn read_mode(db: &hydra_db::Db, object_id: &str, shop: &str) -> Mode {
     } else {
         stored_v2
     };
-    let platform = game
-        .as_ref()
-        .and_then(|g| g.get("platform"))
-        .and_then(Value::as_str);
-    resolve_stored_mode_for_shop(shop, v2, platform, object_id)
+    resolve_stored_mode_for_shop(shop, v2)
 }
 
 /// The game's effective mode ([`read_mode`]).
@@ -117,15 +104,7 @@ fn persist_mode(ctx: &Ctx, game: &GameId, mode: Mode) -> Result<()> {
 pub fn set_enabled(ctx: &Ctx, game: &GameId, enabled: bool) -> Result<bool> {
     if enabled {
         // The game must have a record and be eligible for v2.
-        let record = ctx.cloud_save_game(game);
-        let platform = record.as_ref().and_then(|g| {
-            g.get("platform")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-        if record.is_none()
-            || !eligibility::is_v2_eligible(&game.shop, platform.as_deref(), &game.object_id)
-        {
+        if ctx.game(game).is_none() || !eligibility::is_v2_eligible(&game.shop) {
             return fail("cloud_save_v2_not_available");
         }
         ctx.assert_subscription()?;
@@ -480,44 +459,19 @@ pub fn can_run(ctx: &Ctx, game: &GameId) -> bool {
     {
         return false;
     }
-    let Some(record) = ctx.cloud_save_game(game) else {
+    let Some(record) = ctx.game(game) else {
         return false;
     };
-    let platform = record.get("platform").and_then(Value::as_str);
-    if !eligibility::is_v2_supported(&game.shop, platform, &game.object_id) {
-        return false;
-    }
-    if game.shop == "steam" || game.shop == "epic" {
-        return crate::ctx::game_str(Some(&record), "executablePath").is_some();
-    }
-    // the disc (a disc-based emulator) or the ROM (RetroArch) first
-    if eligibility::disc_provider(&game.shop, platform).is_some()
-        && !eligibility::has_cloud_save_disc(&record)
-    {
-        return false;
-    }
-    let provider = crate::emulator::provider_for(Some(&record));
-    if provider
-        .as_ref()
-        .is_some_and(|p| p.assert_runtime_available(&record).is_err())
-    {
-        return false;
-    }
-    if !context::game_context(ctx, game, None)
-        .is_ok_and(|c| c.path_context.executable_path.is_some())
-    {
-        return false;
-    }
-    crate::emulator_disc_identity::is_ready(&record)
+    eligibility::is_v2_eligible(&game.shop)
+        && crate::ctx::game_str(Some(&record), "executablePath").is_some()
 }
 
 /// Whether a Windows game on Linux has no usable Wine prefix: none, an
 /// invalid one, or one without a user profile. A restore plan refuses all
 /// three (`restore_plan::is_unavailable_environment`).
-fn prefix_unavailable(record: &Value, context: &GameContext) -> bool {
+fn prefix_unavailable(context: &GameContext) -> bool {
     let path = &context.path_context;
-    if crate::emulator::provider_kind(Some(record)).is_some() || !path.uses_windows_compatibility()
-    {
+    if !path.uses_windows_compatibility() {
         return false;
     }
     !path.wine_prefix_path.as_deref().is_some_and(|prefix| {
@@ -555,17 +509,9 @@ pub fn run_detailed(
     if !is_enabled(ctx, game) {
         return Outcome::skipped();
     }
-    let Some(record) = ctx.cloud_save_game(game) else {
-        return Outcome::skipped();
-    };
-    let platform = record.get("platform").and_then(Value::as_str);
-    if !eligibility::is_v2_supported(&game.shop, platform, &game.object_id)
+    if ctx.game(game).is_none()
+        || !eligibility::is_v2_eligible(&game.shop)
         || ctx.game_running(game)
-    {
-        return Outcome::skipped();
-    }
-    if eligibility::disc_provider(&game.shop, platform).is_some()
-        && !eligibility::has_cloud_save_disc(&record)
     {
         return Outcome::skipped();
     }
@@ -594,7 +540,7 @@ pub fn run_detailed(
     if matches!(
         trigger,
         SyncTrigger::GamePageOpen | SyncTrigger::EnvironmentChanged
-    ) && prefix_unavailable(&record, &context)
+    ) && prefix_unavailable(&context)
     {
         log::info!(
             "[Cloud Save] Automatic sync waits for the game's Wine prefix ({})",

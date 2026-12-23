@@ -9,7 +9,6 @@ pub mod leaderboards;
 pub mod notifications;
 pub(crate) mod notifications_data;
 pub mod profile;
-pub mod recompilation;
 pub mod settings;
 pub mod shop;
 pub mod storage;

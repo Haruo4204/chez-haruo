@@ -39,11 +39,8 @@ pub struct Item {
     pub count: Option<SharedString>,
     /// A picture in place of the icon (a user's 16px avatar).
     pub image: Option<std::sync::Arc<gpui::RenderImage>>,
-    /// The icon keeps its own colors (an img, not a one-color mask): the
-    /// classics gamepad's gradient.
-    pub color_icon: bool,
     /// `dropdown-menu__item--danger`: red, like the context menu's
-    /// destructive items (the port page's Uninstall).
+    /// destructive items.
     pub danger: bool,
 }
 
@@ -57,7 +54,6 @@ impl Item {
             checked: false,
             count: None,
             image: None,
-            color_icon: false,
             danger: false,
         }
     }
@@ -65,13 +61,6 @@ impl Item {
     /// The item in red.
     pub fn danger(mut self) -> Self {
         self.danger = true;
-        self
-    }
-
-    /// The icon drawn in its own colors (the classics icon's gradient
-    /// stroke).
-    pub fn color_icon(mut self) -> Self {
-        self.color_icon = true;
         self
     }
 
@@ -195,15 +184,6 @@ pub fn open_anchor(cx: &App) -> Option<Bounds<Pixels>> {
     })
 }
 
-pub fn is_open(cx: &App) -> bool {
-    entity(cx).is_some_and(|e| {
-        e.read(cx)
-            .current
-            .as_ref()
-            .is_some_and(|o| !o.motion.closing())
-    })
-}
-
 impl Dropdowns {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = self.current.as_mut().filter(|o| !o.motion.closing()) {
@@ -323,11 +303,7 @@ impl Render for Dropdowns {
                 let lead = if let Some(image) = item.image.clone() {
                     Lead::Image(image)
                 } else if let Some(glyph) = item.icon {
-                    if item.color_icon {
-                        Lead::ColorIcon(glyph)
-                    } else {
-                        Lead::Icon(glyph)
-                    }
+                    Lead::Icon(glyph)
                 } else if has_lead {
                     Lead::Blank
                 } else {

@@ -158,9 +158,6 @@ pub fn find_download_installer(download: Option<&Download>) -> Option<PathBuf> {
 }
 
 pub fn has_game_installer(db: &Db, shop: &str, object_id: &str) -> bool {
-    if shop == "launchbox" {
-        return false;
-    }
     find_download_installer(layout::get(db, &keys::game(shop, object_id)).as_ref()).is_some()
 }
 

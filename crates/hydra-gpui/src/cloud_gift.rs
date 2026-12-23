@@ -771,7 +771,6 @@ fn gift_avatar(image: Option<Arc<RenderImage>>) -> AnyElement {
 
 // ---- Big Picture's copy ----------------------------------------------------
 
-
 impl Render for CloudGiftOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for image in self.retired.drain(..) {
@@ -1256,13 +1255,6 @@ impl Art {
 }
 
 // ---- the message ------------------------------------------------------------
-
-/// The gift's message as the card shows it: tags dropped, blocks and
-/// <br> as line breaks, whitespace collapsed like `white-space: normal`,
-/// entities decoded and Zalgo marks removed.
-pub fn message_text(html: &str) -> String {
-    message_rich(html).0
-}
 
 /// The inline formatting the sanitizer keeps (`<b>`/`<strong>`, `<i>`/`<em>`,
 /// `<u>`, `<s>`; a link keeps only its text).

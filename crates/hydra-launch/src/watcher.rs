@@ -55,8 +55,6 @@ pub fn set_steam_sessions(hooks: Arc<dyn SteamSessions>) {
 pub struct Running {
     pub id: String,
     pub session_millis: u64,
-    /// The base game runs as this port.
-    pub recompilation_slug: Option<String>,
 }
 
 /// Launches that own their process proof (managed Epic sessions): the app
@@ -84,62 +82,6 @@ pub fn set_managed_launches(hooks: Arc<dyn ManagedLaunches>) {
 }
 
 static LAUNCHED_PIDS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
-
-/// Emulator and recompilation sessions: games Hydra started itself and
-/// follows through their child process instead of matching executables.
-/// Keyed by the session's own key (the game key for emulators,
-/// `objectId/slug` for recompilations).
-struct External {
-    game_key: String,
-    started: Instant,
-    recompilation_slug: Option<String>,
-}
-
-static EXTERNAL: Mutex<Vec<(String, External)>> = Mutex::new(Vec::new());
-
-/// An emulator or recompilation session started.
-pub fn set_external_running(session_key: &str, game_key: &str, recompilation_slug: Option<&str>) {
-    let mut external = EXTERNAL.lock().unwrap_or_else(|e| e.into_inner());
-    external.retain(|(k, _)| k != session_key);
-    external.push((
-        session_key.to_string(),
-        External {
-            game_key: game_key.to_string(),
-            started: Instant::now(),
-            recompilation_slug: recompilation_slug.map(str::to_string),
-        },
-    ));
-}
-
-/// An emulator or recompilation session ended.
-pub fn clear_external_running(session_key: &str) {
-    EXTERNAL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|(k, _)| k != session_key);
-}
-
-/// Whether an emulator or recompilation session runs this game.
-pub fn is_external_running(game_key: &str) -> bool {
-    EXTERNAL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|(_, e)| e.game_key == game_key)
-}
-
-fn external_running(now: Instant) -> Vec<Running> {
-    EXTERNAL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .map(|(_, e)| Running {
-            id: e.game_key.clone(),
-            session_millis: now.duration_since(e.started).as_millis() as u64,
-            recompilation_slug: e.recompilation_slug.clone(),
-        })
-        .collect()
-}
 
 /// A game session started or ended (the automatic cloud saves run at these
 /// points).
@@ -253,22 +195,18 @@ impl Watcher {
             .expect("process watcher");
     }
 
-    /// Tracked games, then emulator and recompilation sessions.
+    /// Tracked games.
     pub fn running(&self) -> Vec<Running> {
         let now = Instant::now();
-        let mut running: Vec<Running> = self
-            .sessions
+        self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .map(|(id, s)| Running {
                 id: id.clone(),
                 session_millis: now.duration_since(s.first_tick).as_millis() as u64,
-                recompilation_slug: None,
             })
-            .collect();
-        running.extend(external_running(now));
-        running
+            .collect()
     }
 
     /// Send the running games now; a repeated empty state is suppressed.
@@ -826,8 +764,7 @@ pub fn on_synced(listener: impl Fn(Synced) + Send + Sync + 'static) {
         .push(Box::new(listener));
 }
 
-/// Tells every listener about a sync; the emulator and recompilation
-/// sessions send it too.
+/// Tells every listener about a sync.
 pub fn notify_synced(kind: Synced) {
     for listener in SYNC_LISTENERS
         .lock()
@@ -847,8 +784,7 @@ fn track_close_sync(handle: std::thread::JoinHandle<()>) {
     syncs.push(handle);
 }
 
-/// A playtime write without the guards of [`persist_playtime`] (the
-/// emulator sessions' local writes).
+/// A playtime write without the guards of [`persist_playtime`].
 pub fn persist(db: &Db, key: &str, update: impl FnOnce(&mut Map<String, Value>)) {
     let _ = library_actions::update_game_record(db, key, update);
 }
@@ -954,7 +890,7 @@ pub fn track_playtime_in(
     scope: PlaytimeScope,
 ) -> Result<(), String> {
     if hydra_core::test_mode::skip("playtime upload (PUT /profile/games/{shop}/{id})") {
-        return Err("Big Picture test run: playtime not sent".into());
+        return Err("test run: playtime not sent".into());
     }
     let shop = str_field(game, "shop").unwrap_or_default();
     let object_id = str_field(game, "objectId").unwrap_or_default();

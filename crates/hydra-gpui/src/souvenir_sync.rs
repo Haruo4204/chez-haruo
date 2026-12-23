@@ -607,64 +607,6 @@ pub fn banner(me: bool, subscribed: bool, window: &mut Window) -> Option<AnyElem
     )
 }
 
-// ---- Big Picture's profile (core, additive) -------------------------------------------
-
-/// What Big Picture's profile draws for the sync status and the cleanup
-/// modal: this service's state.
-pub(crate) struct BpSync {
-    pub status: SyncStatus,
-    pub retrying: bool,
-    pub loading_details: bool,
-    pub cleaning: bool,
-    /// the cleanup modal is open (not closing)
-    pub cleanup_open: bool,
-    pub items: usize,
-}
-
-pub(crate) fn bp_state() -> BpSync {
-    with(|s| BpSync {
-        status: s.status.clone(),
-        retrying: s.retrying,
-        loading_details: s.loading_details,
-        cleaning: s.cleaning,
-        cleanup_open: s.modal.as_ref().is_some_and(|m| !m.closing),
-        items: s.items.len(),
-    })
-}
-
-/// The cleanup list's previews (shared with the main window's modal).
-pub(crate) fn bp_rows() -> Vec<AnyElement> {
-    with(|s| s.items.iter().map(|item| row(item, &s.images)).collect())
-}
-
-/// The cleanup list's item ids (the game key and the screenshot path).
-pub(crate) fn bp_row_keys() -> Vec<String> {
-    with(|s| {
-        s.items
-            .iter()
-            .map(|item| format!("{}:{}", item.game_key, item.screenshot_path))
-            .collect()
-    })
-}
-
-/// Retry, open the cleanup, clean up and close the modal, for Big
-/// Picture.
-pub(crate) fn bp_retry(cx: &mut App) {
-    retry(cx)
-}
-
-pub(crate) fn bp_open_cleanup(cx: &mut App) {
-    open_cleanup(cx)
-}
-
-pub(crate) fn bp_confirm_cleanup(cx: &mut App) {
-    confirm_cleanup(cx)
-}
-
-pub(crate) fn bp_close_cleanup() {
-    close_cleanup()
-}
-
 // ---- the cleanup modal -----------------------------------------------------------------
 
 pub struct Cleanup {

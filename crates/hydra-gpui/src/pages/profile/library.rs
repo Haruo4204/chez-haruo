@@ -1,4 +1,4 @@
-//! The Library tab: the platform and sort filters, the pinned games, and
+//! The Library tab: the sort filter, the pinned games, and
 //! the library grid in row chunks (only the cards near the viewport are
 //! built). Cards scale on hover (1.05, 200ms), fade in their achievement
 //! block and cycle between the unlocked count and the points every 7s.
@@ -14,7 +14,7 @@ use gpui::{
     MotionDurationExt, ParentElement, RenderImage, SharedString, StatefulInteractiveElement,
     Styled, Window, canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px, svg,
 };
-use hydra_core::profile::{self, Platform, Sort};
+use hydra_core::profile::{self, Sort};
 use serde_json::Value;
 
 use super::hero::visibility_badge;
@@ -38,13 +38,12 @@ thread_local! {
 }
 
 /// One card's picture plan: the URL to load (the catalogue copy at the
-/// card's width when the API sent one), its ThumbHash, classics framing.
+/// card's width when the API sent one), its ThumbHash.
 struct Plan {
     url: String,
     catalogue_url: Option<String>,
     custom: bool,
     hash: Option<String>,
-    classics: bool,
 }
 
 struct CoverAnimation {
@@ -52,12 +51,10 @@ struct CoverAnimation {
     picture: Option<crate::anim_image::Picture>,
 }
 
-type CoverImages = (Arc<RenderImage>, Option<Arc<RenderImage>>);
-
 struct DecodedCover {
     width: u32,
     url: String,
-    images: CoverImages,
+    image: Arc<RenderImage>,
 }
 
 #[derive(Default)]
@@ -68,7 +65,7 @@ struct CoverEntry {
 
 #[derive(Default)]
 pub(super) struct Covers {
-    images: HashMap<(String, bool), CoverEntry>,
+    images: HashMap<String, CoverEntry>,
     failed: HashSet<String>,
     retired: Vec<Arc<RenderImage>>,
     animations: HashMap<(String, u32), CoverAnimation>,
@@ -108,9 +105,9 @@ impl Covers {
         }
     }
 
-    fn has_decoded(&self, url: &str, classics: bool) -> bool {
+    fn has_decoded(&self, url: &str) -> bool {
         self.images
-            .get(&(url.to_owned(), classics))
+            .get(url)
             .is_some_and(|entry| entry.decoded.is_some())
     }
 
@@ -155,23 +152,20 @@ impl ProfilePage {
     fn cover_plan(&self, game: &Value, card_px: u32) -> Option<Plan> {
         if let Some(custom) = opt_text(game, "customLibraryImageUrl").map(resolve_source)
             && !custom.is_empty()
-            && (!self.covers.failed.contains(&custom) || self.covers.has_decoded(&custom, false))
+            && (!self.covers.failed.contains(&custom) || self.covers.has_decoded(&custom))
         {
             return Some(Plan {
                 url: custom,
                 catalogue_url: None,
                 custom: true,
                 hash: None,
-                classics: false,
             });
         }
         let raw = opt_text(game, "coverImageUrl")?.trim();
-        let classics = text(game, "shop") == "launchbox";
-        if !classics
-            && let Some(variants) = game
-                .get("images")
-                .and_then(|i| i.get(raw))
-                .and_then(Value::as_object)
+        if let Some(variants) = game
+            .get("images")
+            .and_then(|i| i.get(raw))
+            .and_then(Value::as_object)
             && let Some(base) = variants.get("base").and_then(Value::as_str)
             && let Some(widths) = variants.get("widths").and_then(Value::as_array)
             && !widths.is_empty()
@@ -199,41 +193,31 @@ impl ProfilePage {
                     catalogue_url: Some(original),
                     custom: false,
                     hash,
-                    classics,
                 });
             }
         }
         let url = resolve_source(raw);
-        (!url.is_empty()
-            && (!self.covers.failed.contains(&url) || self.covers.has_decoded(&url, classics)))
-        .then_some(Plan {
-            url,
-            catalogue_url: None,
-            custom: false,
-            hash: None,
-            classics,
-        })
+        (!url.is_empty() && (!self.covers.failed.contains(&url) || self.covers.has_decoded(&url)))
+            .then_some(Plan {
+                url,
+                catalogue_url: None,
+                custom: false,
+                hash: None,
+            })
     }
 
-    /// A cover at the card's width; classics also get a blurred backdrop.
+    /// A cover at the card's width.
     fn cover(
         &mut self,
         plan: &Plan,
         card_px: u32,
         cx: &mut Context<Self>,
-    ) -> (Option<Arc<RenderImage>>, Option<Arc<RenderImage>>) {
+    ) -> Option<Arc<RenderImage>> {
         let width = card_px.max(1).div_ceil(COVER_WIDTH_STEP) * COVER_WIDTH_STEP;
         let height = (width as f32 * COVER_HEIGHT_PER_WIDTH) as u32;
-        let key = (
-            plan.catalogue_url.as_ref().unwrap_or(&plan.url).clone(),
-            plan.classics,
-        );
+        let key = plan.catalogue_url.as_ref().unwrap_or(&plan.url).clone();
         let entry = self.covers.images.entry(key.clone()).or_default();
-        let current = entry
-            .decoded
-            .as_ref()
-            .map(|cover| (Some(cover.images.0.clone()), cover.images.1.clone()))
-            .unwrap_or_default();
+        let current = entry.decoded.as_ref().map(|cover| cover.image.clone());
         if entry.loading
             || self.covers.failed.contains(&plan.url)
             || entry
@@ -246,27 +230,13 @@ impl ProfilePage {
         entry.loading = true;
         let weak = cx.entity().downgrade();
         let generation = self.generation;
-        let classics = plan.classics;
         let hash = plan.hash.clone();
-        let (tx, rx) = std::sync::mpsc::channel::<image::RgbaImage>();
         let url = plan.url.clone();
         crate::images::load_processed_result(
             url.clone(),
             move |img| {
-                if classics {
-                    // blur(16px) saturate(1.1), drawn at 1.25x (a small copy
-                    // blurred): its middle 80%, so it fits the card and can
-                    // round its own corners (the card's clip is square)
-                    let small = img.resize_to_fill(96, 144, image::imageops::FilterType::Triangle);
-                    let blurred = image::imageops::blur(&small.to_rgba8(), 6.0);
-                    let _ =
-                        tx.send(image::imageops::crop_imm(&blurred, 10, 14, 76, 116).to_image());
-                }
-                if !classics && img.width() > width && img.height() > height {
+                if img.width() > width && img.height() > height {
                     img.resize_to_fill(width, height, image::imageops::FilterType::CatmullRom)
-                        .to_rgba8()
-                } else if classics && img.width() > width {
-                    img.resize(width, u32::MAX, image::imageops::FilterType::CatmullRom)
                         .to_rgba8()
                 } else {
                     img.to_rgba8()
@@ -282,14 +252,12 @@ impl ProfilePage {
                     };
                     entry.loading = false;
                     if let Some(image) = image {
-                        let backdrop = rx.try_recv().ok().map(crate::images::render_image);
                         if let Some(previous) = entry.decoded.replace(DecodedCover {
                             width,
                             url: url.clone(),
-                            images: (image, backdrop),
+                            image,
                         }) {
-                            page.covers.retired.push(previous.images.0);
-                            page.covers.retired.extend(previous.images.1);
+                            page.covers.retired.push(previous.image);
                         }
                     } else {
                         page.covers.failed.insert(url);
@@ -389,15 +357,8 @@ impl ProfilePage {
         let scale_px = app::scale();
         let card_px = (w * scale_px).round() as u32;
         let plan = self.cover_plan(game, card_px);
-        let (cover, backdrop) = match &plan {
-            Some(p) => self.cover(p, card_px, cx),
-            None => (None, None),
-        };
-        let mode = match &plan {
-            None => 2,
-            Some(p) if p.classics => 1,
-            _ => 0,
-        };
+        let cover = plan.as_ref().and_then(|p| self.cover(p, card_px, cx));
+        let has_plan = plan.is_some();
         let achievements = num(game, "achievementCount") as i64;
         let unlocked = num(game, "unlockedAchievementCount") as i64;
         let completed = profile::is_completed(achievements, unlocked);
@@ -409,7 +370,7 @@ impl ProfilePage {
         let manual = flag(game, "hasManuallyUpdatedPlaytime");
         let concealed = flag(game, "isConcealed");
         let hidden = flag(game, "isHiddenFromOthers");
-        let fade = mode != 1 && show_achievements;
+        let fade = show_achievements;
         // a theme's div.user-library-game__overlay background replaces the fade
         let themed_overlay = crate::custom_theme::apply::has_background(
             crate::custom_theme::slot::LIBRARY_GAME_OVERLAY,
@@ -468,8 +429,8 @@ impl ProfilePage {
         let game_value = game.clone();
         let hover_key = key.clone();
         let (down_key, up_key) = (key.clone(), key.clone());
-        let media: AnyElement = match mode {
-            0 => div()
+        let media: AnyElement = match has_plan {
+            true => div()
                 .absolute()
                 .inset_0()
                 // the card's overflow clip is square: each image rounds its
@@ -486,56 +447,7 @@ impl ProfilePage {
                         .object_fit(gpui::ObjectFit::Cover)
                 }))
                 .into_any_element(),
-            1 => {
-                let fitted = cover.map(|c| {
-                    let size = c.size(0);
-                    let (nw, nh) = (
-                        size.width.0 as f32 / scale_px,
-                        size.height.0 as f32 / scale_px,
-                    );
-                    let fit = f32::min(1.0, f32::min(w * 0.8 / nw.max(1.0), h * 0.8 / nh.max(1.0)));
-                    div()
-                        .relative()
-                        .w(px(nw * fit))
-                        .h(px(nh * fit))
-                        .rounded(px(4.))
-                        .overflow_hidden()
-                        .shadow(vec![
-                            BoxShadow::new(px(0.), px(5.), black(0.09)).blur_radius(px(5.)),
-                        ])
-                        .child(img(c).size_full().rounded(px(4.)))
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(white(0.12)),
-                        )
-                });
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(4.))
-                    .bg(hex(theme::DARK_BACKGROUND))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    // the backdrop's middle 80% (cover()): the 1.25x zoom,
-                    // inside the card's rounded corners
-                    .children(backdrop.map(|b| {
-                        img(b)
-                            .absolute()
-                            .inset_0()
-                            .size_full()
-                            .rounded(px(4.))
-                            .object_fit(gpui::ObjectFit::Cover)
-                            .opacity(0.65)
-                    }))
-                    .children(fitted)
-                    .into_any_element()
-            }
-            _ => div()
+            false => div()
                 .absolute()
                 .inset_0()
                 .rounded(px(4.))
@@ -883,20 +795,13 @@ impl ProfilePage {
             .cursor_pointer()
             .text_size(px(theme::HINT_SIZE))
             .child(div().text_color(white(0.45)).child(placeholder))
-            .child(if glyph == "classics" {
-                // the classics icon carries its own gradient stroke
-                img(icon(glyph))
-                    .size(px(14.))
-                    .flex_none()
-                    .into_any_element()
-            } else {
+            .child(
                 svg()
                     .path(icon(glyph))
                     .size(px(14.))
                     .flex_none()
-                    .text_color(white(0.95))
-                    .into_any_element()
-            })
+                    .text_color(white(0.95)),
+            )
             .child(
                 div()
                     .max_w(px(220.))
@@ -989,20 +894,13 @@ impl ProfilePage {
             && effective != self.prefetched_sort
             && self.loaded_sort != effective;
         let awaiting = correcting || !self.loaded_library || (self.loading_library && !has_any);
-        let platform = self.platform;
         let sort = self.effective_sort();
         let subscribed = self.subscribed();
-        let (platform_label, platform_glyph) = match platform {
-            Platform::Pc => (tr("user_profile.platform_pc"), "device-desktop-14"),
-            Platform::Classics => (tr("user_profile.platform_classics"), "classics"),
-            Platform::All => (tr("user_profile.platform_all"), "stack-14"),
-        };
         let (sort_label, sort_glyph) = match sort {
             Sort::Playtime => (tr("user_profile.playtime"), "clock-14"),
             Sort::AchievementCount => (tr("user_profile.achievements_earned"), "trophy-14"),
             Sort::PlayedRecently => (tr("user_profile.played_recently"), "history-14"),
         };
-        let platform_anchor = self.platform_anchor.clone();
         let sort_anchor = self.sort_anchor.clone();
         // .profile-content__library-filters: flex-wrap, so a narrow column
         // takes the sort trigger to the next line instead of clipping it
@@ -1012,50 +910,6 @@ impl ProfilePage {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .child(
-                self.filter_trigger(
-                    "profile-platform",
-                    tr("user_profile.platform"),
-                    platform_glyph,
-                    platform_label,
-                    self.platform_anchor.clone(),
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    let Some(anchor) = platform_anchor.get() else {
-                        return;
-                    };
-                    let items = vec![
-                        Item::new("all", tr("user_profile.platform_all"), "stack-14")
-                            .checked(platform == Platform::All),
-                        Item::new("pc", tr("user_profile.platform_pc"), "device-desktop-14")
-                            .checked(platform == Platform::Pc),
-                        // the classics icon: the gamepad in its gradient
-                        Item::new("classics", tr("user_profile.platform_classics"), "classics")
-                            .color_icon()
-                            .checked(platform == Platform::Classics),
-                    ];
-                    let weak = cx.entity().downgrade();
-                    // the filter dropdown's menu
-                    dropdown::show_filter(
-                        items,
-                        anchor,
-                        move |id, _, cx| {
-                            let _ = weak.update(cx, |page, cx| {
-                                let next = Platform::parse(Some(id));
-                                if next != page.platform {
-                                    page.platform = next;
-                                    app::storage_set("profile-platform", next.as_str());
-                                    page.load_stats(cx);
-                                    page.load_library(true, cx);
-                                }
-                            });
-                        },
-                        cx,
-                    );
-                })),
-            )
             .when(has_any, |d| {
                 d.child(
                     self.filter_trigger(

@@ -931,48 +931,8 @@ pub fn validate_for_restore(
     }
 }
 
-/// `\.(?:srm|rtc|sav|SAVESTAT(?:\.zst|\.gz)?|state(?:\d+|\.auto)?(?:\.png)?)$`
-/// (case-insensitive).
-fn is_known_save_file(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    let known = |s: &str| {
-        if matches!(
-            s,
-            "srm" | "rtc" | "sav" | "savestat" | "savestat.zst" | "savestat.gz"
-        ) {
-            return true;
-        }
-        let Some(rest) = s.strip_prefix("state") else {
-            return false;
-        };
-        let rest = rest.strip_suffix(".png").unwrap_or(rest);
-        rest == ".auto" || rest.bytes().all(|b| b.is_ascii_digit())
-    };
-    lower
-        .match_indices('.')
-        .any(|(i, _)| known(&lower[i + 1..]))
-}
-
-/// Old snapshots have no custom path kind; only an emulator game's single,
-/// known save file is a file.
-pub fn infer_kind(
-    raw_path: &str,
-    relative_paths: &[&str],
-    shop: &str,
-    platform: Option<&str>,
-    stored: Option<&str>,
-) -> String {
-    if let Some(kind) = stored {
-        return kind.to_string();
-    }
-    if crate::eligibility::emulator_provider(shop, platform).is_none() || relative_paths.len() != 1
-    {
-        return "dir".into();
-    }
-    let leaf = raw_path.rsplit('/').next().unwrap_or_default();
-    if !leaf.is_empty() && is_known_save_file(leaf) && relative_paths[0] == leaf {
-        "file".into()
-    } else {
-        "dir".into()
-    }
+/// The kind of a custom path: old snapshots don't have one, theirs are
+/// folders.
+pub fn infer_kind(stored: Option<&str>) -> String {
+    stored.unwrap_or("dir").to_string()
 }

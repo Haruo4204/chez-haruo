@@ -1,6 +1,6 @@
-//! The filter rail: the mode toggle, the recompilation filter toggle, the
+//! The filter rail: the
 //! release year section and the filter sections (a collapsible card with a
-//! search field, group tabs and a 28px-row virtual list of checkboxes),
+//! search field and a 28px-row virtual list of checkboxes),
 //! plus the filter chips in the header.
 
 use std::borrow::Cow;
@@ -16,7 +16,7 @@ use gpui::{
 };
 use serde_json::Value;
 
-use super::{CataloguePage, Mode, data, language};
+use super::{CataloguePage, data, language};
 use crate::app::{self, tr, tr_with};
 use crate::assets::icon;
 use crate::components::checkbox::{BoxSlots, checkbox_in};
@@ -151,119 +151,6 @@ pub fn chip(
 
 /// button.filter-item__remove-button's theme slot.
 const REMOVE: &str = crate::custom_theme::slot::FILTER_ITEM_REMOVE;
-
-fn mode_toggle(page: &CataloguePage, cx: &mut Context<CataloguePage>) -> AnyElement {
-    let option =
-        |id: &'static str, glyph: &'static str, size: f32, label: SharedString, mode: Mode| {
-            let active = page.mode == mode;
-            // button.catalogue-mode-toggle__option {--active}
-            let slot = if active {
-                crate::custom_theme::slot::CATALOGUE_MODE_OPTION_ACTIVE
-            } else {
-                crate::custom_theme::slot::CATALOGUE_MODE_OPTION
-            };
-            let ink = crate::custom_theme::apply::icon_color(slot).unwrap_or(hex(if active {
-                theme::MUTED
-            } else {
-                theme::SUBTLE
-            }));
-            div()
-                .id(id)
-                .group(id)
-                .map(focus::keyboard_button)
-                // horizontal-stretch: the room left after each label's own
-                // width is shared, so the longer label keeps its text
-                .flex_grow(1.)
-                .flex_shrink(1.)
-                .min_w_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .px(px(12.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(if active { theme::border() } else { white(0.0) })
-                .bg(if active { white(0.04) } else { white(0.0) })
-                .text_size(px(theme::HINT_SIZE))
-                // bold: there is no SemiBold face here
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(if active { theme::MUTED } else { theme::SUBTLE }))
-                .map(|d| {
-                    crate::custom_theme::apply::text(
-                        crate::custom_theme::apply::surface(d, slot, 6.),
-                        slot,
-                    )
-                })
-                .transitions(move |t| {
-                    crate::custom_theme::apply::eased(
-                        t.bg(millis(150).with_easing(ease))
-                            .border_color(millis(150).with_easing(ease))
-                            .text_color(millis(150).with_easing(ease)),
-                        slot,
-                    )
-                })
-                .hover(move |s| {
-                    crate::custom_theme::apply::hover(s.text_color(hex(theme::MUTED)), slot)
-                })
-                .cursor_pointer()
-                .whitespace_nowrap()
-                .child(if glyph == "classics" {
-                    // the classics icon keeps its rainbow stroke in both states
-                    gpui::img(icon(glyph))
-                        .size(px(size))
-                        .flex_none()
-                        .into_any_element()
-                } else {
-                    // the tinted icon follows the label (muted when active or hovered)
-                    svg()
-                        .path(icon(glyph))
-                        .size(px(size))
-                        .flex_none()
-                        .text_color(ink)
-                        .group_hover(id, |s| s.text_color(hex(theme::MUTED)))
-                        .into_any_element()
-                })
-                .child(div().overflow_hidden().text_ellipsis().child(label))
-                .on_click(
-                    cx.listener(move |page: &mut CataloguePage, _, _, cx| page.set_mode(mode, cx)),
-                )
-        };
-    div()
-        .flex()
-        .gap(px(2.))
-        .w_full()
-        .h(px(40.))
-        .p(px(2.))
-        .bg(hex(theme::DARK_BACKGROUND))
-        .border_1()
-        .border_color(white(0.06))
-        .rounded(px(8.))
-        // div.catalogue-mode-toggle
-        .map(|d| {
-            let slot = crate::custom_theme::slot::CATALOGUE_MODE_TOGGLE;
-            crate::custom_theme::apply::boxed(
-                crate::custom_theme::apply::surface(d, slot, 8.),
-                slot,
-                crate::custom_theme::apply::BoxProps::INNER_HEIGHT,
-            )
-        })
-        .child(option(
-            "mode-modern",
-            "device-desktop",
-            14.,
-            tr("catalogue.mode_modern_games"),
-            Mode::Modern,
-        ))
-        .child(option(
-            "mode-classics",
-            "classics",
-            16.,
-            tr("catalogue.mode_classics"),
-            Mode::Classics,
-        ))
-        .into_any_element()
-}
 
 /// The card around a section: header button (chevron, orb, title, count)
 /// and the content that collapses (grid-template-rows 0.3s ease).
@@ -532,12 +419,12 @@ fn clear_or_count(
     }
 }
 
-/// One filter row: (label, value, checked, platform group).
-pub(super) type Row = (String, String, bool, Option<&'static str>);
+/// One filter row: (label, value, checked).
+pub(super) type Row = (String, String, bool);
 
 /// A filter section's rows.
 pub(crate) enum Rows {
-    /// Built for the section: (label, value, checked, platform group).
+    /// Built for the section: (label, value, checked).
     Built(Vec<Row>),
     /// A developer or publisher list (over 100k names each), read where the
     /// page keeps it. Building rows from these lists on every visit took
@@ -594,13 +481,6 @@ impl Rows {
         }
     }
 
-    pub(super) fn group(&self, index: usize) -> Option<&'static str> {
-        match self {
-            Rows::Built(rows) => rows[index].3,
-            Rows::Names { .. } => None,
-        }
-    }
-
     /// How many rows are checked.
     fn checked_count(&self) -> usize {
         match self {
@@ -633,54 +513,10 @@ fn rows_for(page: &CataloguePage, key: &'static str) -> (Rows, bool) {
                         .to_string(),
                     id,
                     is_checked,
-                    None,
                 )
             })
             .collect()
     };
-    if page.mode == Mode::Classics {
-        let lb = page.launchbox.as_ref();
-        let loading = lb.is_none();
-        let rows = match key {
-            "platforms" => lb
-                .map(|l| {
-                    l.platforms
-                        .iter()
-                        .map(|(k, n)| {
-                            (
-                                data::platform_label(n).to_string(),
-                                k.clone(),
-                                checked(&f.platforms, k),
-                                Some(data::platform_group(n)),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            "genres" => lb
-                .map(|l| {
-                    l.genres
-                        .iter()
-                        .map(|g| (g.clone(), g.clone(), checked(&f.genres, g), None))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            "developers" => {
-                return (
-                    names(lb.map(|l| &l.developers), false, &f.developers),
-                    loading,
-                );
-            }
-            "publishers" => {
-                return (
-                    names(lb.map(|l| &l.publishers), true, &f.publishers),
-                    loading,
-                );
-            }
-            _ => sources(),
-        };
-        return (Rows::Built(rows), loading && key != "downloadSourceIds");
-    }
     match key {
         "genres" => {
             let en = page.genres.get("en");
@@ -689,7 +525,7 @@ fn rows_for(page: &CataloguePage, key: &'static str) -> (Rows, bool) {
                 (Some(local), Some(en)) => local
                     .iter()
                     .zip(en.iter())
-                    .map(|(l, e)| (l.clone(), e.clone(), checked(&f.genres, e), None))
+                    .map(|(l, e)| (l.clone(), e.clone(), checked(&f.genres, e)))
                     .collect(),
                 _ => Vec::new(),
             };
@@ -701,7 +537,7 @@ fn rows_for(page: &CataloguePage, key: &'static str) -> (Rows, bool) {
             let mut rows: Vec<Row> = tags
                 .map(|t| {
                     t.iter()
-                        .map(|(name, id)| (name.clone(), id.to_string(), f.tags.contains(id), None))
+                        .map(|(name, id)| (name.clone(), id.to_string(), f.tags.contains(id)))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -720,12 +556,11 @@ fn rows_for(page: &CataloguePage, key: &'static str) -> (Rows, bool) {
     }
 }
 
-/// rows_for, rebuilt only when the mode, the language, the lists or this
+/// rows_for, rebuilt only when the language, the lists or this
 /// section's selection change.
 fn cached_rows(page: &CataloguePage, key: &'static str) -> (Rc<Rows>, bool) {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (page.mode == Mode::Classics).hash(&mut h);
     language().hash(&mut h);
     page.lists_version.hash(&mut h);
     let f = &page.filters;
@@ -734,7 +569,6 @@ fn cached_rows(page: &CataloguePage, key: &'static str) -> (Rc<Rows>, bool) {
         "genres" => f.genres.hash(&mut h),
         "developers" => f.developers.hash(&mut h),
         "publishers" => f.publishers.hash(&mut h),
-        "platforms" => f.platforms.hash(&mut h),
         _ => f.download_source_ids.hash(&mut h),
     }
     let stamp = h.finish();
@@ -755,28 +589,25 @@ fn cached_rows(page: &CataloguePage, key: &'static str) -> (Rc<Rows>, bool) {
 /// tab, the search, the visible rows' indexes, the checked count). Walking
 /// every developer and publisher per frame, lowercasing each for the
 /// search, cost several ms a frame while the page scrolled.
-pub(super) type Visible = (Rc<Rows>, Option<String>, String, Rc<Vec<usize>>, usize);
+pub(super) type Visible = (Rc<Rows>, String, Rc<Vec<usize>>, usize);
 
 fn visible_rows(
     page: &CataloguePage,
     key: &'static str,
     rows: &Rc<Rows>,
-    group: Option<&str>,
     search: &str,
 ) -> (Rc<Vec<usize>>, usize) {
-    if let Some((r, g, s, visible, selected)) = page.rail_visible.borrow().get(key)
+    if let Some((r, s, visible, selected)) = page.rail_visible.borrow().get(key)
         && Rc::ptr_eq(r, rows)
-        && g.as_deref() == group
         && s == search
     {
         return (visible.clone(), *selected);
     }
     let search_lower = search.to_lowercase();
-    let visible: Rc<Vec<usize>> = Rc::new(if group.is_none() && search_lower.is_empty() {
+    let visible: Rc<Vec<usize>> = Rc::new(if search_lower.is_empty() {
         (0..rows.len()).collect()
     } else {
         (0..rows.len())
-            .filter(|&i| group.is_none_or(|g| rows.group(i) == Some(g)))
             .filter(|&i| {
                 search_lower.is_empty() || rows.label(i).to_lowercase().contains(&search_lower)
             })
@@ -785,13 +616,7 @@ fn visible_rows(
     let selected = rows.checked_count();
     page.rail_visible.borrow_mut().insert(
         key,
-        (
-            rows.clone(),
-            group.map(str::to_string),
-            search.to_string(),
-            visible.clone(),
-            selected,
-        ),
+        (rows.clone(), search.to_string(), visible.clone(), selected),
     );
     (visible, selected)
 }
@@ -829,39 +654,7 @@ fn filter_section(
     let section = &page.sections[key];
     let i18n = app::i18n();
     let available = rows.len();
-    // classics platforms: Sony / Nintendo / Other tabs (only those with items)
-    let groups: Vec<(&'static str, &'static str)> = if key == "platforms" {
-        [
-            ("Sony", "sony"),
-            ("Nintendo", "nintendo"),
-            ("Other", "other"),
-        ]
-        .into_iter()
-        .filter(|(_, g)| (0..rows.len()).any(|i| rows.group(i) == Some(*g)))
-        .collect()
-    } else {
-        Vec::new()
-    };
-    let active_group = section
-        .group
-        .clone()
-        .filter(|g| groups.iter().any(|(_, v)| v == g))
-        .or_else(|| {
-            groups
-                .iter()
-                .find(|(_, g)| {
-                    (0..rows.len()).any(|i| rows.checked(i) && rows.group(i) == Some(*g))
-                })
-                .map(|(_, g)| g.to_string())
-        })
-        .or_else(|| groups.first().map(|(_, g)| g.to_string()));
-    let (visible_indexes, selected) = visible_rows(
-        page,
-        key,
-        &rows_rc,
-        active_group.as_deref(),
-        &section.search_text,
-    );
+    let (visible_indexes, selected) = visible_rows(page, key, &rows_rc, &section.search_text);
     let visible: &[usize] = &visible_indexes;
     let list_h = ROW * visible.len().min(VISIBLE_ROWS) as f32;
     let max_offset = (ROW * visible.len() as f32 - list_h).max(0.0);
@@ -964,76 +757,6 @@ fn filter_section(
         ))
         .children(list_rows)
         .children(scrollbar);
-    let tabs = (groups.len() > 1).then(|| {
-        div()
-            .flex()
-            .gap(px(4.))
-            .p(px(4.))
-            .mb(px(12.))
-            .rounded(px(8.))
-            .bg(white(0.04))
-            .children(groups.iter().map(|(label, value)| {
-                let active = active_group.as_deref() == Some(*value);
-                let in_group = (0..rows.len())
-                    .filter(|&i| rows.checked(i) && rows.group(i) == Some(*value))
-                    .count();
-                let value = value.to_string();
-                div()
-                    .id(SharedString::from(format!("tab-{value}")))
-                    // 2px solid $muted-color, offset -2px
-                    .map(|d| focus::keyboard_button_muted(d, -2.))
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(4.))
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(6.))
-                    .text_size(px(theme::SMALL_SIZE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hex(if active { theme::BODY } else { theme::MUTED }))
-                    .bg(if active { white(0.1) } else { white(0.0) })
-                    .when(active, |d| {
-                        d.shadow(vec![
-                            BoxShadow::new(px(0.), px(1.), black(0.25)).blur_radius(px(3.)),
-                        ])
-                    })
-                    .transitions(|t| {
-                        t.bg(millis(150).with_easing(ease))
-                            .text_color(millis(150).with_easing(ease))
-                    })
-                    .when(!active, |d| {
-                        d.hover(|s| s.text_color(hex(theme::BODY)).bg(white(0.05)))
-                    })
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |page: &mut CataloguePage, _, _, cx| {
-                        let s = page.sections.get_mut(key).unwrap();
-                        s.group = Some(value.clone());
-                        s.list_offset = 0.0;
-                        let search = s.search.clone();
-                        search.update(cx, |t, cx| t.emplace("", cx));
-                        cx.notify();
-                    }))
-                    .child(label.to_string())
-                    .when(in_group > 0, |d| {
-                        d.child(
-                            div()
-                                .min_w(px(18.))
-                                .h(px(18.))
-                                .px(px(4.))
-                                .rounded_full()
-                                .bg(white(0.1))
-                                .text_color(hex(theme::BODY))
-                                .text_size(px(theme::TINY_SIZE))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(i18n.format_number(in_group as f64)),
-                        )
-                    })
-            }))
-    });
     let content = div()
         .flex()
         .flex_col()
@@ -1053,7 +776,6 @@ fn filter_section(
             },
             cx,
         ))
-        .children(tabs)
         // div.text-field-container.filter-section__search
         .child(
             div()
@@ -1081,7 +803,7 @@ fn filter_section(
         "downloadSourceIds" => tr("catalogue.download_sources"),
         "developers" => tr("catalogue.developers"),
         "publishers" => tr("catalogue.publishers"),
-        _ => tr("catalogue.platforms"),
+        _ => SharedString::default(),
     };
     let count = (!(loading && rows.is_empty())).then(|| {
         SharedString::from(
@@ -1457,84 +1179,8 @@ pub fn rail(
     _window: &mut Window,
     cx: &mut Context<CataloguePage>,
 ) -> AnyElement {
-    let mut children: Vec<AnyElement> = vec![mode_toggle(page, cx)];
-    if page.mode == Mode::Classics && crate::services::features::enabled("RECOMPILATIONS") {
-        let checked = page.filters.recompilation.as_deref() == Some("has");
-        let t = page.recomp_switch.value(now);
-        // the recompilation filter toggle: a card like a section header with a
-        // 32x18 switch (knob 14px, translateX 14px, 0.2s ease)
-        children.push(
-            div()
-                .id("recomp-toggle")
-                .map(focus::keyboard_button)
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .w_full()
-                .px(px(16.))
-                .py(px(20.))
-                .rounded(px(12.))
-                .border_1()
-                .border_color(white(0.05))
-                .bg(hex(theme::BACKGROUND))
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(4.), black(0.1)).blur_radius(px(12.)),
-                ])
-                .text_color(hex(theme::MUTED))
-                .transitions(|t| t.bg(millis(200).with_easing(ease)))
-                .hover(|s| s.bg(white(0.1)))
-                .active(|s| s.opacity(theme::ACTIVE_OPACITY))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .size(px(10.))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(data::category_color("recompilation")),
-                )
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(tr("catalogue.recompilations_filter")),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .ml_auto()
-                        .flex_none()
-                        .w(px(32.))
-                        .h(px(18.))
-                        .rounded_full()
-                        .bg(theme::mix(hex(0x2a2a2c), hex(theme::MUTED), t))
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(2.))
-                                .left(px(2. + 14. * t))
-                                .size(px(14.))
-                                .rounded_full()
-                                .bg(theme::mix(
-                                    hex(theme::SUBTLE),
-                                    hex(theme::DARK_BACKGROUND),
-                                    t,
-                                )),
-                        ),
-                )
-                .on_click(cx.listener(move |page: &mut CataloguePage, _, _, cx| {
-                    page.filters.recompilation = if checked { None } else { Some("has".into()) };
-                    page.page = 1;
-                    page.refresh(cx);
-                }))
-                .into_any_element(),
-        );
-        for key in super::CLASSICS_SECTIONS {
-            children.extend(filter_section(page, key, now, cx));
-        }
-    } else {
+    let mut children: Vec<AnyElement> = Vec::new();
+    {
         // the ProtonDB features: Linux only
         if data::show_proton() {
             children.push(proton(page, now, cx));

@@ -13,15 +13,11 @@ pub(crate) mod epic_install;
 mod epic_launch_ui;
 mod epic_update;
 pub(crate) mod finished_step;
-pub use download_flow::{BoundsCell, default_downloads_path, download_directory, track_bounds};
+pub use download_flow::{BoundsCell, default_downloads_path, track_bounds};
 pub(crate) use epic_update::update_interrupted as epic_update_interrupted;
 pub use options::reveal;
-mod bookmark_video;
-pub(crate) mod classics_data;
-mod classics_hero;
 pub(crate) mod compat;
 mod hero;
-mod launchbox_details;
 mod lazy;
 mod lb;
 pub(crate) mod lightbox;
@@ -29,11 +25,9 @@ pub(crate) mod media;
 pub(crate) mod my_screenshots;
 pub(crate) mod option_actions;
 pub(crate) mod options;
-mod options_discs;
 mod overlay;
 pub(crate) mod player_ui;
 mod playtime;
-pub(crate) mod port_tip;
 pub(crate) mod prefetch;
 pub(crate) mod randomizer;
 mod reviews;
@@ -64,18 +58,6 @@ pub fn open_page_with(route: crate::nav::GameRoute, modal: PageModal, cx: &mut g
     PENDING_MODAL
         .with(|p| *p.borrow_mut() = Some((route.shop.clone(), route.object_id.clone(), modal)));
     crate::shell::navigate(route.path(), cx);
-}
-
-/// A classic's RetroAchievements game id, from its LaunchBox details (the
-/// cache when it is fresh). Blocking: call it on a worker.
-pub(crate) fn launchbox_ra_game_id(
-    db: &Arc<hydra_db::Db>,
-    api: &Arc<HydraApi>,
-    object_id: &str,
-    language: &str,
-) -> Option<i64> {
-    let (details, _) = classics_data::fetch(Some(db), Some(api), object_id, language);
-    classics_data::classics(details.as_ref(), None, None).ra_game_id
 }
 
 /// The open game page shows `modal` on its next frame (no navigation).
@@ -133,7 +115,6 @@ use crate::shell;
 use crate::theme::{self, Tween, ease, hex};
 
 pub use media::Recipe;
-pub(crate) use media::{Loaded, PageImages};
 
 const MAX_SKELETON: Duration = Duration::from_secs(4);
 /// How long after the window comes back a press still counts as the one that
@@ -247,8 +228,8 @@ fn progressive_sources(movie: &steam::Movie) -> Vec<(SharedString, String)> {
     sources
 }
 
+pub(crate) use reviews::ReviewsHost;
 pub use reviews::ReviewsState;
-pub(crate) use reviews::{Frame, ReviewsHost};
 
 pub struct Gallery {
     pub index: usize,
@@ -527,22 +508,6 @@ pub struct GamePage {
     protondb: Option<Option<data::ProtonDb>>,
     similar: Option<Vec<data::Similar>>,
     achievements: Option<Vec<hydra_core::achievements::Achievement>>,
-    /// The RetroAchievements game id (launchbox games)
-    ra_game_id: Option<i64>,
-    /// The sidebar's Details section (launchbox games)
-    launchbox_details: Option<classics_data::LaunchboxDetails>,
-    /// The sidebar's PC versions: this classic's PC ports.
-    ports: Vec<serde_json::Value>,
-    /// The PC versions first-visit tip while it is up (port_tip.rs).
-    port_tip: Option<port_tip::PortTip>,
-    /// The tip closed: the page takes the keys back on the next frame.
-    focus_page_next_frame: bool,
-    /// The classics hero's title, chip and cover (launchbox games).
-    classics: Option<classics_hero::ClassicsHero>,
-    /// When the bookmark's bands started sliding in.
-    classics_shown: Option<Instant>,
-    /// the bookmark's tv-effect.mp4, composited per frame
-    bookmark_video: Option<bookmark_video::BookmarkVideo>,
     reviews: ReviewsState,
     leaderboard: lb::Leaderboard,
     leaderboards_enabled: bool,
@@ -674,7 +639,6 @@ impl GamePage {
         page.start_fetching();
         if ONLINE_SERVICES {
             page.fetch_download_options(cx);
-            page.fetch_ports(cx);
         }
         // the watcher's refreshed list for this game
         page.achievement_target = page.achievement_identity();
@@ -706,9 +670,7 @@ impl GamePage {
                 let d = downloads.read(cx);
                 let id = format!("{}:{}", page.route.shop, page.route.object_id);
                 let ours = d.last_packet.as_ref().is_some_and(|p| p.game_id == id)
-                    || d.extraction.as_ref().is_some_and(|(e, _)| *e == id)
-                    // a PS4 PKG job writing this game (Play waits)
-                    || d.ps4_pkg_job.as_ref().is_some_and(|j| j.game_id() == id);
+                    || d.extraction.as_ref().is_some_and(|(e, _)| *e == id);
                 if ours || d.revision != seen {
                     seen = d.revision;
                     cx.notify();
@@ -832,14 +794,6 @@ impl GamePage {
             store_art: (None, None),
             similar: None,
             achievements: None,
-            ra_game_id: None,
-            launchbox_details: None,
-            ports: Vec::new(),
-            port_tip: None,
-            focus_page_next_frame: false,
-            classics: None,
-            classics_shown: None,
-            bookmark_video: None,
             reviews: ReviewsState {
                 sort: "newest",
                 loading: true,
@@ -1099,9 +1053,7 @@ impl GamePage {
             self.title = title.into();
         }
         let identity = self.achievement_identity();
-        if identity != self.achievement_target
-            && !crate::services::achievements::uses_retro_achievements(&self.api, &self.route.shop)
-        {
+        if identity != self.achievement_target {
             self.achievement_target = identity;
             self.achievements = None;
             crate::services::achievements::viewing(
@@ -1127,8 +1079,7 @@ impl GamePage {
     }
 
     pub(crate) fn achievement_identity(&self) -> (String, String) {
-        if self.route.shop != "launchbox"
-            && self.route.shop != "custom"
+        if self.route.shop != "custom"
             && let Some(member) = self
                 .entry
                 .as_ref()
@@ -1196,99 +1147,18 @@ impl GamePage {
                 self.tx.clone(),
             );
         }
-        // with a RetroAchievements key, a classic's achievements come from
-        // RetroAchievements once its details answered
-        let retro_achievements =
-            crate::services::achievements::uses_retro_achievements(&self.api, &shop);
-        if shop == "launchbox" {
-            // a classic's LaunchBox details and assets come together
-            let (api, tx) = (self.api.clone(), self.tx.clone());
-            let (object_id, language) = (id.clone(), locale.clone());
-            let db = db.clone();
-            std::thread::spawn(move || {
-                let started = Instant::now();
-                let (details, assets) =
-                    classics_data::fetch(Some(&db), Some(&api), &object_id, &language);
-                // the position is the store hero's, not a selected one's
-                let (store_hero, hero_position_y) = classics_data::store_hero(assets.as_ref());
-                // the artwork selection applied over the assets (the hero,
-                // logo and the classics cover's grid)
-                let selection: Option<serde_json::Map<String, serde_json::Value>> = db.get_in(
-                    hydra_db::keys::ARTWORK_SELECTION,
-                    &hydra_db::keys::game("launchbox", &object_id),
-                );
-                let assets = hydra_core::library::compose_assets_with_artwork(
-                    assets.and_then(|a| a.as_object().cloned()),
-                    selection.as_ref(),
-                )
-                .map(serde_json::Value::Object);
-                let parsed = details.as_ref().and_then(|data| {
-                    hydra_store::steam::parse_app_details(
-                        &serde_json::json!({ "0": { "success": true, "data": data } }),
-                        0,
-                    )
-                });
-                let field = |key: &str| {
-                    assets
-                        .as_ref()
-                        .and_then(|a| a.get(key))
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                };
-                let hero = field("libraryHeroImageUrl");
-                let artwork = hydra_store::steam::Assets {
-                    hero_position_y: hero_position_y.filter(|_| hero == store_hero),
-                    hero,
-                    logo: field("logoImageUrl"),
-                    cover: field("coverImageUrl"),
-                    library: field("libraryImageUrl"),
-                    icon: field("iconUrl"),
-                };
-                let game: Option<serde_json::Value> = db.get_in(
-                    hydra_db::keys::GAMES,
-                    &hydra_db::keys::game("launchbox", &object_id),
-                );
-                let classics =
-                    classics_data::classics(details.as_ref(), assets.as_ref(), game.as_ref());
-                let _ = tx.unbounded_send(data::Msg::Classics(classics));
-                let _ = tx.unbounded_send(data::Msg::Assets(artwork));
-                let _ =
-                    tx.unbounded_send(data::Msg::Details(parsed, started.elapsed().as_millis()));
-                if retro_achievements {
-                    crate::services::achievements::viewing("game", "launchbox", &object_id);
-                    let ra_game_id = details
-                        .as_ref()
-                        .and_then(|d| d.get("retroAchievementsGameId"))
-                        .and_then(serde_json::Value::as_i64);
-                    let list = crate::services::achievements::retro_achievements(
-                        &api,
-                        &db,
-                        "launchbox",
-                        &object_id,
-                        ra_game_id,
-                    );
-                    let _ = tx.unbounded_send(data::Msg::Achievements {
-                        shop: "launchbox".to_string(),
-                        object_id: object_id.clone(),
-                        list,
-                    });
-                }
-            });
-        } else {
-            if app_id == 0 && shop != "epic" {
-                // a shop with no details
-                self.details_done = true;
-            }
-            data::fetch_assets(
-                db.clone(),
-                self.api.clone(),
-                shop.clone(),
-                id.clone(),
-                app_id,
-                self.tx.clone(),
-            );
+        if app_id == 0 && shop != "epic" {
+            // a shop with no details
+            self.details_done = true;
         }
+        data::fetch_assets(
+            db.clone(),
+            self.api.clone(),
+            shop.clone(),
+            id.clone(),
+            app_id,
+            self.tx.clone(),
+        );
         // the rest feeds the sidebar, similar games and reviews
         if !ONLINE_SERVICES {
             return;
@@ -1318,16 +1188,14 @@ impl GamePage {
             id.clone(),
             self.tx.clone(),
         );
-        if !retro_achievements {
-            self.achievement_target = self.achievement_identity();
-            data::fetch_achievements(
-                self.api.clone(),
-                db.clone(),
-                self.achievement_target.0.clone(),
-                self.achievement_target.1.clone(),
-                self.tx.clone(),
-            );
-        }
+        self.achievement_target = self.achievement_identity();
+        data::fetch_achievements(
+            self.api.clone(),
+            db.clone(),
+            self.achievement_target.0.clone(),
+            self.achievement_target.1.clone(),
+            self.tx.clone(),
+        );
         // the ranking card loads on the next frame (it needs the App)
         self.leaderboard.open_pending = self.leaderboards_enabled;
         self.load_reviews(true);
@@ -1385,12 +1253,6 @@ impl GamePage {
                 {
                     self.nsfw_warning(cx);
                 }
-            }
-            data::Msg::Classics(classics) => {
-                self.ra_game_id = classics.ra_game_id;
-                self.launchbox_details = Some(classics.details.clone());
-                self.set_classics(classics, crate::app::scale());
-                cx.notify();
             }
             data::Msg::Assets(assets) => {
                 eprintln!(
@@ -1492,11 +1354,7 @@ impl GamePage {
         if !details.name.is_empty() {
             self.title = details.name.clone().into();
         }
-        self.release_date = hydra_i18n::date::format_release_date(
-            crate::app::i18n().language(),
-            &details.release_date,
-        )
-        .into();
+        self.release_date = hydra_i18n::date::format_release_date(&details.release_date).into();
         self.publisher = details
             .publishers
             .first()
@@ -1804,10 +1662,6 @@ impl GamePage {
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         let key = event.keystroke.key.as_str();
-        // Escape closes the PC versions tip
-        if key == "escape" {
-            self.close_port_tip(cx);
-        }
         // the viewer's keys
         if self.lightbox.is_some() {
             if self.lightbox_key(key, event.keystroke.modifiers.shift, now) {
@@ -1915,18 +1769,6 @@ impl GamePage {
     }
 
     /// The page closes: its images and video frames leave the GPU atlas.
-    /// A composited bookmark frame (bookmark_video's worker).
-    pub(super) fn on_bookmark_frame(
-        &mut self,
-        image: Arc<gpui::RenderImage>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(video) = self.bookmark_video.as_mut() {
-            video.take_frame(image);
-            cx.notify();
-        }
-    }
-
     pub fn release(&mut self, window: &mut Window) {
         if let Some(cloud) = self.options_cloud.take() {
             cloud.restore();
@@ -1935,9 +1777,6 @@ impl GamePage {
         self.os_fullscreen = false;
         if std::mem::take(&mut self.os_fullscreen_ours) && window.is_fullscreen() {
             window.toggle_fullscreen();
-        }
-        if let Some(mut video) = self.bookmark_video.take() {
-            video.release(window);
         }
         self.images.release(window);
         self.desc_clips.release(window);
@@ -2121,7 +1960,6 @@ impl Render for GamePage {
             Some(p.render_hero(now, window, cx).into_any_element())
         });
         let body = self.render_body(now, window, cx);
-        self.port_tip_frame(window, cx);
         // custom games and the simple page have no sidebar
         let sidebar = (ONLINE_SERVICES && self.route.shop != "custom")
             .then(|| self.render_sidebar(now, window, cx));

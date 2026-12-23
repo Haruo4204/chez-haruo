@@ -94,12 +94,6 @@ const BRAND_RIGHT_INSET: f32 = 17.0;
 /// Kept clear between the update indicator and the arrows.
 const UPDATE_ARROWS_CLEARANCE: f32 = 8.0;
 
-const BIG_PICTURE_GAP: f32 = 4.0;
-
-const BIG_PICTURE_PADDING_X: f32 = 8.0;
-
-const BIG_PICTURE_PADDING_Y: f32 = 4.0;
-
 pub struct TitleBar {
     shared: Rc<Shared>,
     page: WeakEntity<LibraryPage>,

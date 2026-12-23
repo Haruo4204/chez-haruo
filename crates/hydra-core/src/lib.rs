@@ -31,7 +31,6 @@ pub mod download_directories;
 pub mod download_sources;
 pub mod dry_run;
 pub mod ea_setup;
-pub mod emulation;
 pub mod epic_artwork;
 pub mod executables;
 pub mod external_url;

@@ -6,9 +6,6 @@ mod appearance;
 pub(crate) mod compat;
 mod debrid;
 mod developer;
-pub(crate) mod emulation;
-pub(crate) mod emulator_detail;
-mod emulator_setup;
 pub(crate) mod integrations;
 mod logic;
 mod pr_builds;
@@ -16,7 +13,6 @@ pub(crate) mod replacement;
 pub(crate) mod screenshots;
 mod sources;
 
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui::Focusable;
@@ -53,47 +49,44 @@ const SETTINGS_RADIUS: f32 = 8.0;
 const SETTINGS_INNER_RADIUS: f32 = SETTINGS_RADIUS - 1.0;
 const TRACKER_LINE_HEIGHT: f32 = 18.0;
 
-/// The categories in order (no Big Picture category). Without the online
+/// The categories in order. Without the online
 /// services: what works on this PC alone. The debrid services
 /// (Integrations) only unlock links that come from download sources.
-fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString, &'static str)> {
+fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString)> {
     if !ONLINE_SERVICES {
         let mut list = vec![
-            ("general", tr("settings.general"), ""),
-            ("content_gameplay", tr("settings.library_appearance"), ""),
-            ("downloads", tr("settings.downloads"), ""),
-            ("notifications", tr("settings.notifications"), ""),
-            ("emulation", tr("settings.emulation"), ""),
+            ("general", tr("settings.general")),
+            ("content_gameplay", tr("settings.library_appearance")),
+            ("downloads", tr("settings.downloads")),
+            ("notifications", tr("settings.notifications")),
         ];
         // Wine and Proton
         if !cfg!(windows) {
-            list.push(("compatibility", tr("settings.compatibility"), ""));
+            list.push(("compatibility", tr("settings.compatibility")));
         }
         return list;
     }
     let mut list = vec![
-        ("general", tr("settings.general"), ""),
-        ("downloads", tr("settings.downloads"), ""),
-        ("download_sources", tr("settings.download_sources"), ""),
-        ("notifications", tr("settings.notifications"), ""),
-        ("content_gameplay", tr("settings.content_gameplay"), ""),
+        ("general", tr("settings.general")),
+        ("downloads", tr("settings.downloads")),
+        ("download_sources", tr("settings.download_sources")),
+        ("notifications", tr("settings.notifications")),
+        ("content_gameplay", tr("settings.content_gameplay")),
     ];
     if crate::services::features::enabled("SCREENSHOTS") {
-        list.push(("screenshots", tr("settings.screenshots_category"), ""));
+        list.push(("screenshots", tr("settings.screenshots_category")));
     }
-    list.push(("integrations", tr("settings.integrations"), ""));
-    list.push(("compatibility", tr("settings.compatibility"), ""));
+    list.push(("integrations", tr("settings.integrations")));
+    list.push(("compatibility", tr("settings.compatibility")));
     if app::session(cx).read(cx).signed_in {
         list.push((
             "account_privacy",
             format!("{} & {}", tr("settings.account"), tr("settings.privacy")).into(),
-            "",
         ));
     }
     if developer::available(cx) {
-        list.push(("developer", tr("settings.developer"), ""));
+        list.push(("developer", tr("settings.developer")));
     }
-    list.push(("emulation", tr("settings.emulation"), "classics"));
     list
 }
 
@@ -150,10 +143,8 @@ pub struct SettingsPage {
     pr_builds: pr_builds::State,
     blocked: Vec<account::Blocked>,
     debrid: debrid::Forms,
-    emulation: emulation::State,
     compat: compat::State,
     shots: screenshots::State,
-    scan_settled: u64,
     account_busy: bool,
     unblocking: bool,
     /// General's Appearance cards (the `themes` sublevel, newest first).
@@ -197,21 +188,6 @@ impl SettingsPage {
                 }
             }),
         ];
-        // a classics scan settled: the open detail reloads its configs and ROMs
-        for scan in crate::services::classics_scan::entities(cx) {
-            subs.push(cx.observe(&scan, |page: &mut SettingsPage, _, cx| {
-                let settled = crate::services::classics_scan::settled(cx);
-                if settled != page.scan_settled {
-                    page.scan_settled = settled;
-                    if page.emulation.detail.is_some() {
-                        page.on_scan_settled(cx);
-                    } else {
-                        page.refresh_emulation(cx);
-                    }
-                }
-                cx.notify();
-            }));
-        }
         // the integration cards' state (its window and requests update it)
         if let Some(cards) = integrations::entity(cx) {
             subs.push(cx.observe(&cards, |_, _, cx| cx.notify()));
@@ -248,10 +224,8 @@ impl SettingsPage {
             pr_builds: Default::default(),
             blocked: Vec::new(),
             debrid: Default::default(),
-            emulation: Default::default(),
             compat: Default::default(),
             shots: Default::default(),
-            scan_settled: 0,
             account_busy: false,
             unblocking: false,
             themes: Vec::new(),
@@ -284,8 +258,8 @@ impl SettingsPage {
         let find = |id: Option<&str>| {
             available
                 .iter()
-                .find(|(c, _, _)| Some(*c) == id)
-                .map(|(c, _, _)| *c)
+                .find(|(c, _)| Some(*c) == id)
+                .map(|(c, _)| *c)
         };
         // a tab that isn't shown falls back to the stored one (offline, a
         // link to a hidden tab opens General), then General
@@ -298,7 +272,6 @@ impl SettingsPage {
             self.open_add_source(url, cx);
             return;
         }
-        self.emulation_category(category, true);
         self.select(category, cx);
     }
 
@@ -350,7 +323,6 @@ impl SettingsPage {
         if self.category != id {
             self.category = id;
             self.scroll.reset();
-            self.emulation_category(id, false);
             crate::services::analytics::show_in_main(crate::analytics_names::settings_screen(id));
         }
         if id == "general" {
@@ -369,9 +341,6 @@ impl SettingsPage {
         }
         if id == "developer" {
             self.load_pr_builds(cx);
-        }
-        if id == "emulation" {
-            self.refresh_emulation(cx);
         }
         if id == "integrations" {
             integrations::refresh(cx);
@@ -1673,7 +1642,7 @@ impl SettingsPage {
                 )
             })
             // an unlock needs the server's list of the game's achievements:
-            // offline, no source (Steam files, emulators) can announce one
+            // offline, no source (Steam files) can announce one
             .when(ONLINE_SERVICES, |d| {
                 d.child(
                     group(tr("settings.achievement_notifications"))
@@ -1783,11 +1752,7 @@ impl SettingsPage {
                     ))
                     .child(self.show_check(
                         "show_library_stores",
-                        &[
-                            "hideSteamLibraryBadges",
-                            "hideEpicLibraryBadges",
-                            "hideLibraryClassicsBadges",
-                        ],
+                        &["hideSteamLibraryBadges", "hideEpicLibraryBadges"],
                         &p,
                         cx,
                     ))
@@ -1806,19 +1771,7 @@ impl SettingsPage {
                         "autoplay_trailers_on_game_page",
                         cx,
                     ))
-                    .child(self.show_check("warn_adult_games", &["disableNsfwAlert"], &p, cx))
-                    .child(check(
-                        self,
-                        "classicsUseHeroLayout",
-                        "classics_use_hero_layout",
-                        cx,
-                    ))
-                    .child(self.show_check(
-                        "show_classics_bookmark",
-                        &["hideClassicsBookmark"],
-                        &p,
-                        cx,
-                    )),
+                    .child(self.show_check("warn_adult_games", &["disableNsfwAlert"], &p, cx)),
             )
             .into_any_element()
     }
@@ -1868,7 +1821,6 @@ impl SettingsPage {
                 "hideLibraryReadySizeBadges",
                 "hide_library_ready_size_badges",
             ),
-            ("hideLibraryClassicsBadges", "hide_library_classics_badges"),
             ("hideSteamLibraryBadges", "hide_library_steam_badges"),
             ("hideEpicLibraryBadges", "hide_library_epic_badges"),
             (
@@ -1876,10 +1828,6 @@ impl SettingsPage {
                 "hide_library_achievement_progress",
             ),
             ("autoplayAnimatedArtwork", "autoplay_animated_artwork"),
-        ];
-        let classics = [
-            ("hideClassicsBookmark", "hide_classics_bookmark"),
-            ("classicsUseHeroLayout", "classics_use_hero_layout"),
         ];
         let subscribed = app::session(cx).read(cx).has_subscription;
         let souvenirs = pref_bool(&p, "enableAchievementSouvenirs");
@@ -1979,7 +1927,6 @@ impl SettingsPage {
         };
         let screenshots_path = screenshots.clone();
         let library_rows = rows(self, &library, cx);
-        let classics_rows = rows(self, &classics, cx);
         div()
             .flex()
             .flex_col()
@@ -2075,7 +2022,6 @@ impl SettingsPage {
                     ),
             )
             .child(group(tr("settings.library_appearance")).children(library_rows))
-            .child(group(tr("settings.classics_appearance")).children(classics_rows))
             .into_any_element()
     }
 }
@@ -2096,24 +2042,16 @@ fn screenshots_open() -> String {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // the detail is mounted only on the Emulation tab
-        crate::services::classics_scan::note_detail_target(
-            (self.category == "emulation" && self.emulation.detail.is_some())
-                .then(|| self.detail_target()),
-        );
         let now = Instant::now();
         let list = categories(cx);
         let label = list
             .iter()
-            .find(|(id, _, _)| *id == self.category)
-            .map(|(_, l, _)| l.clone())
+            .find(|(id, _)| *id == self.category)
+            .map(|(_, l)| l.clone())
             .unwrap_or_default();
-        let mut previous = "";
         let sidebar_items: Vec<AnyElement> = list
             .iter()
-            .map(|(id, text, group)| {
-                let start = !group.is_empty() && *group != previous;
-                previous = group;
+            .map(|(id, text)| {
                 let id = *id;
                 let active = self.category == id;
                 let (button_slot, label_slot) = if active {
@@ -2133,68 +2071,18 @@ impl Render for SettingsPage {
                 let button_color = crate::custom_theme::apply::text_color(button_slot)
                     .unwrap_or_else(|| hex(theme::MUTED));
                 // …and its `:hover` color, unless the label has its own
-                let hover_color = crate::custom_theme::with_style(
-                    button_slot,
-                    hydra_theme::State::Hover,
-                    |s| s.color.map(crate::custom_theme::apply::rgba),
-                )
-                .flatten()
-                .filter(|c| *c != button_color)
-                .filter(|_| crate::custom_theme::apply::text_color(label_slot).is_none());
+                let hover_color =
+                    crate::custom_theme::with_style(button_slot, hydra_theme::State::Hover, |s| {
+                        s.color.map(crate::custom_theme::apply::rgba)
+                    })
+                    .flatten()
+                    .filter(|c| *c != button_color)
+                    .filter(|_| crate::custom_theme::apply::text_color(label_slot).is_none());
                 let group = SharedString::from(format!("settings-cat-{id}"));
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .when(start, |d| {
-                        d.child(
-                            div()
-                                .pt(px(8.))
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.))
-                                // div.settings__sidebar-group
-                                .map(|d| {
-                                    crate::custom_theme::apply::surface(
-                                        d,
-                                        crate::custom_theme::slot::SETTINGS_SIDEBAR_GROUP,
-                                        0.,
-                                    )
-                                })
-                                // div.settings__sidebar-divider
-                                .child(
-                                    div().h(px(5.)).child(div().h(px(1.)).bg(white(0.06)).map(|d| {
-                                        crate::custom_theme::apply::boxed(
-                                            crate::custom_theme::apply::base(
-                                                d,
-                                                crate::custom_theme::slot::SETTINGS_SIDEBAR_DIVIDER,
-                                            ),
-                                            crate::custom_theme::slot::SETTINGS_SIDEBAR_DIVIDER,
-                                            crate::custom_theme::apply::BoxProps {
-                                                height: true,
-                                                margin: true,
-                                                ..Default::default()
-                                            },
-                                        )
-                                    })),
-                                )
-                                // span.settings__sidebar-group-label
-                                .child(
-                                    div()
-                                        .pl(px(12.))
-                                        .text_size(px(theme::TINY_SIZE))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(hex(theme::SUBTLE))
-                                        .map(|d| {
-                                            crate::custom_theme::apply::text(
-                                                d,
-                                                crate::custom_theme::slot::SETTINGS_SIDEBAR_GROUP_LABEL,
-                                            )
-                                        })
-                                        .child(tr("settings.classics_group")),
-                                ),
-                        )
-                    })
                     .child(
                         div()
                             .id(group.clone())
@@ -2275,7 +2163,6 @@ impl Render for SettingsPage {
             "account_privacy" => Some(self.account_panel(window, cx)),
             "developer" => Some(self.developer_panel(window, cx)),
             "integrations" => Some(self.integrations_panel(now, window, cx)),
-            "emulation" => Some(self.emulation_panel(window, cx)),
             "compatibility" => Some(self.compat_panel(window, cx)),
             "screenshots" => Some(self.screenshots_panel(window, cx)),
             _ => None,
@@ -2285,39 +2172,32 @@ impl Render for SettingsPage {
             .flex()
             .flex_col()
             .gap(px(20.))
-            .when(self.category != "emulation", |d| {
-                d.child(
-                    div()
-                        .h(px(28.))
-                        .flex()
-                        .items_center()
-                        .text_size(px(21.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(theme::BODY))
-                        // .settings__panel > h2
-                        .map(|d| {
-                            crate::custom_theme::apply::text(
-                                d,
-                                crate::custom_theme::slot::CONTENT_H2,
-                            )
-                        })
-                        .map(|d| {
-                            crate::custom_theme::apply::text(
-                                d,
-                                crate::custom_theme::slot::SETTINGS_TITLE,
-                            )
-                        })
-                        .child(label),
-                )
-            })
+            .child(
+                div()
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(21.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(hex(theme::BODY))
+                    // .settings__panel > h2
+                    .map(|d| {
+                        crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H2)
+                    })
+                    .map(|d| {
+                        crate::custom_theme::apply::text(
+                            d,
+                            crate::custom_theme::slot::SETTINGS_TITLE,
+                        )
+                    })
+                    .child(label),
+            )
             .children(panel);
         if self.debrid_running(now) {
             window.request_animation_frame();
         }
         let body = self.scroll.render(now, window, column);
         let add_source = self.render_add_source(now, window, cx);
-        let emulator_setup = self.render_setup(now, window, cx);
-        let classics_onboarding = self.render_emulation_onboarding(window, cx);
         // section.settings__container
         div()
             .id("settings-page")
@@ -2350,8 +2230,6 @@ impl Render for SettingsPage {
                 cx.listener(|page: &mut SettingsPage, _, _, _| page.volume_drag = None),
             )
             .children(add_source)
-            .children(emulator_setup)
-            .children(classics_onboarding)
             .child(
                 div().size_full().pr(px(9.)).child(
                     div()

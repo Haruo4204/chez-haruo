@@ -13,7 +13,7 @@ use hydra_cloud_save::presentation::{
     self, PanelAction, PanelMode, PresentationInput, SyncIcon, Tone,
 };
 
-use super::ui::{self, Confirm, MissingMedia, t, t_count, with};
+use super::ui::{self, Confirm, t, t_count, with};
 use crate::assets::icon;
 use crate::theme::{self, ease, hex, white};
 
@@ -328,67 +328,6 @@ pub(crate) fn card() -> gpui::Div {
         .gap(px(8.))
 }
 
-/// A setup card: the bordered card with the warning title and its
-/// description (the button goes after).
-fn setup_copy(title: String, description: String) -> gpui::Div {
-    // the snapshot card's 8px gap, not the setup's 12px
-    card().border_color(theme::border()).gap(px(8.)).child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        svg()
-                            .path(icon("ph-warning-circle"))
-                            .size(px(18.))
-                            .text_color(hex(theme::BODY)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(theme::BODY_SIZE))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hex(theme::BODY))
-                            .child(title),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(theme::SMALL_SIZE))
-                    .line_height(gpui::relative(1.4))
-                    .text_color(hex(theme::MUTED))
-                    .child(description),
-            ),
-    )
-}
-
-/// The RetroArch / disc emulator setup cards: the copy and one full-width
-/// button.
-fn setup_card(
-    id: &'static str,
-    title: String,
-    description: String,
-    glyph: &'static str,
-    label: String,
-    on_click: impl Fn() + 'static,
-    window: &mut Window,
-) -> gpui::Div {
-    setup_copy(title, description).child(action_button(
-        id,
-        Some(glyph),
-        label.into(),
-        None,
-        true,
-        false,
-        move |_, _| on_click(),
-        window,
-    ))
-}
-
 pub(crate) fn paragraph(text: String, color: gpui::Rgba) -> AnyElement {
     div()
         .w_full()
@@ -423,27 +362,7 @@ pub fn panel(section: bool, window: &mut Window) -> AnyElement {
         progress_stage: ui::progress_stage(&p),
     });
     let snapshot_mode = presentation::snapshot_panel_mode(o, p.loading, p.syncing, p.has_error);
-    let base_mode = presentation::panel_mode(
-        p.has_executable,
-        p.emulator_config_status,
-        snapshot_mode,
-        p.syncing,
-        p.retroarch_status,
-    );
-    // the disc card replaces the rest once the disc emulator is set up
-    let identity_blocked = presentation::should_show_disc_identity_card(
-        p.disc_provider.is_some(),
-        p.disc_status.as_ref().map(|d| d.status),
-        p.disc_identity_error,
-        p.syncing,
-    ) && p.has_executable
-        && p.emulator_config_status == Some("ready");
-    let mode = if identity_blocked {
-        PanelMode::DiscIdentity
-    } else {
-        base_mode
-    };
-    let retroarch_needs_config = p.retroarch_status.is_some_and(|s| s != "ready");
+    let mode = presentation::panel_mode(p.has_executable, snapshot_mode, p.syncing);
     let content = mode == PanelMode::Content;
 
     // the switch
@@ -452,10 +371,8 @@ pub fn panel(section: bool, window: &mut Window) -> AnyElement {
     } else {
         toggle_on
     };
-    let switch_enabled = !toggle_updating
-        && p.has_executable
-        && !(retroarch_needs_config && !switch_on)
-        && (section || p.automatic_sync.is_some());
+    let switch_enabled =
+        !toggle_updating && p.has_executable && (section || p.automatic_sync.is_some());
     let toggle_title = crate::app::tr_with(
         "game_details.cloud_save_v2_toggle_title",
         &[(
@@ -533,23 +450,11 @@ pub fn panel(section: bool, window: &mut Window) -> AnyElement {
     }
     match mode {
         PanelMode::MissingExecutable => {
-            let (title, description, button) = match p.missing_media {
-                MissingMedia::Disc => (
-                    "disc_required_title",
-                    "disc_required_description",
-                    "select_disc",
-                ),
-                MissingMedia::Rom => (
-                    "rom_required_title",
-                    "rom_required_description",
-                    "select_rom",
-                ),
-                MissingMedia::Executable => (
-                    "executable_required_title",
-                    "executable_required_description",
-                    "select_executable",
-                ),
-            };
+            let (title, description, button) = (
+                "executable_required_title",
+                "executable_required_description",
+                "select_executable",
+            );
             column = column.child(
                 card()
                     .border_color(theme::border())
@@ -600,134 +505,6 @@ pub fn panel(section: bool, window: &mut Window) -> AnyElement {
                         window,
                     )),
             );
-        }
-        PanelMode::EmulatorConfig => {
-            // a disc-based emulator whose save location needs a warning
-            let status = p.emulator_config_status;
-            let error = status == Some("error");
-            if let (Some(provider), Some(warning_key)) = (
-                p.disc_provider,
-                presentation::emulator_config_warning_key(p.disc_provider, status),
-            ) {
-                column = column.child(setup_card(
-                    "cloud-emulator-config",
-                    t(&presentation::emulator_config_key(
-                        provider,
-                        "required_title",
-                    )),
-                    t(&warning_key),
-                    if error {
-                        "ph-arrow-clockwise"
-                    } else {
-                        "ph-folder-open"
-                    },
-                    if error {
-                        t("cloud_save_v2_check_again")
-                    } else {
-                        t(&presentation::emulator_config_key(
-                            provider,
-                            "open_settings",
-                        ))
-                    },
-                    move || {
-                        if error {
-                            super::emulator::retry(super::emulator::Retry::EmulatorConfig)
-                        } else {
-                            super::emulator::open_emulator_settings(provider)
-                        }
-                    },
-                    window,
-                ));
-            }
-        }
-        PanelMode::RetroArchConfig => {
-            let status = p.retroarch_status.unwrap_or_default();
-            let error = status == "error";
-            column = column.child(setup_card(
-                "cloud-retroarch-config",
-                t("cloud_save_v2_retroarch_config_required_title"),
-                t(match status {
-                    "invalid" => "cloud_save_v2_retroarch_config_invalid",
-                    "error" => "cloud_save_v2_retroarch_config_error",
-                    _ => "cloud_save_v2_retroarch_config_missing",
-                }),
-                if error {
-                    "ph-arrow-clockwise"
-                } else {
-                    "ph-folder-open"
-                },
-                t(if error {
-                    "cloud_save_v2_check_again"
-                } else {
-                    "cloud_save_v2_retroarch_config_open_settings"
-                }),
-                move || {
-                    if error {
-                        super::emulator::retry(super::emulator::Retry::RetroArch)
-                    } else {
-                        super::emulator::open_retroarch_settings()
-                    }
-                },
-                window,
-            ));
-        }
-        // a disc-based emulator's disc identity
-        PanelMode::DiscIdentity if p.disc_provider.is_some() => {
-            let provider = p.disc_provider.unwrap_or_default();
-            let disc = p.disc_status.clone();
-            let status = disc.as_ref().map(|d| d.status).unwrap_or("unverified");
-            let description = if p.disc_identity_error {
-                t(&presentation::disc_identity_key(provider, "remote"))
-            } else {
-                ui::t_with(
-                    &presentation::disc_identity_key(provider, status),
-                    &[
-                        (
-                            "path",
-                            disc.as_ref()
-                                .and_then(|d| d.path.clone())
-                                .unwrap_or_default()
-                                .into(),
-                        ),
-                        (
-                            "titleId",
-                            disc.as_ref()
-                                .and_then(|d| d.title_id.clone())
-                                .unwrap_or_default()
-                                .into(),
-                        ),
-                    ],
-                )
-            };
-            let catalogue = status == "catalogue-unavailable";
-            let mut identity = setup_copy(
-                t(&presentation::disc_identity_key(provider, "title")),
-                description,
-            );
-            if !p.disc_identity_error {
-                identity = identity.child(action_button(
-                    "cloud-disc-identity",
-                    Some("ph-folder-open"),
-                    if catalogue {
-                        t("cloud_save_v2_check_again")
-                    } else {
-                        t(&presentation::disc_identity_key(provider, "edit_discs"))
-                    }
-                    .into(),
-                    None,
-                    true,
-                    false,
-                    move |_, _| {
-                        if catalogue {
-                            super::emulator::retry(super::emulator::Retry::DiscIdentity)
-                        } else if let Some(a) = ui::actions() {
-                            a.select_executable();
-                        }
-                    },
-                    window,
-                ));
-            }
-            column = column.child(identity);
         }
         PanelMode::Skeleton => {
             let started = Instant::now();

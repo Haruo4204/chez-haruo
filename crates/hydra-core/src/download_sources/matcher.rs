@@ -1,16 +1,13 @@
-//! Finds the catalogue games that a download is for, by title or by console
-//! serial number.
+//! Finds the catalogue games that a download is for by title.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::OnceLock;
 
-use regex::Regex;
-
-use super::catalogue::{Catalogue, ConsoleGame, EpicListing, GameId};
+use super::catalogue::{Catalogue, EpicListing, GameId};
 use super::feed::Download;
 use super::segments::{
-    SegmentOptions, has_official_tag, is_cheat_release, is_demo, is_pack, leading_article,
-    title_segments, without_marker,
+    SegmentOptions, has_official_tag, is_cheat_release, is_demo, is_pack, title_segments,
+    without_marker,
 };
 use super::titles::{
     EXACT_SCORE, RAW_TITLE_PREFIX, VariantOptions, after_official_suffix,
@@ -490,141 +487,10 @@ fn match_pc(title: &str, index: &PcIndex) -> Vec<GameId> {
         .collect()
 }
 
-static SERIALS: LazyLock<[Regex; 2]> = LazyLock::new(|| {
-    [
-        r"(?-u:\b)[A-Za-z]{2,5}[-\s\x{feff}]?[0-9]{3,6}[A-Za-z0-9]*(?-u:\b)",
-        r"(?-u:\b)(?:[dD][oO][lL]|[rR][vV][lL])[-_\s\x{feff}]?[A-Za-z0-9]{4}(?:[-_\s\x{feff}]?[A-Za-z0-9]{2,4})*(?-u:\b)",
-    ]
-    .map(|pattern| Regex::new(pattern).expect("a valid pattern"))
-});
-static DOLPHIN_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?-u:\b)[A-Za-z0-9]{6}(?-u:\b)").expect("a valid pattern"));
-
-fn serial(text: &str) -> String {
-    text.to_uppercase()
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect()
-}
-
-struct ConsoleIndex<'a> {
-    titles: TitleIndex,
-    serials: HashMap<String, Vec<u32>>,
-    games: &'a [ConsoleGame],
-}
-
-impl<'a> ConsoleIndex<'a> {
-    fn new(games: &'a [ConsoleGame]) -> Self {
-        let mut index = Self {
-            titles: TitleIndex::default(),
-            serials: HashMap::new(),
-            games,
-        };
-        for (page, game) in games.iter().enumerate() {
-            let page = page as u32;
-            for sku in game.skus.iter().map(|sku| serial(sku)) {
-                if sku.is_empty() {
-                    continue;
-                }
-                let pages = index.serials.entry(sku).or_default();
-                if !pages.contains(&page) {
-                    pages.push(page);
-                }
-            }
-            let mut titles: Vec<String> = Vec::new();
-            for title in std::iter::once(&game.title).chain(&game.alternate_names) {
-                for variant in title_variants(title, VariantOptions::default()) {
-                    if !titles.contains(&variant) {
-                        titles.push(variant);
-                    }
-                }
-            }
-            for title in titles {
-                index.titles.insert(Entry {
-                    page,
-                    tokens: token_count(&title),
-                    title: title.into(),
-                    reordered: false,
-                    punctuated: false,
-                    epic: false,
-                    demo: false,
-                });
-            }
-        }
-        index.titles.sort();
-        index
-    }
-
-    fn by_serial(&self, title: &str, platform: &str) -> Vec<u32> {
-        let mut found: Vec<&str> = SERIALS
-            .iter()
-            .flat_map(|pattern| pattern.find_iter(title))
-            .map(|found| found.as_str())
-            .collect();
-        if matches!(platform, "gamecube" | "wii") {
-            found.extend(DOLPHIN_ID.find_iter(title).map(|found| found.as_str()));
-        }
-        found
-            .into_iter()
-            .filter_map(|text| self.serials.get(&serial(text)))
-            .flatten()
-            .copied()
-            .collect()
-    }
-
-    fn by_title(&self, segment: &str) -> Vec<u32> {
-        let mut variants = title_variants(segment, VariantOptions::default());
-        if let Some(title) = leading_article(segment) {
-            variants.extend(title_variants(&title, VariantOptions::default()));
-        }
-        let mut found: Vec<(u32, i32, usize)> = Vec::new();
-        for variant in &variants {
-            for entry in self.titles.get(first_token(variant)) {
-                let score = match_score(variant, &entry.title);
-                if score <= 0 {
-                    continue;
-                }
-                match found.iter_mut().find(|(page, ..)| *page == entry.page) {
-                    Some(known) => {
-                        if (known.1, known.2) < (score, entry.tokens) {
-                            (known.1, known.2) = (score, entry.tokens);
-                        }
-                    }
-                    None => found.push((entry.page, score, entry.tokens)),
-                }
-            }
-        }
-        let best = found
-            .iter()
-            .map(|(_, score, tokens)| (*score, *tokens))
-            .max();
-        found
-            .into_iter()
-            .filter(|(_, score, tokens)| Some((*score, *tokens)) == best)
-            .map(|(page, ..)| page)
-            .collect()
-    }
-
-    fn matches(&self, title: &str, platform: &str) -> Vec<GameId> {
-        let mut pages = self.by_serial(title, platform);
-        for segment in title_segments(title, SegmentOptions::default()) {
-            pages.extend(self.by_title(&segment));
-        }
-        let mut seen = HashSet::new();
-        pages.retain(|page| seen.insert(*page));
-        pages
-            .into_iter()
-            .map(|page| GameId::new("launchbox", &self.games[page as usize].id))
-            .collect()
-    }
-}
-
-/// Matches downloads against the catalogue. The indexes are built on first
-/// use: a feed without console games needs no console index.
+/// Matches downloads against the catalogue. The index is built on first use.
 pub struct Matcher<'a> {
     catalogue: &'a Catalogue,
     pc: OnceLock<PcIndex>,
-    consoles: HashMap<&'a str, OnceLock<ConsoleIndex<'a>>>,
 }
 
 impl<'a> Matcher<'a> {
@@ -632,33 +498,18 @@ impl<'a> Matcher<'a> {
         Self {
             catalogue,
             pc: OnceLock::new(),
-            consoles: catalogue
-                .launchbox
-                .keys()
-                .map(|platform| (platform.as_str(), OnceLock::new()))
-                .collect(),
         }
     }
 
+    /// Downloads for another platform than PC match nothing.
     pub fn games_of(&self, download: &Download) -> Vec<GameId> {
         if let Some(game) = &download.game {
             return vec![game.clone()];
         }
-        if is_cheat_release(&download.title) {
+        if download.platform.is_some() || is_cheat_release(&download.title) {
             return Vec::new();
         }
-        let Some(platform) = download.platform.as_deref() else {
-            let index = self.pc.get_or_init(|| PcIndex::new(self.catalogue));
-            return match_pc(&download.title, index);
-        };
-        let Some(index) = self.consoles.get(platform) else {
-            return Vec::new();
-        };
-        index
-            .get_or_init(|| {
-                let games = self.catalogue.launchbox.get(platform);
-                ConsoleIndex::new(games.map_or(&[], Vec::as_slice))
-            })
-            .matches(&download.title, platform)
+        let index = self.pc.get_or_init(|| PcIndex::new(self.catalogue));
+        match_pc(&download.title, index)
     }
 }

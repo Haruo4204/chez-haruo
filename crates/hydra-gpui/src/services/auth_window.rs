@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use gpui::{
-    AnyWindowHandle, App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, Styled,
+    AnyWindowHandle, App, AppContext, Bounds, Context, IntoElement, Render, Styled,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use hydra_db::keys;

@@ -48,7 +48,7 @@ use crate::components::text_field::text_state;
 use crate::components::{ButtonTheme, button};
 use crate::game::media::{Player, paint_frame};
 use crate::game::player_ui::{self, Chrome, Host, Parts, Variant};
-use crate::pages::recompilation::markdown::{self, Block, Loaded, Look};
+use crate::markdown::{self, Block, Loaded, Look};
 use crate::theme::{self, Tween, black, hex, white};
 
 /// Where the releases come from (and their media paths are relative to).
@@ -1369,7 +1369,6 @@ impl WhatsNew {
         let Some(o) = self.current.as_ref() else {
             return div().into_any_element();
         };
-        let language = crate::app::i18n().language().to_string();
         let size = if reply { REPLY_AVATAR } else { AVATAR };
         let picture = c
             .author
@@ -1383,7 +1382,7 @@ impl WhatsNew {
             crate::app::collapse_spaces(&c.author.display_name).into()
         };
         let date: SharedString =
-            hydra_i18n::date::format_distance(&language, c.created_at, now_ms, true).into();
+            hydra_i18n::date::format_distance(c.created_at, now_ms, true).into();
         let liked = o.likes.has(&c.id);
         let like_id = c.id.clone();
         let reply_id = c.id.clone();
@@ -2041,7 +2040,6 @@ impl Render for WhatsNew {
             return div().into_any_element();
         };
         let release = o.release.clone();
-        let language = crate::app::i18n().language().to_string();
         let title = tr_with(
             if o.welcome_back {
                 "whats_new.title"
@@ -2051,7 +2049,7 @@ impl Render for WhatsNew {
             &[("version", Arg::Text(release.version.clone()))],
         );
         let date = release.date.get(..10).unwrap_or_default();
-        let date = hydra_i18n::date::format_release_date(&language, date);
+        let date = hydra_i18n::date::format_release_date(date);
         let meta = match &release.author {
             Some(author) => format!("{date} · {author}"),
             None => date,

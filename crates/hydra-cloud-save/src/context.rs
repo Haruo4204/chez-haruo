@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::ctx::{game_str, Ctx};
+use crate::ctx::{Ctx, game_str};
 use crate::environment::{self, EnvironmentInput, PrefixGenerationOverride, PrefixIdentityMode};
 use crate::error::Result;
 use crate::model::GameId;
@@ -100,7 +100,7 @@ pub fn game_context(
     game_id: &GameId,
     overrides: Option<&Overrides>,
 ) -> Result<GameContext> {
-    let game = ctx.cloud_save_game(game_id);
+    let game = ctx.game(game_id);
     let shop = game_id.shop.as_str();
     let steam_path = if shop == "epic" {
         None
@@ -112,18 +112,10 @@ pub fn game_context(
         _ => StoreUserContext::default(),
     };
     let platform = paths::platform();
-    // An emulator game's saves follow the emulator, not the game record.
-    let emulator_kind = crate::emulator::provider_kind(game.as_ref());
-    let emulator = crate::emulator::provider_for(game.as_ref());
-    let executable_path = if emulator_kind.is_some() {
-        emulator.as_ref().and_then(|p| p.executable_path())
-    } else {
-        overrides
-            .and_then(|o| o.executable_path.clone())
-            .or_else(|| game_str(game.as_ref(), "executablePath").map(str::to_string))
-    };
-    let uses_windows_compatibility = emulator_kind.is_none()
-        && platform == "linux"
+    let executable_path = overrides
+        .and_then(|o| o.executable_path.clone())
+        .or_else(|| game_str(game.as_ref(), "executablePath").map(str::to_string));
+    let uses_windows_compatibility = platform == "linux"
         && executable_path
             .as_deref()
             .is_some_and(|p| p.to_lowercase().ends_with(".exe"));
@@ -172,12 +164,7 @@ pub fn game_context(
         wine_prefix_is_valid,
         overrides.and_then(|o| o.prefix_generation_override.as_ref()),
     );
-    let mut environment_id = environment.environment_id.clone();
-    if let (Some(game), Some(_)) = (game.as_ref(), emulator_kind) {
-        // An unregistered provider has no key.
-        let key = emulator.as_ref().map(|p| p.environment_key(game));
-        environment_id = crate::emulator::environment_id(&environment_id, key.as_deref());
-    }
+    let environment_id = environment.environment_id.clone();
     if wine_prefix_is_valid && environment.prefix_identity_mode != PrefixIdentityMode::Marker {
         log::warn!(
             "[Cloud Save] Wine prefix marker unavailable; using degraded identity ({})",

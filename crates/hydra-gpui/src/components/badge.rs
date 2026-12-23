@@ -38,17 +38,6 @@ pub fn flat_badge_in(slot: &'static str, text: impl Into<SharedString>) -> impl 
         .child(text.into())
 }
 
-/// [`badge`] in a row that wraps (the classics cards' sources): never wider
-/// than its row, a name too long for it wraps inside the badge instead of
-/// being cut off. On the card's flat fill, so without the live blur, as
-/// [`flat_badge_in`].
-pub fn wrapping_badge(text: impl Into<SharedString>) -> impl IntoElement {
-    badge_box(crate::custom_theme::slot::BADGE, false)
-        .min_w_0()
-        .max_w_full()
-        .child(text.into())
-}
-
 /// The badge's chip, without its sizing and text.
 fn badge_box(slot: &'static str, blur: bool) -> gpui::Div {
     div()

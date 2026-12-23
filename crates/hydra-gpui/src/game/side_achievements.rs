@@ -67,9 +67,8 @@ impl GamePage {
         let subscribed = session.has_subscription;
         let shop = self.route.shop.clone();
         let count = self.achievements.as_ref().map_or(0, Vec::len);
-        let ra_banner = crate::components::ra_connect::wanted(&shop, self.ra_game_id);
         // whether the list shows
-        let render = (signed_in && count > 0) || ra_banner;
+        let render = signed_in && count > 0;
         if !hydra_core::config::ONLINE_SERVICES && !render {
             return None;
         }
@@ -80,12 +79,11 @@ impl GamePage {
         let pending = !render
             && signed_in
             && self.achievements.is_none()
-            && ((shop == "steam"
-                && self
-                    .details
-                    .as_ref()
-                    .is_some_and(|d| d.category_ids.contains(&STEAM_ACHIEVEMENTS_CATEGORY)))
-                || (shop == "launchbox" && self.ra_game_id.is_some()));
+            && shop == "steam"
+            && self
+                .details
+                .as_ref()
+                .is_some_and(|d| d.category_ids.contains(&STEAM_ACHIEVEMENTS_CATEGORY));
         if pending {
             let started = self.skeleton_started;
             let content = div()
@@ -149,12 +147,6 @@ impl GamePage {
             None,
         );
         let mut items: Vec<AnyElement> = Vec::new();
-        if ra_banner {
-            items.push(
-                crate::components::ra_connect::banner("sidebar-ra-connect", true)
-                    .into_any_element(),
-            );
-        }
         if !subscribed && count > 0 {
             // .subscription-required-button (13.33px text)
             items.push(

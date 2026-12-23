@@ -149,15 +149,9 @@ impl ProfilePage {
     /// The current game: the running game on the own profile, else the API's.
     fn current_game(&self, cx: &gpui::App) -> Option<(SharedString, bool, String)> {
         let profile = self.profile.as_ref()?;
-        let language = app::i18n().language().to_string();
         let distance = |seconds: f64| {
             let now = app::now_ms();
-            hydra_i18n::date::format_distance(
-                &language,
-                now - (seconds * 1000.0) as i64,
-                now,
-                false,
-            )
+            hydra_i18n::date::format_distance(now - (seconds * 1000.0) as i64, now, false)
         };
         let playing_for = |seconds: f64| {
             app::i18n().t_with(

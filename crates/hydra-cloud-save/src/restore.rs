@@ -5,11 +5,11 @@
 //! active one; then the native engine swaps the targets in with rollback.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::anchors;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::cloud_save::restore::{
     cleanup_restore_temp_snapshot, delete_local_save_targets, download_restore_blob_to_temp,
@@ -19,7 +19,7 @@ use crate::context::{self, PathContext};
 use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
-use crate::error::{fail, Error, Result};
+use crate::error::{Error, Result, fail};
 use crate::model::{
     AnchorEntry, CustomPath, FileIdentity, GameId, RestoreManifest, SnapshotFile, SnapshotRef,
 };
@@ -217,14 +217,8 @@ fn select_files(files: &[SnapshotFile], requested: Option<&[String]>) -> Result<
     Ok(selected)
 }
 
-/// The engine's restore replacements (`ReplaceRestoreTarget` JSON);
-/// `sources` maps a migrated RetroArch entry to the file it was downloaded
-/// as.
-fn build_replacements(
-    actions: &[PlanAction],
-    downloaded: &[Downloaded],
-    sources: Option<&HashMap<String, SnapshotFile>>,
-) -> Result<Vec<Value>> {
+/// The engine's restore replacements (`ReplaceRestoreTarget` JSON).
+fn build_replacements(actions: &[PlanAction], downloaded: &[Downloaded]) -> Result<Vec<Value>> {
     let by_id: HashMap<String, &Downloaded> =
         downloaded.iter().map(|d| (d.file.file_key(), d)).collect();
     actions
@@ -249,13 +243,8 @@ fn build_replacements(
             if target.action == "skip-identical" {
                 return Ok(base("skip", None));
             }
-            let key = target.file.file_key();
-            let source_key = sources
-                .and_then(|s| s.get(&key))
-                .map(|f| f.file_key())
-                .unwrap_or(key);
             let downloaded = by_id
-                .get(&source_key)
+                .get(&target.file.file_key())
                 .ok_or_else(|| Error::new("Missing downloaded restore file"))?;
             if downloaded.file.hash != target.file.hash
                 || downloaded.file.size_bytes != target.file.size_bytes
@@ -268,8 +257,7 @@ fn build_replacements(
         .collect()
 }
 
-/// The custom path kind for PC games: always a folder (single-file custom
-/// locations are an emulator feature).
+/// The custom path kind: a folder unless stored otherwise.
 fn infer_kind(stored: Option<&str>) -> String {
     stored.unwrap_or("dir").to_string()
 }
@@ -356,35 +344,6 @@ pub fn restore_snapshot(
         return fail("Restore snapshot does not belong to the requested game");
     }
     let resolved_context = context::game_context(ctx, game, None)?;
-    let emulator_game = crate::emulator::provider_kind(resolved_context.game.as_ref()).is_some();
-    let retroarch = crate::emulator::provider_for(resolved_context.game.as_ref())
-        .filter(|p| p.kind() == "retroarch")
-        .zip(resolved_context.game.clone());
-    let migrate = |manifest: &RestoreManifest| {
-        retroarch.as_ref().map(|(provider, record)| {
-            crate::emulator::migrate_manifest(
-                &game.shop,
-                &game.object_id,
-                manifest,
-                provider.selected_legacy_battery_raw_path(record).as_deref(),
-            )
-        })
-    };
-    let migration = migrate(&manifest);
-    if migration.as_ref().is_some_and(|m| m.conflict_count > 0) {
-        return fail("cloud_save_retroarch_legacy_battery_conflict");
-    }
-    let original_manifest = manifest;
-    let manifest = migration
-        .as_ref()
-        .map(|m| m.manifest.clone())
-        .unwrap_or_else(|| original_manifest.clone());
-    let sources = migration.as_ref().map(|m| &m.source_by_entry_id);
-    if emulator_game
-        && supplied.is_some_and(|c| c.environment_id != resolved_context.environment_id)
-    {
-        return fail("cloud_save_restore_destination_changed");
-    }
     let selected = select_files(&manifest.files, requested_entry_ids)?;
     let selected_ids: HashSet<String> = selected.iter().map(|f| f.file_key()).collect();
     let (environment_id, path_context) = match supplied {
@@ -406,8 +365,7 @@ pub fn restore_snapshot(
         ..manifest.clone()
     };
     progress(RestoreStage::Resolving, 0, selected.len() as u64);
-    let plan =
-        restore_plan::resolve_targets(ctx, &selected_manifest, Some(&path_context), None, None)?;
+    let plan = restore_plan::resolve_targets(ctx, &selected_manifest, Some(&path_context), None)?;
     let applicable = (selected.len() - plan.deferred.len()) as u64;
     progress(
         RestoreStage::Resolving,
@@ -419,12 +377,7 @@ pub fn restore_snapshot(
         .actions
         .iter()
         .filter(|a| a.action != "skip-identical")
-        .map(|a| {
-            sources
-                .and_then(|s| s.get(&a.file.file_key()))
-                .cloned()
-                .unwrap_or_else(|| a.file.clone())
-        })
+        .map(|a| a.file.clone())
         .collect();
     let result = (|| -> Result<RestoreResult> {
         progress(RestoreStage::Downloading, 0, targets.len() as u64);
@@ -447,30 +400,10 @@ pub fn restore_snapshot(
         if let Some(check) = assert_environment {
             check()?;
         }
-        if emulator_game {
-            let current = context::game_context(ctx, game, None)?;
-            if current.environment_id != environment_id {
-                return fail("cloud_save_restore_destination_changed");
-            }
-            let current_plan = restore_plan::resolve_targets(
-                ctx,
-                &selected_manifest,
-                Some(&current.path_context),
-                None,
-                None,
-            )?;
-            crate::emulator::assert_plan_unchanged(&plan, &current_plan)?;
-        }
-        if let (Some(expected), Some(current)) = (&migration, migrate(&original_manifest)) {
-            crate::emulator::assert_restore_selection_unchanged(expected, &current)?;
-        }
-        let replacements = build_replacements(&plan.actions, &downloaded, sources)?;
+        let replacements = build_replacements(&plan.actions, &downloaded)?;
         progress(RestoreStage::ApplyingRestore, 0, replacements.len() as u64);
         let count = replacements.len();
         let result = crate::block_on(replace_restore_targets(restore_plan::native(replacements)?))?;
-        if !result.restored_files.is_empty() {
-            crate::emulator::finalize_restore(resolved_context.game.as_ref(), &plan.actions);
-        }
         progress(RestoreStage::ApplyingRestore, count as u64, count as u64);
         log::info!(
             "[Cloud Save] Restore metadata applied (restored {}, timestamped {}, directories {}, metadata failures {})",

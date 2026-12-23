@@ -204,7 +204,7 @@ pub fn dry_run() -> bool {
 /// it cannot start or exits with an error.
 fn run_command(command: &PowerCommand) -> Result<(), String> {
     if crate::test_mode::block("power action") {
-        return Err("Big Picture test run: no power action".into());
+        return Err("test run: no power action".into());
     }
     if dry_run() {
         log::info!(

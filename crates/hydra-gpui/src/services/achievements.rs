@@ -122,14 +122,6 @@ impl Events for AppEvents {
     fn souvenir_queued(&self) {
         hydra_core::souvenir_worker::trigger();
     }
-
-    /// The unlocks in RPCS3's trophy files of a PS3 game.
-    fn emulator_trophy_unlocks(
-        &self,
-        game: &Value,
-    ) -> Vec<hydra_core::achievement_store::StoredUnlock> {
-        hydra_emulators::rpcs3_trophies::read_unlocks(&app::db(), Some(&app::api()), game)
-    }
 }
 
 fn notifications_enabled() -> bool {
@@ -154,12 +146,6 @@ fn publish_unlock(notice: UnlockNotice, cx: &mut App) {
         return;
     }
     os_unlocked(&notice);
-}
-
-/// Publishes an unlock from another thread (the emulator sessions'
-/// realtime unlocks).
-pub fn publish_unlock_notice(notice: UnlockNotice) {
-    ui_thread::invoke(move |cx| publish_unlock(notice, cx));
 }
 
 /// The OS notification, with the sound.
@@ -266,8 +252,6 @@ pub fn init(cx: &mut App) {
         Arc::new(AppEvents),
     );
     watcher.start(signed_in);
-    // the emulator sessions' trophy watchers merge through it
-    hydra_core::achievement_watcher::install(watcher.clone());
     let _ = WATCHER.set(watcher);
 }
 
@@ -373,32 +357,6 @@ pub fn clear_unlocked_cache() {
         .clear();
 }
 
-/// A LaunchBox game's achievements with a RetroAchievements key saved:
-/// RetroAchievements' list, else [`sync_and_get`] when RetroAchievements has
-/// no mapping for it; a failure is an empty list. Blocking: call it on a
-/// worker thread.
-pub fn retro_achievements(
-    api: &HydraApi,
-    db: &Db,
-    shop: &str,
-    object_id: &str,
-    ra_game_id: Option<i64>,
-) -> Vec<Achievement> {
-    use hydra_emulators::ra_sync;
-    let http = ra_sync::client();
-    let result = ra_sync::sync(api, db, &http, shop, object_id, ra_game_id);
-    if result.status == ra_sync::Status::NoMapping {
-        return sync_and_get(api, db, shop, object_id).unwrap_or_default();
-    }
-    result.achievements
-}
-
-/// The game page and the achievements page use RetroAchievements' list
-/// (signed in, a LaunchBox game, a Web API key saved).
-pub fn uses_retro_achievements(api: &HydraApi, shop: &str) -> bool {
-    shop == "launchbox" && api.is_logged_in() && crate::components::ra_connect::connected()
-}
-
 /// A library scan's follow-ups (blocking: the scan's worker): each game
 /// whose executable it found gets the automatic cloud save sync
 /// ("environment-changed"), then the watcher's batch run for the linked and
@@ -426,23 +384,6 @@ pub fn first_sync(shop: &str, object_id: &str) {
     {
         log::error!(target: "achievements", "first sync {shop} {object_id}: {error}");
     }
-}
-
-/// Merges unlocks an emulator saved or logged (the trophy watchers),
-/// blocking: Err before the watcher started.
-pub fn merge_unlocks(
-    shop: &str,
-    object_id: &str,
-    unlocks: Vec<hydra_core::achievement_store::StoredUnlock>,
-    publish: bool,
-    options: hydra_core::achievement_watcher::MergeOptions,
-) -> Result<usize, String> {
-    let watcher = WATCHER
-        .get()
-        .ok_or("the achievement watcher isn't running")?;
-    watcher
-        .merge_unlocks(shop, object_id, unlocks, publish, options)
-        .map_err(|e| e.to_string())
 }
 
 /// The game's achievement files, for an achievements reset (any thread):

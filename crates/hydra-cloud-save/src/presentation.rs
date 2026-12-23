@@ -212,44 +212,21 @@ pub fn save_files_missing(overview: Option<&Overview>) -> bool {
     })
 }
 
-/// "retroarch" | "rpcs3" | "shadps4"
-pub fn emulator_provider(shop: &str, platform: Option<&str>) -> Option<&'static str> {
-    crate::eligibility::emulator_provider(shop, platform)
-}
-
-pub fn can_select_custom_file(shop: &str, platform: Option<&str>) -> bool {
-    emulator_provider(shop, platform).is_some()
-}
-
-pub fn is_v2_eligible(shop: &str, platform: Option<&str>, object_id: Option<&str>) -> bool {
-    shop == "steam"
-        || shop == "epic"
-        || emulator_provider(shop, platform).is_some()
-        || object_id
-            .is_some_and(|id| crate::recompilation::parse_cloud_save_object_id(shop, id).is_some())
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct GamePageSyncInput<'a> {
     pub overview: Option<&'a Overview>,
     pub shop: &'a str,
-    pub platform: Option<&'a str>,
-    pub object_id: Option<&'a str>,
     pub can_use_cloud_saves: bool,
     pub has_executable_path: bool,
-    /// "checking" | "ready" | "missing" | "invalid" | "error"
-    pub retroarch_executable_status: Option<&'a str>,
     pub is_game_running: bool,
     pub is_syncing: bool,
     pub is_in_flight: bool,
 }
 
 pub fn should_sync_on_game_page(input: GamePageSyncInput) -> bool {
-    is_v2_eligible(input.shop, input.platform, input.object_id)
+    crate::eligibility::is_v2_eligible(input.shop)
         && input.can_use_cloud_saves
         && input.has_executable_path
-        && (emulator_provider(input.shop, input.platform) != Some("retroarch")
-            || input.retroarch_executable_status == Some("ready"))
         && !input.is_game_running
         && !input.is_syncing
         && !input.is_in_flight
@@ -416,19 +393,13 @@ pub fn panel_action(
 
 // ---- the panel mode ----------------------------------------------------
 
-/// What the panel shows below its notices (plus the "disc-identity"
-/// override).
+/// What the panel shows below its notices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelMode {
     Content,
     Skeleton,
     Hidden,
     MissingExecutable,
-    /// A disc-based emulator's save location needs setting up.
-    EmulatorConfig,
-    RetroArchConfig,
-    /// A disc-based emulator's disc isn't the game's.
-    DiscIdentity,
 }
 
 impl PanelMode {
@@ -438,9 +409,6 @@ impl PanelMode {
             PanelMode::Skeleton => "skeleton",
             PanelMode::Hidden => "hidden",
             PanelMode::MissingExecutable => "missing-executable",
-            PanelMode::EmulatorConfig => "emulator-config",
-            PanelMode::RetroArchConfig => "retroarch-config",
-            PanelMode::DiscIdentity => "disc-identity",
         }
     }
 }
@@ -455,72 +423,13 @@ impl From<SnapshotPanelMode> for PanelMode {
     }
 }
 
-/// The emulator section of the disc-based emulator's system in the
-/// settings.
-pub fn emulator_config_settings_url(provider: &str) -> Option<String> {
-    crate::eligibility::disc_provider_system(provider)
-        .map(|system| format!("/settings?tab=emulation&system={system}&section=emulator"))
-}
-
-/// `status` is a save location status, "checking" or "error".
-fn needs_emulator_config(status: Option<&str>) -> bool {
-    status.is_some_and(|s| s != "ready" && s != "checking")
-}
-
-pub fn emulator_config_warning_key(provider: Option<&str>, status: Option<&str>) -> Option<String> {
-    match (provider, status) {
-        (Some(provider), Some(status)) if needs_emulator_config(Some(status)) => {
-            Some(format!("cloud_save_v2_{provider}_config_{status}"))
-        }
-        _ => None,
-    }
-}
-
-/// `cloud_save_v2_${provider}_config_${suffix}` (the setup card's title and
-/// its settings button: `required_title`, `open_settings`).
-pub fn emulator_config_key(provider: &str, suffix: &str) -> String {
-    format!("cloud_save_v2_{provider}_config_{suffix}")
-}
-
-pub fn disc_identity_key(provider: &str, suffix: &str) -> String {
-    format!("cloud_save_v2_{provider}_identity_{suffix}")
-}
-
-/// `disc_status` is a disc identity status's `status`.
-pub fn should_show_disc_identity_card(
-    requires_disc: bool,
-    disc_status: Option<&str>,
-    remote_identity_error: bool,
-    is_syncing: bool,
-) -> bool {
-    requires_disc
-        && !is_syncing
-        && (remote_identity_error || disc_status.is_some_and(|s| s != "ready" && s != "missing"))
-}
-
-/// A game without an emulator passes `None` for both statuses: the result is
-/// the executable check or the snapshot mode.
+/// The missing executable notice, else the snapshot mode.
 pub fn panel_mode(
-    has_media_path: bool,
-    emulator_config_status: Option<&str>,
+    has_executable: bool,
     snapshot_mode: SnapshotPanelMode,
     is_syncing: bool,
-    retroarch_executable_status: Option<&str>,
 ) -> PanelMode {
-    if is_syncing {
-        return snapshot_mode.into();
-    }
-    if retroarch_executable_status == Some("checking") || emulator_config_status == Some("checking")
-    {
-        return PanelMode::Skeleton;
-    }
-    if retroarch_executable_status.is_some_and(|s| s != "ready") {
-        return PanelMode::RetroArchConfig;
-    }
-    if needs_emulator_config(emulator_config_status) {
-        return PanelMode::EmulatorConfig;
-    }
-    if !has_media_path {
+    if !is_syncing && !has_executable {
         return PanelMode::MissingExecutable;
     }
     snapshot_mode.into()

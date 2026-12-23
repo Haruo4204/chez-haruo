@@ -360,10 +360,7 @@ impl GamePage {
             .map(|o| o.downloader)
             .collect();
         let flag = |key: &str| prefs.get(key).and_then(Value::as_bool).unwrap_or(true);
-        let platform = (self.route.shop == "launchbox")
-            .then(|| repack.get("platform").and_then(Value::as_str))
-            .flatten();
-        let path = download_directory(&app::db(), &prefs, platform);
+        let path = download_directory(&prefs);
         let mut check_in = Tween::new(0.0, 450.0, |t| {
             theme::cubic_bezier(0.34, 1.56, 0.64, 1.0, t)
         });
@@ -1713,35 +1710,14 @@ pub fn default_downloads_path() -> String {
         .unwrap_or_default()
 }
 
-/// Where a download goes by default: classics into the first ROM folder of
-/// their platform's emulator, the rest into the downloads folder.
-pub fn download_directory(db: &hydra_db::Db, prefs: &Value, platform: Option<&str>) -> String {
-    rom_folder(db, platform).unwrap_or_else(|| {
-        prefs
-            .get("downloadsPath")
-            .and_then(Value::as_str)
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(default_downloads_path)
-    })
-}
-
-/// The first ROM folder of the emulator (or RetroArch) a classics platform uses.
-fn rom_folder(db: &hydra_db::Db, platform: Option<&str>) -> Option<String> {
-    let first = |config: Option<Value>| {
-        config?
-            .get("romFolders")?
-            .as_array()?
-            .first()?
-            .get("path")?
-            .as_str()
-            .map(str::to_string)
-    };
-    if let Some(system) = hydra_core::emulation::platform_to_system(platform) {
-        return first(db.get_in(keys::EMULATORS, system));
-    }
-    hydra_core::emulation::platform_to_retroarch_platform(platform)?;
-    first(db.get_in(keys::RETROARCH, "config"))
+/// Where a download goes by default: the downloads folder.
+pub fn download_directory(prefs: &Value) -> String {
+    prefs
+        .get("downloadsPath")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(default_downloads_path)
 }
 
 /// The last existing folder of `path`.
@@ -1971,59 +1947,4 @@ fn availability_results(response: &Value) -> Vec<(String, bool)> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn classics_download_to_their_platforms_rom_folder() {
-        let dir = std::env::temp_dir().join(format!("hydra-rom-folder-{}", std::process::id()));
-        let db = hydra_db::Db::open(&dir).unwrap();
-        for system in ["ps1", "ps2", "ps3", "ps4", "psp", "dolphin"] {
-            let config = json!({ "romFolders": [{ "path": format!("/roms/{system}") }] });
-            db.put_in(keys::EMULATORS, system, &config).unwrap();
-        }
-        let config = json!({ "romFolders": [{ "path": "/roms/retroarch" }] });
-        db.put_in(keys::RETROARCH, "config", &config).unwrap();
-        let prefs = json!({ "downloadsPath": "/downloads" });
-        let found: Vec<String> = [
-            Some("Sony Playstation"),
-            Some("Sony Playstation 2"),
-            Some("Sony Playstation 3"),
-            Some("Sony Playstation 4"),
-            Some("Sony PSP"),
-            Some("Nintendo GameCube"),
-            Some("Nintendo Wii"),
-            Some("Nintendo 64"),
-            Some("Nintendo Game Boy Advance"),
-            Some("Super Nintendo Entertainment System"),
-            Some("Microsoft Xbox 360"),
-            None,
-        ]
-        .into_iter()
-        .map(|platform| download_directory(&db, &prefs, platform))
-        .collect();
-        drop(db);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            found,
-            [
-                "/roms/ps1",
-                "/roms/ps2",
-                "/roms/ps3",
-                "/roms/ps4",
-                "/roms/psp",
-                "/roms/dolphin",
-                "/roms/dolphin",
-                "/roms/retroarch",
-                "/roms/retroarch",
-                "/roms/retroarch",
-                "/downloads",
-                "/downloads",
-            ]
-        );
-    }
 }

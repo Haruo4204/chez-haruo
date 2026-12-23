@@ -46,19 +46,6 @@ pub struct GetSaveRulesForGameInput {
     pub user_data_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recompilation_rules: Option<Vec<RecompilationSaveRule>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecompilationSaveRule {
-    pub raw_path: String,
-    pub kind: String,
-    pub tags: Vec<String>,
-    pub when: Vec<CloudSaveRuleCondition>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preferred_path: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

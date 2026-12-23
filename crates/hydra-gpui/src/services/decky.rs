@@ -67,7 +67,7 @@ impl Host for RealHost {
 
     fn run_privileged(&self, command: &str) -> Result<(), String> {
         if hydra_core::test_mode::block("privileged command (Decky)") {
-            return Err("Big Picture test run".into());
+            return Err("test run".into());
         }
         if dry_run() {
             log::info!("[decky dry run] not running as root: {command}");
@@ -193,7 +193,7 @@ fn load_info(_cx: &mut App) {
 }
 
 /// Installs or updates the plugin once the user confirmed.
-fn run_install(cx: &mut App) {
+fn run_install(_cx: &mut App) {
     let plugin = plugin();
     ui_thread::spawn(
         "decky-install",

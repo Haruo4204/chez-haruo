@@ -12,12 +12,11 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, img, millis, prelude::*, px, svg,
 };
 use hydra_core::api::Options;
-use hydra_core::screenshots::LocalScreenshot;
 use hydra_core::screenshots::feed::{self as logic, Screenshot};
 
 use super::hub::{self, hub};
 use super::viewer::{Entry, Viewer, close_viewer};
-use super::{format_date_time, game_path, game_title, local_title, profile_path, t, viewer_id};
+use super::{format_date_time, game_path, game_title, profile_path, t, viewer_id};
 use crate::assets::icon;
 use crate::components::inline_edit;
 use crate::components::modal::{self, Confirm};

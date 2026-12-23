@@ -1,5 +1,5 @@
 //! pages/catalogue: the header (result count, sort select, active filter
-//! chips), the results (modern rows or classics cards, 30 a page, the
+//! chips), the results (rows, 30 a page, the
 //! skeleton while the first search runs) with the pagination, and the
 //! filter rail (mode toggle, release year, the filter sections).
 //!
@@ -8,7 +8,6 @@
 
 pub(crate) mod data;
 mod items;
-mod onboarding;
 mod rail;
 
 use std::collections::{HashMap, HashSet};
@@ -31,30 +30,20 @@ use crate::theme::{self, Tween, hex, white};
 use crate::{shell, ui_thread};
 
 pub use data::{Filters, show_proton};
-use data::{Genres, LaunchboxFilters, Tags};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mode {
-    Modern,
-    Classics,
-}
+use data::{Genres, Tags};
 
 /// One search result, ready to draw.
 pub struct Item {
     pub shop: String,
     pub object_id: String,
     pub title: SharedString,
-    pub platform: Option<String>,
     pub genres: Vec<String>,
     pub sources: Vec<SharedString>,
-    pub recompilation: bool,
     /// The ProtonDB tier on the cover (Linux): tier ?? bestReportedTier ??
     /// protondbSupportBadge ?? protondbSupportBadges[0], when it is one.
     pub proton: Option<&'static str>,
     pub cover_url: Option<String>,
     pub cover: Option<Arc<RenderImage>>,
-    /// classics: `blur(14px) saturate(1.1)` of the art, opacity baked in.
-    pub backdrop: Option<Arc<RenderImage>>,
     pub hover: Tween,
 }
 
@@ -65,7 +54,6 @@ pub struct Section {
     pub chevron: Tween,
     pub search: Entity<EditableTextState>,
     pub search_text: String,
-    pub group: Option<String>,
     pub list_offset: f32,
     pub inner_height: std::rc::Rc<std::cell::Cell<f32>>,
 }
@@ -74,18 +62,11 @@ pub struct CataloguePage {
     scroll: ScrollArea,
     pub(crate) filters: Filters,
     page: usize,
-    mode: Mode,
-    /// The onboarding modal on screen and the ones closed this visit.
-    onboarding: Option<onboarding::Onboarding>,
-    onboarding_closed: onboarding::Closed,
-    on_screen: bool,
-    features_seen: bool,
     request: u64,
     search_task: Option<Task<()>>,
     results: Vec<Item>,
     results_page: usize,
     results_title: String,
-    results_mode: Mode,
     count: u64,
     loading: bool,
     search_failed: bool,
@@ -96,7 +77,6 @@ pub struct CataloguePage {
     developers: Option<std::sync::Arc<Vec<String>>>,
     publishers: Option<std::sync::Arc<Vec<String>>>,
     sources: Vec<Value>,
-    launchbox: Option<LaunchboxFilters>,
     /// Bumped whenever a filter list above changes (the rail's row cache).
     pub(super) lists_version: u64,
     /// The rail's rows per section: (stamp, rows, loading). Building them
@@ -106,7 +86,6 @@ pub struct CataloguePage {
         std::cell::RefCell<HashMap<&'static str, (u64, std::rc::Rc<rail::Rows>, bool)>>,
     /// Each section's rows after its tab and search, with the checked count.
     pub(super) rail_visible: std::cell::RefCell<HashMap<&'static str, rail::Visible>>,
-    launchbox_loading: bool,
     sections: HashMap<&'static str, Section>,
     release: Section,
     /// The release-year thumb being dragged (0 gte, 1 lte) and the track.
@@ -116,8 +95,6 @@ pub struct CataloguePage {
     /// columns in it, beside the filter rail.
     pub(super) results_w: std::rc::Rc<std::cell::Cell<f32>>,
     sort: Select,
-    /// The Recomps switch's knob (0 off, 1 on).
-    recomp_switch: Tween,
     /// The ProtonDB tiers' radio dots (150ms).
     proton_dots: [Tween; 3],
     /// The ProtonDB tiers' radios and the release-year thumbs (gte, lte):
@@ -149,23 +126,12 @@ const MODERN_SECTIONS: [&str; 5] = [
     "developers",
     "publishers",
 ];
-const CLASSICS_SECTIONS: [&str; 5] = [
-    "platforms",
-    "genres",
-    "developers",
-    "publishers",
-    "downloadSourceIds",
-];
 
 impl CataloguePage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::new();
         let mut sections = HashMap::new();
-        for key in MODERN_SECTIONS
-            .iter()
-            .chain(CLASSICS_SECTIONS.iter())
-            .chain(["protondb"].iter())
-        {
+        for key in MODERN_SECTIONS.iter().chain(["protondb"].iter()) {
             if sections.contains_key(key) {
                 continue;
             }
@@ -189,17 +155,11 @@ impl CataloguePage {
             scroll: ScrollArea::new(),
             filters: Filters::initial(),
             page: 1,
-            mode: Mode::Modern,
-            onboarding: None,
-            onboarding_closed: Default::default(),
-            on_screen: true,
-            features_seen: false,
             request: 0,
             search_task: None,
             results: Vec::new(),
             results_page: 1,
             results_title: String::new(),
-            results_mode: Mode::Modern,
             count: 0,
             loading: true,
             search_failed: false,
@@ -214,14 +174,11 @@ impl CataloguePage {
             developers: None,
             publishers: None,
             sources: Vec::new(),
-            launchbox: None,
-            launchbox_loading: false,
             sections,
             release,
             drag_thumb: None,
             track: Default::default(),
             sort: Select::default(),
-            recomp_switch: Tween::new(0.0, 200.0, theme::ease),
             proton_dots: std::array::from_fn(|_| Tween::new(0.0, 150.0, theme::ease)),
             proton_focus: std::array::from_fn(|_| cx.focus_handle()),
             year_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -233,17 +190,13 @@ impl CataloguePage {
         };
         page.load_lists(cx);
         page.refresh(cx);
-        page.schedule_onboarding(cx);
         page
     }
 
     /// The page loaded before its first visit (the shell, at startup): its
-    /// filter lists and first results are there when it opens. It counts as
-    /// off screen until `on_enter`, so the onboarding waits for the visit.
+    /// filter lists and first results are there when it opens.
     pub fn new_ahead(cx: &mut Context<Self>) -> Self {
-        let mut page = Self::new(cx);
-        page.on_screen = false;
-        page
+        Self::new(cx)
     }
 
     fn new_section(search: Entity<EditableTextState>) -> Section {
@@ -253,7 +206,6 @@ impl CataloguePage {
             chevron: Tween::new(1.0, 200.0, theme::ease),
             search,
             search_text: String::new(),
-            group: None,
             list_offset: 0.0,
             inner_height: Default::default(),
         }
@@ -262,11 +214,6 @@ impl CataloguePage {
     /// The page is shown again (the shell keeps it): a new visit starts at the top.
     pub fn on_enter(&mut self, cx: &mut Context<Self>) {
         self.scroll.reset();
-        // the catalogue mounted: the closed refs start over, and the due
-        // onboarding shows once the page is on screen
-        self.on_screen = true;
-        self.reset_onboarding();
-        self.schedule_onboarding(cx);
         self.sources = hydra_core::download_sources::stored(&app::db());
         self.lists_version += 1;
         self.load_metadata(cx);
@@ -281,25 +228,10 @@ impl CataloguePage {
         cx.notify();
     }
 
-    /// The due onboarding, 150ms after the page shows.
-    fn schedule_onboarding(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |page, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(150))
-                .await;
-            let _ = page.update(cx, |page, cx| page.due_onboarding(cx));
-        })
-        .detach();
-    }
-
     /// Leaving: covers leave the GPU atlas (they load again on return).
     pub fn release(&mut self, window: &mut Window) {
-        self.on_screen = false;
         for item in &mut self.results {
             if let Some(i) = item.cover.take() {
-                let _ = window.drop_image(i);
-            }
-            if let Some(i) = item.backdrop.take() {
                 let _ = window.drop_image(i);
             }
         }
@@ -328,14 +260,13 @@ impl CataloguePage {
 
     /// `/catalogue?downloadSourceId=…` from Settings.
     pub fn show_download_source(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.mode = Mode::Modern;
         self.filters.clear_categories();
         self.filters.download_source_ids = vec![id.to_string()];
         self.page = 1;
         self.refresh(cx);
     }
 
-    /// The filter lists and the LaunchBox filters: each list once per session.
+    /// The filter lists: each list once per session.
     fn load_lists(&mut self, cx: &mut Context<Self>) {
         let (api, db) = (app::api(), app::db());
         self.sources = hydra_core::download_sources::stored(&db);
@@ -369,7 +300,6 @@ impl CataloguePage {
                 },
             );
         }
-        self.load_launchbox(cx);
     }
 
     fn load_metadata(&mut self, cx: &mut Context<Self>) {
@@ -397,60 +327,10 @@ impl CataloguePage {
         );
     }
 
-    fn load_launchbox(&mut self, cx: &mut Context<Self>) {
-        if self.mode != Mode::Classics || self.launchbox.is_some() || self.launchbox_loading {
-            return;
-        }
-        self.launchbox_loading = true;
-        let api = app::api();
-        let weak = cx.entity().downgrade();
-        ui_thread::spawn(
-            "launchbox-filters",
-            move || data::launchbox_filters(&api),
-            move |filters, cx| {
-                let _ = weak.update(cx, |page, cx| {
-                    page.launchbox = Some(filters);
-                    page.lists_version += 1;
-                    page.launchbox_loading = false;
-                    cx.notify();
-                });
-            },
-        );
-    }
-
-    pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        if self.mode == mode {
-            return;
-        }
-        // the filters reset with the mode (to the initial filters)
-        let title = std::mem::take(&mut self.filters.title);
-        let (sort_by, sort_order) = (
-            self.filters.sort_by.clone(),
-            self.filters.sort_order.clone(),
-        );
-        self.filters = Filters::initial();
-        self.filters.title = title;
-        self.filters.sort_by = sort_by;
-        self.filters.sort_order = sort_order;
-        self.mode = mode;
-        self.page = 1;
-        self.load_launchbox(cx);
-        self.refresh(cx);
-        self.due_onboarding(cx);
-    }
-
-    /// The filters, page or mode changed: search again after 500ms (the
+    /// The filters, or page changed: search again after 500ms (the
     /// debounced search), keeping the old results on screen meanwhile. With
-    /// nothing to keep (the first search, or the other mode's results under
-    /// the skeleton) the search goes at once.
+    /// nothing to keep (the first search) the search goes at once.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.mode == Mode::Classics {
-            let checked = self.filters.recompilation.as_deref() == Some("has");
-            self.recomp_switch
-                .set(if checked { 1.0 } else { 0.0 }, Instant::now());
-        } else {
-            self.recomp_switch.jump(0.0);
-        }
         self.request += 1;
         self.search_failed = false;
         self.loading = !self.has_results
@@ -459,7 +339,7 @@ impl CataloguePage {
         if self.loading {
             self.started = Instant::now();
         }
-        let debounce = if self.has_results && self.results_mode == self.mode {
+        let debounce = if self.has_results {
             Duration::from_millis(500)
         } else {
             Duration::ZERO
@@ -467,9 +347,8 @@ impl CataloguePage {
         let request = self.request;
         let requested_page = self.page;
         let requested_title = self.filters.title.clone();
-        let body = data::search_body(&self.filters, requested_page, self.mode == Mode::Classics);
+        let body = data::search_body(&self.filters, requested_page);
         let source_ids = self.filters.download_source_ids.clone();
-        let mode = self.mode;
         let (api, db) = (app::api(), app::db());
         self.search_task = Some(cx.spawn(async move |this, cx| {
             if !debounce.is_zero() {
@@ -485,11 +364,11 @@ impl CataloguePage {
                 }
                 match response {
                     Ok((edges, count)) => {
-                        page.apply_results(edges, count, requested_page, requested_title, mode, cx)
+                        page.apply_results(edges, count, requested_page, requested_title, cx)
                     }
                     Err(error) => {
                         log::error!(target: "renderer", "catalogue search: {error}");
-                        page.search_failed = page.loading || page.results_mode != page.mode;
+                        page.search_failed = page.loading;
                         page.loading = false;
                         cx.notify();
                     }
@@ -505,14 +384,11 @@ impl CataloguePage {
         count: u64,
         requested_page: usize,
         requested_title: String,
-        mode: Mode,
         cx: &mut Context<Self>,
     ) {
         for item in self.results.drain(..) {
             self.retired.extend(item.cover);
-            self.retired.extend(item.backdrop);
         }
-        let recompilations = true;
         self.results = edges
             .iter()
             .map(|game| {
@@ -526,10 +402,6 @@ impl CataloguePage {
                     shop: s("shop"),
                     object_id: s("objectId"),
                     title: s("title").into(),
-                    platform: game
-                        .get("platform")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
                     genres: game
                         .get("genres")
                         .and_then(Value::as_array)
@@ -548,15 +420,9 @@ impl CataloguePage {
                                 .collect()
                         })
                         .unwrap_or_default(),
-                    recompilation: recompilations
-                        && game
-                            .get("recompilations")
-                            .and_then(Value::as_array)
-                            .is_some_and(|r| !r.is_empty()),
                     proton: items::proton_tier(game),
                     cover_url: Some(s("libraryImageUrl")).filter(|u| !u.is_empty()),
                     cover: None,
-                    backdrop: None,
                     hover: Tween::new(0.0, 200.0, theme::ease),
                 }
             })
@@ -564,7 +430,6 @@ impl CataloguePage {
         self.count = count;
         self.results_page = requested_page;
         self.results_title = requested_title;
-        self.results_mode = mode;
         self.loading = false;
         self.has_results = !self.results.is_empty();
         let request = self.request;
@@ -594,11 +459,10 @@ impl CataloguePage {
             return;
         }
         self.adding.insert(key.clone());
-        let (shop, object_id, title, platform) = (
+        let (shop, object_id, title) = (
             item.shop.clone(),
             item.object_id.clone(),
             item.title.to_string(),
-            item.platform.clone(),
         );
         let (db, api) = (app::db(), app::api());
         let weak = cx.entity().downgrade();
@@ -606,12 +470,7 @@ impl CataloguePage {
             "add-to-library",
             move || {
                 hydra_core::library_actions::add_to_library(
-                    &db,
-                    &api,
-                    &shop,
-                    &object_id,
-                    &title,
-                    platform.as_deref(),
+                    &db, &api, &shop, &object_id, &title, None,
                 )
             },
             move |result, cx| {
@@ -656,41 +515,7 @@ impl CataloguePage {
                 .to_string()
         };
         let color = data::category_color;
-        if self.mode == Mode::Classics {
-            if self.filters.recompilation.is_some() {
-                out.push((
-                    tr("catalogue.recompilations_filter").to_string(),
-                    tr("catalogue.recompilations_filter"),
-                    color("recompilation"),
-                    "recompilation",
-                    "toggle".into(),
-                ));
-            }
-            for p in &self.filters.platforms {
-                let name = self
-                    .launchbox
-                    .as_ref()
-                    .and_then(|l| l.platforms.iter().find(|(k, _)| k == p))
-                    .map(|(_, n)| data::platform_label(n).to_string())
-                    .unwrap_or_else(|| p.clone());
-                out.push((
-                    name,
-                    tr("catalogue.platforms"),
-                    color("platforms"),
-                    "platforms",
-                    p.clone(),
-                ));
-            }
-            for g in &self.filters.genres {
-                out.push((
-                    g.clone(),
-                    tr("catalogue.genres"),
-                    color("genres"),
-                    "genres",
-                    g.clone(),
-                ));
-            }
-        } else {
+        {
             let language = language();
             let en = self.genres.get("en");
             let local = self.genres.get(&language);
@@ -750,7 +575,7 @@ impl CataloguePage {
                 p.clone(),
             ));
         }
-        if self.mode == Mode::Modern {
+        {
             if data::show_proton()
                 && let Some((_, label, _, _)) = data::PROTON_THRESHOLDS
                     .iter()
@@ -793,7 +618,6 @@ impl CataloguePage {
     fn remove_chip(&mut self, key: &str, value: &str, cx: &mut Context<Self>) {
         match (key, value) {
             (_, "range") => self.filters.release_year = None,
-            ("recompilation", _) => self.filters.recompilation = None,
             ("protondbSupportBadges", "threshold") => self.filters.protondb.clear(),
             ("deckCompatibility", "threshold") => self.filters.deck.clear(),
             ("tags", v) => {
@@ -1094,15 +918,6 @@ impl Render for CataloguePage {
             shell::animating();
         }
         let scrolled = self.scroll.render(now, window, body);
-        // the recompilations onboarding waits for the feature flags
-        if !self.features_seen && crate::services::features::loaded() {
-            self.features_seen = true;
-            let weak = cx.entity().downgrade();
-            cx.defer(move |cx| {
-                let _ = weak.update(cx, |page, cx| page.due_onboarding(cx));
-            });
-        }
-        let onboarding = self.render_onboarding(now, window, cx);
         div()
             .id("catalogue")
             .size_full()
@@ -1128,7 +943,6 @@ impl Render for CataloguePage {
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(rail::on_drag_end))
             .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(rail::on_drag_end))
             .child(scrolled)
-            .children(onboarding)
     }
 }
 
@@ -1142,7 +956,6 @@ impl CataloguePage {
                 .values()
                 .chain(std::iter::once(&self.release))
                 .any(|s| s.open_tween.running(now) || s.chevron.running(now))
-            || self.recomp_switch.running(now)
             || self.proton_dots.iter().any(|t| t.running(now))
     }
 }

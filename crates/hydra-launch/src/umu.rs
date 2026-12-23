@@ -499,7 +499,7 @@ pub fn launch_executable_observed(
     on_exit: Option<OnExit>,
 ) -> Result<u32, EarlyExit> {
     if hydra_core::test_mode::block("game launch (umu)") {
-        return Err(EarlyExit::failed("Big Picture test run: no launch".into()));
+        return Err(EarlyExit::failed("test run: no launch".into()));
     }
     use std::collections::BTreeMap;
     use std::process::Stdio;

@@ -1,28 +1,26 @@
-//! The results column: the modern rows, the classics cards, the skeleton,
+//! The results column: the rows, the skeleton,
 //! and the pagination.
 
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, BoxShadow, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    StyledText, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, svg,
+    AnyElement, BoxShadow, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, canvas, div,
+    linear_color_stop, linear_gradient, prelude::*, px, svg,
 };
 use gpui_elements::editable_text::TextChanged;
 use image::imageops::FilterType;
 
-use super::{CataloguePage, Mode, data, language};
+use super::{CataloguePage, data, language};
 use crate::app::{self, tr};
 use crate::assets::icon;
-use crate::components::badge::wrapping_badge;
 use crate::components::skeleton::skeleton;
 use crate::components::{ButtonTheme, button, focus};
-use crate::geom::{contain_fit, cover_fit, image_aspect, radii, scaled};
+use crate::geom::{cover_fit, image_aspect};
 use crate::nav::{GameRoute, NavEvent};
 use crate::theme::{self, black, hex, white};
 
-/// Decode a result's cover at its drawn size (modern: 200px wide;
-/// classics: 135px tall plus the blurred backdrop) and hand it back.
+/// Decode a result's cover at its drawn size (200px wide) and hand it back.
 pub(super) fn load_cover(
     page: &mut CataloguePage,
     index: usize,
@@ -32,7 +30,6 @@ pub(super) fn load_cover(
     let Some(url) = page.results.get(index).and_then(|i| i.cover_url.clone()) else {
         return;
     };
-    let classics = page.results_mode == Mode::Classics;
     let scale = app::scale();
     let weak = cx.entity().downgrade();
     app::loader().run(move |http| {
@@ -42,52 +39,19 @@ pub(super) fn load_cover(
         else {
             return;
         };
-        let (cover, backdrop) = if classics {
-            let height = (135.0 * scale).ceil() as u32;
-            let cover = if img.height() > height {
-                img.resize(u32::MAX, height, FilterType::CatmullRom)
-            } else {
-                img.clone()
-            };
-            // blur(14px) saturate(1.1), opacity .65 over #0a0a0a (baked in)
-            let small = img.resize(64, 64, FilterType::Triangle);
-            let sigma = 14.0 * small.width() as f32 / 260.0;
-            let mut blurred = small.blur(sigma.max(0.5)).to_rgba8();
-            for px in blurred.pixels_mut() {
-                let [r, g, b, _] = px.0.map(|c| c as f32);
-                let s = 1.1;
-                let m = [
-                    [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s],
-                    [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s],
-                    [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s],
-                ];
-                for (i, row) in m.iter().enumerate() {
-                    let v = (row[0] * r + row[1] * g + row[2] * b).clamp(0.0, 255.0);
-                    px.0[i] = (v * 0.65 + 10.0 * 0.35).round() as u8;
-                }
-                px.0[3] = 255;
-            }
-            (
-                crate::images::render_image(cover.to_rgba8()),
-                Some(crate::images::render_image(blurred)),
-            )
-        } else {
-            let w = (200.0 * scale).ceil() as u32;
-            let h = (103.0 * scale).ceil() as u32;
-            let cover = img.resize_to_fill(w, h, FilterType::CatmullRom);
-            (crate::images::render_image(cover.to_rgba8()), None)
-        };
+        let w = (200.0 * scale).ceil() as u32;
+        let h = (103.0 * scale).ceil() as u32;
+        let cover = img.resize_to_fill(w, h, FilterType::CatmullRom);
+        let cover = crate::images::render_image(cover.to_rgba8());
         crate::ui_thread::invoke(move |cx| {
             let _ = weak.update(cx, |page, cx| {
                 if page.request == request
                     && let Some(item) = page.results.get_mut(index)
                 {
                     item.cover = Some(cover);
-                    item.backdrop = backdrop;
                     cx.notify();
                 } else {
                     page.retired.push(cover);
-                    page.retired.extend(backdrop);
                 }
             });
         });
@@ -113,15 +77,14 @@ fn plus_button(
     added: bool,
     adding: bool,
     hover_t: f32,
-    classics: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let tooltip = if added {
         tr("game_details.already_in_library")
     } else {
         tr("game_details.add_to_library")
     };
-    // button.game-item__plus-wrapper (the classics card's is its own class)
-    let slot = (!classics).then_some(crate::custom_theme::slot::GAME_ITEM_PLUS);
+    // button.game-item__plus-wrapper
+    let slot = Some(crate::custom_theme::slot::GAME_ITEM_PLUS);
     // a theme's plain opacity is the resting one: the card's hover (1) and
     // :disabled (0.5) are more specific rules in the stylesheet store themes
     // were written against
@@ -145,14 +108,7 @@ fn plus_button(
         .top(px(8.))
         .right(px(8.))
         .rounded(px(999.))
-        .p(px(if classics { 4. } else { 2. }))
-        .when(classics, |d| {
-            d.border_1()
-                .border_color(white(0.12))
-                .bg(black(0.6))
-                // an invisible element's blur is still drawn
-                .when(opacity > 0.0, |d| d.backdrop_blur(px(CLASSICS_PLUS_BLUR)))
-        })
+        .p(px(2.))
         .when_some(slot, |d, slot| {
             crate::custom_theme::apply::with_hover(
                 crate::custom_theme::apply::surface(d, slot, 999.),
@@ -164,15 +120,7 @@ fn plus_button(
         // a <button> (disabled once added): no ring (its outline uses the
         // undefined --color-primary), shown while keyboard-focused
         .when(!added && !adding, |d| {
-            focus::keyboard_button_plain(d).focus_visible(move |s| {
-                let s = s.opacity(1.0);
-                // shown by focus while at rest: its blur too
-                if classics {
-                    s.backdrop_blur(px(CLASSICS_PLUS_BLUR))
-                } else {
-                    s
-                }
-            })
+            focus::keyboard_button_plain(d).focus_visible(|s| s.opacity(1.0))
         })
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
@@ -484,7 +432,7 @@ fn modern_item(
                 .child(details),
         )
         .child(
-            plus_button(("catalogue-plus", index), added, adding, t, false).on_click(cx.listener(
+            plus_button(("catalogue-plus", index), added, adding, t).on_click(cx.listener(
                 move |page: &mut CataloguePage, _, _, cx| {
                     cx.stop_propagation();
                     page.add_to_library(index, cx);
@@ -501,261 +449,16 @@ fn modern_item(
         })
 }
 
-/// The classics card's platform and genres as one wrapping line: the
-/// platform (white .7), " · ", then the genres, or "No categories" in
-/// italic white .3. A card without a platform shows the genres alone.
-/// The classics card's details: the genres' text opacity, the platform's
-/// and the Recomp line's (a step brighter), "No categories"' (a step
-/// dimmer), and the Recomp line's icon size (its text's size).
-const CLASSICS_GENRES_ALPHA: f32 = 0.5;
-const CLASSICS_EMPHASIS_ALPHA: f32 = 0.7;
-const CLASSICS_NO_GENRES_ALPHA: f32 = 0.3;
-const CLASSICS_RECOMP_ICON_SIZE: f32 = theme::SMALL_SIZE;
-/// The classics plus button's backdrop blur (hover and keyboard focus).
-const CLASSICS_PLUS_BLUR: f32 = 8.0;
-
-fn classics_meta(platform: Option<&str>, genres: &[String]) -> StyledText {
-    let mut text = String::new();
-    let mut runs = Vec::new();
-    if let Some(label) = platform.filter(|p| !p.is_empty()).map(data::platform_label) {
-        text.push_str(label);
-        runs.push((
-            0..text.len(),
-            HighlightStyle {
-                color: Some(theme::hsla(white(CLASSICS_EMPHASIS_ALPHA))),
-                ..Default::default()
-            },
-        ));
-        text.push_str(" · ");
-    }
-    if genres.is_empty() {
-        let start = text.len();
-        text.push_str(&tr("catalogue.no_genres"));
-        runs.push((
-            start..text.len(),
-            HighlightStyle {
-                color: Some(theme::hsla(white(CLASSICS_NO_GENRES_ALPHA))),
-                font_style: Some(FontStyle::Italic),
-                ..Default::default()
-            },
-        ));
-    } else {
-        text.push_str(&genres.join(", "));
-    }
-    StyledText::new(text).with_highlights(runs)
-}
-
-fn classics_item(
-    page: &CataloguePage,
-    index: usize,
-    now: Instant,
-    library: &std::collections::HashSet<String>,
-    cx: &mut Context<CataloguePage>,
-) -> AnyElement {
-    let item = &page.results[index];
-    let t = item.hover.value(now);
-    let pointer_over = item.hover.target() > 0.5;
-    let key = format!("{}:{}", item.shop, item.object_id);
-    let added = library.contains(&key);
-    let adding = page.adding.contains(&key);
-    let genres = localized_genres(page, &item.genres);
-    let cover = item.cover.clone();
-    let backdrop = item.backdrop.clone();
-    let route = GameRoute {
-        shop: item.shop.clone(),
-        object_id: item.object_id.clone(),
-        title: item.title.to_string(),
-    };
-    // the recompilation badge behind the RECOMPILATIONS flag, read when drawn
-    let recompilation = item.recompilation && crate::services::features::enabled("RECOMPILATIONS");
-    // the card's overflow: hidden with its 8px radius (7px inside the
-    // border): GPUI clips square, so the cover's top corners are rounded
-    // themselves
-    let top_corners = gpui::Corners {
-        top_left: px(7.),
-        top_right: px(7.),
-        bottom_left: px(0.),
-        bottom_right: px(0.),
-    };
-    // Nothing is drawn over the cover but the hover's add button, which
-    // sits beside the art: the platform and Recomp are in the details.
-    let cover_area = div()
-        .relative()
-        .flex_none()
-        .h(px(151.))
-        .w_full()
-        .overflow_hidden()
-        .rounded_t(px(7.))
-        .bg(hex(0x0a0a0a))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    if let Some(backdrop) = backdrop {
-                        let fit = scaled(cover_fit(bounds, image_aspect(&backdrop)), 1.25);
-                        let _ =
-                            window.paint_image(bounds, fit, top_corners, 0.0, backdrop, 0, false);
-                    }
-                    if let Some(cover) = cover {
-                        // height 135px, max-width 80%, contain, centered
-                        let aspect = image_aspect(&cover);
-                        let h = 135.0f32;
-                        let w = (h * aspect).min(f32::from(bounds.size.width) * 0.8);
-                        let boxed =
-                            gpui::Bounds::centered_at(bounds.center(), gpui::size(px(w), px(h)));
-                        let fit = contain_fit(boxed, aspect);
-                        window.paint_drop_shadows(
-                            fit,
-                            radii(4.),
-                            0.0,
-                            &[
-                                BoxShadow::new(px(0.), px(11.), black(0.05)).blur_radius(px(7.)),
-                                BoxShadow::new(px(0.), px(5.), black(0.09)).blur_radius(px(5.)),
-                                BoxShadow::new(px(0.), px(1.), black(0.1)).blur_radius(px(3.)),
-                            ],
-                        );
-                        let _ = window.paint_image(fit, fit, radii(4.), 0.0, cover, 0, false);
-                        window.paint_quad(
-                            gpui::PaintQuad::new(fit)
-                                .corner_radii(radii(4.))
-                                .border_widths(gpui::Edges::all(px(1.)))
-                                .border_color(white(0.12)),
-                        );
-                    }
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
-        .when(item.cover_url.is_none(), |d| {
-            d.flex().items_center().justify_center().child(
-                svg()
-                    .path(icon("question"))
-                    .size(px(28.))
-                    .text_color(white(0.4)),
-            )
-        });
-    let sources = item.sources.clone();
-    let shown = sources.len().min(3);
-    let more = sources.len() - shown;
-    // The title and the platform · genres line wrap instead of eliding, the
-    // badges wrap instead of clipping, and the badges sit at the card's
-    // bottom: a row's cards are as tall as its tallest.
-    let details = div()
-        .flex_grow(1.)
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .pt(px(4.))
-        .px(px(12.))
-        .pb(px(12.))
-        .child(crate::components::title_tip::title(
-            div()
-                .id(("classics-title", index))
-                .text_size(px(theme::BODY_SIZE))
-                .font_weight(FontWeight::BOLD)
-                .text_color(white(0.8))
-                .child(item.title.clone()),
-            item.title.clone(),
-        ))
-        .child(
-            div()
-                .text_size(px(theme::SMALL_SIZE))
-                .text_color(white(CLASSICS_GENRES_ALPHA))
-                .child(classics_meta(item.platform.as_deref(), &genres)),
-        )
-        .when(recompilation, |d| {
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .text_size(px(theme::SMALL_SIZE))
-                    .text_color(white(CLASSICS_EMPHASIS_ALPHA))
-                    .child(
-                        svg()
-                            .path(icon("device-desktop"))
-                            .flex_none()
-                            .size(px(CLASSICS_RECOMP_ICON_SIZE))
-                            .text_color(white(CLASSICS_EMPHASIS_ALPHA)),
-                    )
-                    .child(tr("catalogue.recompilation_badge")),
-            )
-        })
-        .when(!sources.is_empty(), |d| {
-            d.child(
-                div()
-                    .mt_auto()
-                    .pt(px(4.))
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .children(sources.into_iter().take(shown).map(wrapping_badge))
-                    .when(more > 0, |d| d.child(wrapping_badge(format!("+{more}")))),
-            )
-        });
-    div()
-        .id(("catalogue-classic", index))
-        .map(focus::keyboard_link_plain)
-        .relative()
-        .rounded(px(8.))
-        .border_1()
-        // white .16 under the pointer (0.15s)
-        .border_color(if pointer_over {
-            white(0.16)
-        } else {
-            theme::border()
-        })
-        .transitions(|tr| {
-            tr.border_color(gpui::MotionDurationExt::with_easing(
-                gpui::millis(150),
-                crate::theme::ease,
-            ))
-        })
-        .bg(hex(theme::DARK_BACKGROUND))
-        .overflow_hidden()
-        .cursor_pointer()
-        // fills its cell, which the row stretches to its tallest card
-        .flex_grow(1.)
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .on_hover(
-            cx.listener(move |page: &mut CataloguePage, hovered: &bool, _, cx| {
-                if let Some(item) = page.results.get_mut(index) {
-                    item.hover
-                        .set(if *hovered { 1.0 } else { 0.0 }, Instant::now());
-                    crate::game::prefetch::hovered(&item.shop, &item.object_id, *hovered);
-                }
-                cx.notify();
-            }),
-        )
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::game(route.clone()))))
-        .child(cover_area)
-        .child(details)
-        .child(
-            plus_button(("catalogue-plus", index), added, adding, t, true).on_click(cx.listener(
-                move |page: &mut CataloguePage, _, _, cx| {
-                    cx.stop_propagation();
-                    page.add_to_library(index, cx);
-                },
-            )),
-        )
-        .into_any_element()
-}
-
 pub(super) fn results(
     page: &mut CataloguePage,
     now: Instant,
     width: f32,
     cx: &mut Context<CataloguePage>,
 ) -> AnyElement {
-    let classics = page.mode == Mode::Classics;
     let skeleton_on = !page.search_failed
         && (page.loading
             || page.results_page != page.page
-            || page.results_title != page.filters.title
-            || page.results_mode != page.mode);
+            || page.results_title != page.filters.title);
     let mut cells: Vec<AnyElement> = Vec::new();
     let error = page.search_failed.then(|| {
         const LOAD_ERROR_ROW_GAP: f32 = 8.;
@@ -773,9 +476,7 @@ pub(super) fn results(
     });
     if skeleton_on {
         for _ in 0..data::PAGE_SIZE {
-            cells.push(if classics {
-                skeleton(None, 220., 8., page.started, hex(0x444444)).into_any_element()
-            } else {
+            cells.push({
                 div()
                     .rounded(px(4.))
                     .border_1()
@@ -788,15 +489,11 @@ pub(super) fn results(
     } else if !page.search_failed {
         let library = app::library_keys();
         for index in 0..page.results.len() {
-            cells.push(if classics {
-                classics_item(page, index, now, &library, cx)
-            } else {
-                modern_item(page, index, now, &library, cx)
-            });
+            cells.push(modern_item(page, index, now, &library, cx));
         }
     }
     let pagination = pagination(page, cx);
-    // div.catalogue__games-container(--classics)
+    // div.catalogue__games-container
     let games = |d: gpui::Div| {
         let d = crate::custom_theme::apply::surface(
             d.relative(),
@@ -809,37 +506,7 @@ pub(super) fn results(
             crate::custom_theme::apply::BoxProps::INNER,
         )
     };
-    if classics {
-        // 3 columns (2 below 1024px of page width), gap 16; each cell is
-        // stretched to the row's height and its card fills it
-        let columns = if width > 9.0 && width <= 1024.0 { 2 } else { 3 };
-        let mut rows = Vec::new();
-        let mut cells = cells.into_iter().peekable();
-        while cells.peek().is_some() {
-            let row: Vec<_> = cells.by_ref().take(columns).collect();
-            let missing = columns - row.len();
-            rows.push(
-                div()
-                    .flex()
-                    .gap(px(16.))
-                    .children(
-                        row.into_iter()
-                            .map(|c| div().flex_1().min_w_0().flex().flex_col().child(c)),
-                    )
-                    .children((0..missing).map(|_| div().flex_1()))
-                    .into_any_element(),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .map(games)
-            .children(error)
-            .children(rows)
-            .child(pagination)
-            .into_any_element()
-    } else {
+    {
         // a theme's div.catalogue__games-container grid
         // (`grid-template-columns: repeat(4, 24%)`): its rows of items
         let (themed, row_gap, column_gap) =

@@ -50,11 +50,10 @@ use serde_json::{Map, Value};
 
 pub use capture::TriggerSource;
 pub use feedback::{ToastContent, ToastPresenter, set_toast_presenter};
-pub(crate) use foreground::running_port_target;
 pub use input::InputStatus;
 pub use souvenir::{
     CaptureTarget, achievement_screenshots_directory, capture_game_screenshot,
-    delete_game_screenshot, import_game_screenshot,
+    delete_game_screenshot,
 };
 pub use upload::{UploadOptions, UploadProgress};
 
@@ -604,17 +603,9 @@ pub fn on_preferences_updated(patch: &Map<String, Value>) {
         // the souvenir window shares
         match souvenirs {
             Some(true) => {
-                // the running games' shares: RPCS3 sessions are left out (no
-                // souvenirs for PS3 games)
-                let ps3: Vec<String> = hydra_emulators::session::running()
-                    .into_iter()
-                    .filter(|s| s.system == "ps3")
-                    .map(|s| s.game_key)
-                    .collect();
+                // the running games' shares
                 for key in service.running_games() {
-                    if !ps3.contains(&key) {
-                        prepare_souvenir_share(&service, &key);
-                    }
+                    prepare_souvenir_share(&service, &key);
                 }
             }
             Some(false) => wayland::stop_all(Some(wayland::Reason::Souvenir)),

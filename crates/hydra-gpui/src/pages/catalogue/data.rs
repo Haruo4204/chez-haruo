@@ -1,6 +1,6 @@
 //! The catalogue's data: the filter lists (Steam genres and tags per
 //! language, developers/publishers with a 24h cache, download sources), the
-//! LaunchBox filters, and POST /catalogue/search. Everything here runs on
+//! and POST /catalogue/search. Everything here runs on
 //! workers.
 
 use std::collections::HashMap;
@@ -53,8 +53,6 @@ pub struct Filters {
     pub protondb: Vec<String>,
     pub deck: Vec<String>,
     pub release_year: Option<(Option<i32>, Option<i32>)>,
-    pub platforms: Vec<String>,
-    pub recompilation: Option<String>,
 }
 
 impl Filters {
@@ -73,19 +71,7 @@ impl Filters {
             "downloadSourceIds" => Some(&mut self.download_source_ids),
             "developers" => Some(&mut self.developers),
             "publishers" => Some(&mut self.publishers),
-            "platforms" => Some(&mut self.platforms),
             _ => None,
-        }
-    }
-
-    pub fn list(&self, key: &str) -> &[String] {
-        match key {
-            "genres" => &self.genres,
-            "downloadSourceIds" => &self.download_source_ids,
-            "developers" => &self.developers,
-            "publishers" => &self.publishers,
-            "platforms" => &self.platforms,
-            _ => &[],
         }
     }
 
@@ -98,19 +84,7 @@ impl Filters {
         self.protondb.clear();
         self.deck.clear();
         self.release_year = None;
-        self.platforms.clear();
-        self.recompilation = None;
     }
-}
-
-#[derive(Clone, Default)]
-pub struct LaunchboxFilters {
-    /// (key, name)
-    pub platforms: Vec<(String, String)>,
-    pub genres: Vec<String>,
-    /// Shared with the filter rail's rows, which read them in place.
-    pub developers: std::sync::Arc<Vec<String>>,
-    pub publishers: std::sync::Arc<Vec<String>>,
 }
 
 pub fn category_color(key: &str) -> Rgba {
@@ -135,9 +109,7 @@ pub fn category_color(key: &str) -> Rgba {
         "developers" => hsl(340.0, 0.5, 0.46),
         "publishers" => hsl(200.0, 0.5, 0.30),
         "releaseYear" => hsl(38.0, 0.5, 0.40),
-        "platforms" => hsl(170.0, 0.5, 0.36),
-        // the recompilations toggle and ProtonDB / Steam Deck
-        "recompilation" => gpui::rgb(0x3e62c0),
+        // ProtonDB / Steam Deck
         _ => gpui::rgb(0xf50057),
     }
 }
@@ -171,38 +143,6 @@ pub fn decode_html(s: &str) -> String {
     s.replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
-}
-
-pub fn platform_group(platform: &str) -> &'static str {
-    let p = platform.to_lowercase();
-    if p.starts_with("sony ") {
-        "sony"
-    } else if p.contains("nintendo") {
-        "nintendo"
-    } else {
-        "other"
-    }
-}
-
-/// The name a classics card shows for a result's `platform`, which is
-/// LaunchBox's name ("Sony Playstation 4"): the console's own spelling
-/// without the maker. Same table as `web/src/pages/catalogue/platform-label.ts`.
-pub fn platform_label(platform: &str) -> &str {
-    match platform {
-        "Sony Playstation" => "PlayStation",
-        "Sony Playstation 2" => "PlayStation 2",
-        "Sony Playstation 3" => "PlayStation 3",
-        "Sony Playstation 4" => "PlayStation 4",
-        "Sony PSP" => "PSP",
-        "Nintendo Entertainment System" => "NES",
-        "Super Nintendo Entertainment System" => "SNES",
-        "Nintendo GameCube" => "GameCube",
-        "Nintendo Wii" => "Wii",
-        "Nintendo Game Boy" => "Game Boy",
-        "Nintendo Game Boy Color" => "Game Boy Color",
-        "Nintendo Game Boy Advance" => "Game Boy Advance",
-        other => other,
-    }
 }
 
 pub fn current_year() -> i32 {
@@ -332,80 +272,13 @@ pub fn catalogue_names(db: &Db, api: &HydraApi, list: &str) -> Option<Vec<String
     }
 }
 
-/// The LaunchBox filters: /catalogue/filters?shop=launchbox.
-pub fn launchbox_filters(api: &HydraApi) -> LaunchboxFilters {
-    launchbox_filters_response(api)
-        .ok()
-        .map(|r| parse_launchbox_filters(&r))
-        .unwrap_or_default()
-}
-
-/// `GET /catalogue/filters?shop=launchbox` (public), unparsed.
-pub fn launchbox_filters_response(api: &HydraApi) -> Result<Value, ApiError> {
-    api.get(
-        "/catalogue/filters",
-        &[("shop", "launchbox".to_string())],
-        Options::public(),
-    )
-}
-
-/// The filters response's lists (a platform without a name gets "").
-pub fn parse_launchbox_filters(r: &Value) -> LaunchboxFilters {
-    let response = Some(r);
-    let strings = |v: Option<&Value>| -> Vec<String> {
-        v.and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    response
-        .map(|r| LaunchboxFilters {
-            platforms: r
-                .get("platforms")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|p| match p {
-                            Value::String(s) => Some((s.clone(), s.clone())),
-                            Value::Object(o) => Some((
-                                o.get("key")?.as_str()?.to_string(),
-                                o.get("name")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default()
-                                    .to_string(),
-                            )),
-                            _ => None,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            genres: strings(r.get("genres")),
-            developers: std::sync::Arc::new(strings(r.get("developers"))),
-            publishers: std::sync::Arc::new(strings(r.get("publishers"))),
-        })
-        .unwrap_or_default()
-}
-
 /// The POST /catalogue/search body.
-pub fn search_body(f: &Filters, page: usize, classics: bool) -> Value {
-    search_body_at(
-        f,
-        PAGE_SIZE,
-        (page.max(1) - 1) * PAGE_SIZE,
-        classics,
-    )
+pub fn search_body(f: &Filters, page: usize) -> Value {
+    search_body_at(f, PAGE_SIZE, (page.max(1) - 1) * PAGE_SIZE)
 }
 
 /// [`search_body`] with its `take` / `skip` given.
-pub fn search_body_at(
-    f: &Filters,
-    take: usize,
-    skip: usize,
-    classics: bool,
-) -> Value {
+fn search_body_at(f: &Filters, take: usize, skip: usize) -> Value {
     let mut body = Map::new();
     body.insert("title".into(), json!(f.title));
     body.insert("sortBy".into(), json!(f.sort_by));
@@ -426,15 +299,8 @@ pub fn search_body_at(
         }
         body.insert("releaseYear".into(), Value::Object(range));
     }
-    if let Some(r) = &f.recompilation {
-        body.insert("recompilation".into(), json!(r));
-    }
     body.insert("take".into(), json!(take));
     body.insert("skip".into(), json!(skip));
-    if classics {
-        body.insert("shops".into(), json!(["launchbox"]));
-        body.insert("platforms".into(), json!(f.platforms));
-    }
     Value::Object(body)
 }
 

@@ -10,7 +10,7 @@
 //!   achievement and playtime uploads, souvenir and screenshot uploads, the
 //!   realtime socket) return early; reads still run.
 //! - [`block`]: nothing starts an external process or a protocol handler:
-//!   game launches (native, Wine / umu, Steam, Epic, emulators, ports),
+//!   game launches (native, Wine / umu, Steam, Epic),
 //!   URL and folder opens, installers, update installs, process kills,
 //!   power actions, and download starts and resumes are logged no-ops. The
 //!   UI keeps its own state changes (a pressed button stays pressed).
@@ -116,11 +116,10 @@ pub fn social_write_blocked(method: &str, path: &str) -> bool {
 }
 
 /// The account writes only a press sends (none runs on its own): favorite /
-/// unfavorite, add to library (`POST /profile/games`, and the ROM import's
-/// `POST /profile/games/batch`), a collection's game order (`PUT
+/// unfavorite, add to library (`POST /profile/games`, `POST
+/// /profile/games/batch`), a collection's game order (`PUT
 /// /profile/games/collections/<id>/order`), remove from library, reset
-/// achievements, the emulation saves' uploads and
-/// deletions, and any screenshot write (likes, comments, settings,
+/// achievements, and any screenshot write (likes, comments, settings,
 /// removal). The legacy backups (`/profile/games/artifacts`), which Hydra
 /// doesn't send, stay on the list.
 pub fn is_pressed_account_write(method: &str, path: &str) -> bool {
@@ -133,7 +132,6 @@ pub fn is_pressed_account_write(method: &str, path: &str) -> bool {
         parts.as_slice(),
         ["profile", "games", _, _, "favorite" | "unfavorite"]
     );
-    // POST /profile/games, and the ROM import's `sync_profile_batch`
     let add = (path == "/profile/games" || path == "/profile/games/batch")
         && method.eq_ignore_ascii_case("post");
     // A collection's game order
@@ -152,7 +150,6 @@ pub fn is_pressed_account_write(method: &str, path: &str) -> bool {
         || remove
         || reset
         || path.starts_with("/profile/games/artifacts")
-        || path.starts_with("/profile/emulation-saves")
         || path.starts_with("/screenshots")
 }
 

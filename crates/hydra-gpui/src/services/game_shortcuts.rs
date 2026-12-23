@@ -31,15 +31,7 @@ pub enum Location {
     StartMenu,
 }
 
-impl Location {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "desktop" => Some(Self::Desktop),
-            "start_menu" => Some(Self::StartMenu),
-            _ => None,
-        }
-    }
-}
+impl Location {}
 
 /// The name with ASCII letters, digits and spaces only.
 pub fn remove_symbols(name: &str) -> String {
@@ -91,19 +83,6 @@ pub fn create(
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };
-    if shop == "launchbox" {
-        let disc = text("selectedDiscPath").or_else(|| {
-            game.get("discs")
-                .and_then(Value::as_array)
-                .and_then(|d| d.first())
-                .and_then(|d| d.get("path"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-        if !disc.is_some_and(|d| Path::new(&d).exists()) {
-            return Err("Classic games need an available disc before creating a shortcut.".into());
-        }
-    }
     if location == Location::StartMenu && !cfg!(windows) {
         return Err("Start Menu shortcuts are only available on Windows.".into());
     }
@@ -379,7 +358,7 @@ pub fn init() {
 #[cfg(windows)]
 fn windows_lnk(link: &Path, target: &Path, arguments: &str, icon: &str) -> Result<(), String> {
     if hydra_core::test_mode::block("shortcut creation (powershell)") {
-        return Err("Big Picture test run".into());
+        return Err("test run".into());
     }
     use std::os::windows::process::CommandExt;
     let script = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:HYDRA_LNK); \

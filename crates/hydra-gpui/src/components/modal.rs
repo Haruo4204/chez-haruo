@@ -275,61 +275,6 @@ pub fn modal_frame_pinned_sized(
     )
 }
 
-/// modal_frame whose description is an element (a guide link, say) instead
-/// of `spec.description`'s text.
-pub fn modal_frame_described(
-    id: impl Into<gpui::ElementId>,
-    spec: ModalSpec,
-    description: AnyElement,
-    anim: &ModalAnim,
-    now: Instant,
-    body: AnyElement,
-    on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
-) -> AnyElement {
-    modal_frame_inner(
-        id,
-        spec,
-        None,
-        Some(description),
-        None,
-        None,
-        true,
-        false,
-        Extras::default(),
-        anim,
-        now,
-        body,
-        on_close,
-    )
-}
-
-/// modal_frame for a setup modal (the recompilation install modal), whose
-/// title is 16px, bold, in the muted color instead of the modal's own.
-pub fn modal_frame_setup(
-    id: impl Into<gpui::ElementId>,
-    spec: ModalSpec,
-    anim: &ModalAnim,
-    now: Instant,
-    body: AnyElement,
-    on_close: impl Fn(&mut Window, &mut App) + Clone + 'static,
-) -> AnyElement {
-    modal_frame_inner(
-        id,
-        spec,
-        None,
-        None,
-        None,
-        None,
-        true,
-        true,
-        Extras::default(),
-        anim,
-        now,
-        body,
-        on_close,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 fn modal_frame_full(
     id: impl Into<gpui::ElementId>,
@@ -896,15 +841,6 @@ pub fn confirm_checked(confirm: Confirm, checked: bool, cx: &mut App) {
             d.busy_label = None;
             cx.notify();
         });
-    }
-}
-
-/// `confirm` for a kept-open confirmation whose button reads `busy_label`
-/// while its action runs.
-pub fn confirm_with_busy_label(confirm: Confirm, busy_label: SharedString, cx: &mut App) {
-    confirm_checked(confirm, false, cx);
-    if let Some(entity) = entity(cx) {
-        entity.update(cx, |d, _| d.busy_label = Some(busy_label));
     }
 }
 

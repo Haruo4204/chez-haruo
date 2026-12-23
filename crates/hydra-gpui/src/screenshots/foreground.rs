@@ -93,92 +93,15 @@ fn tracked_target(
         } else {
             None
         },
-        is_emulator: false,
     }
 }
 
-/// The emulator Hydra started for the game.
-fn emulator_target(session: &hydra_emulators::session::Running, game: &Value) -> GameTarget {
-    GameTarget {
-        game_key: session.game_key.clone(),
-        shop: text(game, "shop").unwrap_or_default(),
-        object_id: text(game, "objectId").unwrap_or_default(),
-        title: text(game, "title").unwrap_or_default(),
-        process_id: Some(session.process_id),
-        executable_paths: vec![session.executable_path.clone()],
-        wine_prefix_path: None,
-        is_emulator: true,
-    }
-}
-
-fn port_wine_prefix(service: &Service, slug: &str) -> Option<String> {
-    let prefix = hydra_emulators::recompilation_proton::port_wine_prefix(&service.db, slug)?;
-    let prefix = prefix.to_string_lossy().into_owned();
-    Some(match dirs::home_dir() {
-        Some(home) => hydra_launch::wine::resolve_prefix_path(&prefix, &home)
-            .to_string_lossy()
-            .into_owned(),
-        None => prefix,
-    })
-}
-
-pub fn running_port_target(service: &Service, game_key: &str, game: &Value) -> Option<GameTarget> {
-    if hydra_emulators::session::is_running(game_key) {
-        return None;
-    }
-    hydra_emulators::recompilation::running_ports()
-        .iter()
-        .find(|port| port.base_key == game_key)
-        .map(|port| port_target(service, port, game))
-}
-
-fn port_target(
-    service: &Service,
-    port: &hydra_emulators::recompilation::RunningPort,
-    game: &Value,
-) -> GameTarget {
-    GameTarget {
-        game_key: port.base_key.clone(),
-        shop: text(game, "shop").unwrap_or_default(),
-        object_id: text(game, "objectId").unwrap_or_default(),
-        title: text(game, "title").unwrap_or_default(),
-        process_id: port.process_id,
-        executable_paths: hydra_emulators::recompilation::port_executables(&port.install),
-        wine_prefix_path: port_wine_prefix(service, &port.slug),
-        is_emulator: false,
-    }
-}
-
-/// The emulator sessions, then the running PC versions, then the tracked
-/// games.
+/// The running games.
 pub fn candidates(service: &Service) -> Vec<Candidate> {
     let prefs = cfg!(target_os = "linux").then(|| service.preferences());
-    let emulators = hydra_emulators::session::running();
-    let emulator_candidates = emulators.iter().filter_map(|session| {
-        let game = service.game(&session.game_key)?;
-        Some(Candidate {
-            target: emulator_target(session, &game),
-            game,
-        })
-    });
-    let mut seen_ports = std::collections::HashSet::new();
-    let ports: Vec<Candidate> = hydra_emulators::recompilation::running_ports()
-        .into_iter()
-        .filter(|port| !emulators.iter().any(|s| s.game_key == port.base_key))
-        .filter(|port| seen_ports.insert(port.base_key.clone()))
-        .filter_map(|port| {
-            let game = service.game(&port.base_key)?;
-            Some(Candidate {
-                target: port_target(service, &port, &game),
-                game,
-            })
-        })
-        .collect();
-    let tracked = service
+    service
         .running_games()
         .into_iter()
-        .filter(|key| !emulators.iter().any(|s| s.game_key == *key))
-        .filter(|key| !ports.iter().any(|p| p.target.game_key == *key))
         .filter_map(|key| {
             let game = service.game(&key)?;
             Some(Candidate {
@@ -186,8 +109,7 @@ pub fn candidates(service: &Service) -> Vec<Candidate> {
                 game,
             })
         })
-        .collect::<Vec<_>>();
-    emulator_candidates.chain(ports).chain(tracked).collect()
+        .collect()
 }
 
 pub fn to_match_foreground(window: &ForegroundWindow) -> Foreground {

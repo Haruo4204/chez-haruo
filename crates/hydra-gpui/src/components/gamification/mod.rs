@@ -289,7 +289,7 @@ pub fn number(n: i64) -> String {
 /// The reward chips: +XP, +coins, and the Hydra Cloud boost when there is
 /// one. `id`: the boost chip's element and tooltip owner.
 pub fn reward_chips(id: SharedString, xp: i64, coins: i64, boost: Option<f64>) -> AnyElement {
-    let chip = |bg: Rgba, color: Rgba| {
+    let chip = |_bg: Rgba, color: Rgba| {
         div()
             .h(px(20.))
             .rounded(px(4.))

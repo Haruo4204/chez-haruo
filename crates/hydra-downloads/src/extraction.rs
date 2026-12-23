@@ -22,9 +22,6 @@ const IN_PLACE_EXTRACTION_FEATURE: &str = "IN_PLACE_ARCHIVE_EXTRACTION";
 pub enum Failure {
     FileNotFound,
     UnsupportedFormat(String),
-    /// `pkg-keys-unavailable`: a PS4 PKG couldn't be opened without the
-    /// keys (offline on the first extraction).
-    Ps4PkgKeysUnavailable,
     Other,
 }
 
@@ -452,105 +449,13 @@ impl Extraction {
         true
     }
 
-    /// Extracts a PS4 download's PKGs (`crate::ps4_pkg`) before the
-    /// download counts as extracted. False when it stopped (cancelled, or
-    /// failed with the failure state set).
-    fn extract_ps4_pkgs(&self) -> bool {
-        let Some(step) = crate::ps4_pkg::step() else {
-            return true;
-        };
-        let Some(download) = self.download() else {
-            return true;
-        };
-        let (Some(folder), Some(base)) = (
-            text(&download, "folderName"),
-            text(&download, "downloadPath"),
-        ) else {
-            return true;
-        };
-        let seeding = download.get("shouldSeed").and_then(Value::as_bool) == Some(true);
-        let delete_pkg = !seeding && self.should_delete_archives(Some(&download));
-        // progress from the PKG workers' threads
-        let throttle = std::sync::Mutex::new((self.last_update.get(), self.last_value.get()));
-        let (manager, id) = (&self.manager, &self.id);
-        let progress = |value: f64, force: bool| {
-            let now = Instant::now();
-            let mut state = throttle.lock().unwrap_or_else(|e| e.into_inner());
-            if !force
-                && (state
-                    .0
-                    .is_some_and(|t| now.duration_since(t) < PROGRESS_THROTTLE)
-                    || value < state.1)
-            {
-                return;
-            }
-            *state = (Some(now), value);
-            manager.emit_event(Event::ExtractionProgress {
-                game_id: id.clone(),
-                progress: value,
-            });
-        };
-        let outcome = step.extract(&self.id, Path::new(&base), &folder, delete_pkg, &progress);
-        let (last_update, last_value) = throttle.into_inner().unwrap_or_else(|e| e.into_inner());
-        self.last_update.set(last_update);
-        self.last_value.set(last_value);
-        match outcome {
-            crate::ps4_pkg::Outcome::Nothing => true,
-            crate::ps4_pkg::Outcome::Extracted {
-                folder_name,
-                kept_pkgs,
-            } => {
-                // the download was the PKG: it now points at the game folder
-                if let Some(name) = folder_name
-                    && let Some(mut current) = self.download()
-                {
-                    current.insert("folderName".into(), json!(name));
-                    layout::put(&self.db, &current);
-                }
-                if !seeding && !delete_pkg && !kept_pkgs.is_empty() {
-                    self.manager.emit_event(Event::ArchiveDeletionPrompt(
-                        kept_pkgs
-                            .iter()
-                            .map(|p| p.to_string_lossy().into_owned())
-                            .collect(),
-                    ));
-                }
-                true
-            }
-            crate::ps4_pkg::Outcome::Cancelled => {
-                self.reset_extracting_state();
-                false
-            }
-            crate::ps4_pkg::Outcome::Failed {
-                error,
-                target,
-                keys_unavailable,
-            } => {
-                self.fail(
-                    &error,
-                    Some(&target),
-                    if keys_unavailable {
-                        Failure::Ps4PkgKeysUnavailable
-                    } else {
-                        Failure::Other
-                    },
-                );
-                false
-            }
-        }
-    }
-
     /// Marks the download extracted; `notify` asks for the completion
     /// notification.
     pub(crate) fn set_extraction_complete(&self, notify: bool) {
-        if !self.extract_ps4_pkgs() {
-            return;
-        }
         let Some(extracted) = self.download() else {
             return;
         };
-        // bind the executable, then `hasInstaller`; the classics discs link
-        // last
+        // bind the executable, then `hasInstaller`
         self.manager.bind_executable(&self.id);
         let has_installer = crate::installer::find_download_installer(Some(&extracted)).is_some();
         let Some(mut download) = self.download() else {
@@ -576,7 +481,6 @@ impl Extraction {
         });
         self.last_update.set(None);
         self.last_value.set(0.0);
-        self.manager.auto_link_classics_discs(&self.id);
     }
 
     /// Handles a finished download by what kind of thing came down.
@@ -620,11 +524,6 @@ impl Extraction {
     /// Binds what's there; `notify` reports the format (the Downloads page's
     /// Extract), else it's skipped quietly.
     fn handle_unsupported(&self, path: &Path, notify: bool) {
-        // a PS4 game's PKG is extracted by set_extraction_complete's PKG step
-        if crate::ps4_pkg::step().is_some_and(|step| step.is_ps4_pkg_download(&self.id, path)) {
-            self.set_extraction_complete(notify);
-            return;
-        }
         self.manager.bind_executable(&self.id);
         if notify {
             // the extension, from the last dot that doesn't start the name
@@ -658,7 +557,6 @@ impl Extraction {
             );
             self.reset_extracting_state();
         }
-        self.manager.auto_link_classics_discs(&self.id);
     }
 
     /// The Downloads page's Extract: an archive download is extracted, another
@@ -757,10 +655,6 @@ fn list_archive_files(directory: &Path) -> Vec<String> {
 
 /// Removes the archive and clears the installer size of its download.
 pub fn delete_archive_file(db: &Db, file: &Path) {
-    let extracted = is_pkg_file(file)
-        .then(crate::ps4_pkg::step)
-        .flatten()
-        .and_then(|step| step.extracted_game_folder(file));
     if file.exists() {
         match std::fs::remove_file(file) {
             Ok(()) => log::info!("Deleted archive: {}", file.display()),
@@ -779,24 +673,9 @@ pub fn delete_archive_file(db: &Db, file: &Path) {
             let _ = hydra_core::library_actions::update_game_record(db, &id, |game| {
                 game.insert("installerSizeInBytes".into(), Value::Null);
             });
-            if let Some(extracted) = extracted.as_deref()
-                && let Ok(relative) = extracted.strip_prefix(&base)
-            {
-                let mut download = download.clone();
-                download.insert(
-                    "folderName".into(),
-                    Value::from(relative.to_string_lossy().into_owned()),
-                );
-                layout::put(db, &download);
-            }
             break;
         }
     }
-}
-
-fn is_pkg_file(file: &Path) -> bool {
-    file.extension()
-        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("pkg"))
 }
 
 pub fn directory_size(path: &Path) -> u64 {

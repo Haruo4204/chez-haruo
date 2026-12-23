@@ -55,7 +55,6 @@ pub struct Review {
     pub user: Author,
     pub translations: Vec<(String, String)>,
     pub detected_language: Option<String>,
-    pub recompilation_name: Option<String>,
 }
 
 fn string(value: &Value, key: &str) -> String {
@@ -143,9 +142,6 @@ pub fn parse_review(value: &Value) -> Option<Review> {
         user: author(value.get("user")),
         translations: translations(value),
         detected_language: opt_string(value, "detectedLanguage"),
-        recompilation_name: value
-            .get("recompilation")
-            .and_then(|r| opt_string(r, "name")),
     })
 }
 
@@ -156,28 +152,17 @@ pub struct ReviewPage {
 }
 
 /// GET /games/:shop/:objectId/reviews?take=20&skip=&sortBy=
-/// (`&recompilationSlug=` for a recompilation port's reviews)
 pub fn fetch_reviews(
     api: &HydraApi,
     shop: &str,
     object_id: &str,
     skip: usize,
     sort_by: &str,
-    recompilation_slug: Option<&str>,
 ) -> Result<ReviewPage, ApiError> {
-    fetch_reviews_page(
-        api,
-        shop,
-        object_id,
-        REVIEWS_PAGE_SIZE,
-        skip,
-        Some(sort_by),
-        recompilation_slug,
-    )
+    fetch_reviews_page(api, shop, object_id, REVIEWS_PAGE_SIZE, skip, Some(sort_by))
 }
 
-/// [`fetch_reviews`] with its page size and an optional `sortBy`: Big
-/// Picture's game page asks for `take=24&skip=` with no sort.
+/// [`fetch_reviews`] with its page size and an optional `sortBy`.
 pub fn fetch_reviews_page(
     api: &HydraApi,
     shop: &str,
@@ -185,14 +170,10 @@ pub fn fetch_reviews_page(
     take: usize,
     skip: usize,
     sort_by: Option<&str>,
-    recompilation_slug: Option<&str>,
 ) -> Result<ReviewPage, ApiError> {
     let mut query = vec![("take", take.to_string()), ("skip", skip.to_string())];
     if let Some(sort_by) = sort_by {
         query.push(("sortBy", sort_by.to_string()));
-    }
-    if let Some(slug) = recompilation_slug {
-        query.push(("recompilationSlug", slug.to_string()));
     }
     let body = api.get(
         &format!("/games/{shop}/{object_id}/reviews"),
@@ -290,19 +271,15 @@ pub fn vote_counts(body: &Value) -> Option<(i64, i64)> {
         .zip(body.get("downvotes").and_then(Value::as_i64))
 }
 
-/// POST /games/:shop/:objectId/reviews `{ reviewHtml, score, recompilationSlug? }`
+/// POST /games/:shop/:objectId/reviews `{ reviewHtml, score }`
 pub fn submit_review(
     api: &HydraApi,
     shop: &str,
     object_id: &str,
     html: &str,
     score: i64,
-    recompilation_slug: Option<&str>,
 ) -> Result<Value, ApiError> {
-    let mut body = json!({ "reviewHtml": html, "score": score });
-    if let Some(slug) = recompilation_slug {
-        body["recompilationSlug"] = json!(slug);
-    }
+    let body = json!({ "reviewHtml": html, "score": score });
     api.post(
         &format!("/games/{shop}/{object_id}/reviews"),
         &body,
@@ -353,20 +330,10 @@ pub fn delete_reply(
 }
 
 /// GET /games/:shop/:objectId/reviews/check: `hasReviewed`
-/// (`?recompilationSlug=` for a recompilation port).
-pub fn has_reviewed(
-    api: &HydraApi,
-    shop: &str,
-    object_id: &str,
-    recompilation_slug: Option<&str>,
-) -> Result<bool, ApiError> {
-    let query: Vec<(&str, String)> = recompilation_slug
-        .map(|slug| ("recompilationSlug", slug.to_string()))
-        .into_iter()
-        .collect();
+pub fn has_reviewed(api: &HydraApi, shop: &str, object_id: &str) -> Result<bool, ApiError> {
     let body = api.get(
         &format!("/games/{shop}/{object_id}/reviews/check"),
-        &query,
+        &[],
         Options::default(),
     )?;
     Ok(body.get("hasReviewed").and_then(Value::as_bool) == Some(true))

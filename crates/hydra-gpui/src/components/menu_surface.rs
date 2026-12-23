@@ -440,8 +440,6 @@ pub enum Lead {
     Blank,
     /// An icon tinted with the row's text.
     Icon(&'static str),
-    /// An icon in its own colors.
-    ColorIcon(&'static str),
     /// A picture (a user's avatar).
     Image(Arc<RenderImage>),
 }
@@ -704,7 +702,6 @@ fn lead_icon(
                 })
                 .into_any_element(),
         ),
-        Lead::ColorIcon(name) => Some(gpui::img(icon(name)).size_full().into_any_element()),
         Lead::Image(image) => Some(
             gpui::img(image)
                 .size_full()

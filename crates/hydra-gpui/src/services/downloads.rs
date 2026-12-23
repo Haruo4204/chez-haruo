@@ -31,9 +31,6 @@ pub struct Downloads {
     pub revision: u64,
     /// The game ids the torrent engine seeds.
     pub seeding: Vec<String>,
-    /// The PS4 PKG job running now (extracting a game or applying an
-    /// update), shown like a download extracting.
-    pub ps4_pkg_job: Option<hydra_emulators::ps4_pkg::job::JobEvent>,
     /// Resumed on the Downloads page and not downloading yet: shown as
     /// downloading at once, so that its Resume button doesn't stay until the
     /// first progress, seconds later (a torrent's metadata: up to a minute).
@@ -58,9 +55,6 @@ pub fn state(cx: &App) -> Option<Entity<Downloads>> {
 pub fn init(cx: &mut App) {
     let entity = cx.new(|_| Downloads::default());
     cx.set_global(DownloadsGlobal(entity));
-    // the PKG keys' folder, the finished download's PKG step and the PKG
-    // job's events, before any download finishes
-    super::ps4_pkg::init();
     let core = app::core();
     let manager = Manager::new(
         core.db.clone(),
@@ -98,14 +92,6 @@ pub fn init(cx: &mut App) {
     // the common redistributables' installers (Windows, after the downloads
     // start)
     super::common_redist::download_at_startup();
-    // HYDRA_DEV_PS4_PKG_DOWNLOAD=<shop:objectId>|<download path>|<folder
-    // name>[|keep]: a finished download of that library game at that local
-    // file or folder (nothing is downloaded), then its extraction as when a
-    // download completes with "extract automatically": its PS4 PKGs go
-    // through the PKG step (test data copies only)
-    if let Ok(spec) = std::env::var("HYDRA_DEV_PS4_PKG_DOWNLOAD") {
-        dev_ps4_pkg_download(&spec);
-    }
     // HYDRA_DEV_DOWNLOAD_ACTION=<cancel|extract>:<shop:objectId>: that
     // Downloads page action, 5 s after startup (test data copies only)
     if let Ok(value) = std::env::var("HYDRA_DEV_DOWNLOAD_ACTION")
@@ -124,55 +110,6 @@ pub fn init(cx: &mut App) {
             },
         );
     }
-}
-
-/// HYDRA_DEV_PS4_PKG_DOWNLOAD: stage a completed download record and
-/// extract it 3 s after startup.
-fn dev_ps4_pkg_download(spec: &str) {
-    let parts: Vec<&str> = spec.split('|').collect();
-    let (Some(id), Some(path), Some(folder)) = (parts.first(), parts.get(1), parts.get(2)) else {
-        log::warn!(
-            "HYDRA_DEV_PS4_PKG_DOWNLOAD: <shop:objectId>|<download path>|<folder name>[|keep]"
-        );
-        return;
-    };
-    let Some((shop, object_id)) = id.split_once(':') else {
-        return;
-    };
-    let keep = parts.get(3) == Some(&"keep");
-    let mut download = serde_json::json!({
-        "shop": shop,
-        "objectId": object_id,
-        "status": "complete",
-        "progress": 1,
-        "bytesDownloaded": 0,
-        "downloadPath": path,
-        "downloader": hydra_core::repacks::Downloader::Gofile as i64,
-        "uri": "",
-        "folderName": folder,
-        "shouldSeed": false,
-        "timestamp": app::now_ms(),
-        "queued": false,
-        "pinnedToHero": false,
-        "extracting": true,
-        "automaticallyExtract": true,
-        "automaticallyDeleteArchiveFiles": !keep,
-    });
-    let Some(record) = download.as_object_mut().map(std::mem::take) else {
-        return;
-    };
-    hydra_downloads::layout::put(&app::db(), &record);
-    let id = id.to_string();
-    ui_thread::spawn(
-        "dev-ps4-pkg-download",
-        || std::thread::sleep(std::time::Duration::from_secs(3)),
-        move |_, cx| {
-            touch(cx);
-            if let Some(manager) = manager() {
-                manager.extract(&id);
-            }
-        },
-    );
 }
 
 fn update(cx: &mut App, f: impl FnOnce(&mut Downloads, &mut Context<Downloads>)) {
@@ -334,10 +271,6 @@ fn on_event(event: Event, cx: &mut App) {
                     tr("downloads.extraction_file_not_found_title"),
                     tr("downloads.extraction_file_not_found_description"),
                 ),
-                Failure::Ps4PkgKeysUnavailable => (
-                    tr("downloads.extraction_failed_title"),
-                    tr("downloads.extraction_pkg_keys_unavailable_description"),
-                ),
                 Failure::Other => (
                     tr("downloads.extraction_failed_title"),
                     tr("downloads.extraction_failed_description"),
@@ -381,27 +314,6 @@ fn on_event(event: Event, cx: &mut App) {
             crate::services::notify::download_complete(&game_id);
         }
         Event::ArchiveDeletionPrompt(paths) => archive_deletion_prompt(paths, cx),
-        Event::ClassicsFilesReady { game_id, folder } => {
-            // the downloaded discs link to their classics games, then the
-            // library reloads
-            let db = app::db();
-            ui_thread::spawn(
-                "classics-auto-link",
-                move || {
-                    let linked =
-                        hydra_emulators::discs::auto_link_downloaded(&db, &game_id, &folder);
-                    if linked.is_some_and(|l| l.added > 0 && l.retroarch) {
-                        hydra_emulators::retroarch::refresh_library_stats(&db);
-                    }
-                    linked.is_some_and(|l| l.added > 0)
-                },
-                |added, cx| {
-                    if added {
-                        shell::reload_library(cx);
-                    }
-                },
-            );
-        }
     }
 }
 
@@ -731,13 +643,10 @@ pub fn has_active_download(cx: &App) -> bool {
 }
 
 /// Something a restart would cut short: a download (or one resuming), an
-/// extraction, a PS4 package job.
+/// extraction.
 pub fn busy(cx: &App) -> bool {
     state(cx).is_some_and(|s| {
         let s = s.read(cx);
-        s.last_packet.is_some()
-            || s.extraction.is_some()
-            || s.ps4_pkg_job.is_some()
-            || !s.resuming.is_empty()
+        s.last_packet.is_some() || s.extraction.is_some() || !s.resuming.is_empty()
     })
 }

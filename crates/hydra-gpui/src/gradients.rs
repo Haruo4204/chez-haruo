@@ -86,22 +86,6 @@ pub fn render_linear(w: u32, h: u32, layers: &[(f32, Vec<(Rgba, f32)>)], alpha: 
     img
 }
 
-/// `conic-gradient(from 0deg, …)` with stops in degrees, centered.
-pub fn render_conic(w: u32, h: u32, stops: &[(Rgba, f32)]) -> RgbaImage {
-    let mut img = RgbaImage::new(w.max(1), h.max(1));
-    let (cx0, cy0) = (w as f32 / 2.0, h as f32 / 2.0);
-    for (x, y, px) in img.enumerate_pixels_mut() {
-        let (dx, dy) = (x as f32 + 0.5 - cx0, y as f32 + 0.5 - cy0);
-        // 0deg points up, clockwise.
-        let mut deg = dx.atan2(-dy).to_degrees();
-        if deg < 0.0 {
-            deg += 360.0;
-        }
-        *px = to_straight(sample(stops, deg));
-    }
-    img
-}
-
 /// The card sheen (`.library-game-card__wrapper::before`): 35deg, four stops.
 pub fn sheen_layers() -> Vec<(f32, Vec<(Rgba, f32)>)> {
     vec![(
@@ -145,25 +129,11 @@ pub fn platinum_layers() -> Vec<(f32, Vec<(Rgba, f32)>)> {
     ]
 }
 
-/// $classics-rainbow
-pub fn rainbow_stops() -> Vec<(Rgba, f32)> {
-    let c = crate::theme::hex;
-    vec![
-        (c(0xfb0026), 5.0),
-        (c(0xc80078), 70.0),
-        (c(0x7300a4), 145.0),
-        (c(0xf8c802), 220.0),
-        (c(0xfc5812), 290.0),
-        (c(0xfb0026), 360.0),
-    ]
-}
-
 /// Textures made on demand, by kind and pixel size.
 #[derive(Default)]
 pub struct GradientCache {
     /// (w, h, level) -> sheen at opacity 0.5 + level/20
     sheen: HashMap<(u32, u32, u32), Arc<RenderImage>>,
-    rainbow: HashMap<(u32, u32), Arc<RenderImage>>,
 }
 
 /// The sheen's opacity runs 0.5 -> 1 on hover; it is drawn from 11 textures
@@ -182,13 +152,6 @@ impl GradientCache {
                 let alpha = 0.5 + 0.5 * level as f32 / SHEEN_LEVELS as f32;
                 render_image(render_linear(w, h, &sheen_layers(), alpha))
             })
-            .clone()
-    }
-
-    pub fn rainbow(&mut self, w: u32, h: u32) -> Arc<RenderImage> {
-        self.rainbow
-            .entry((w, h))
-            .or_insert_with(|| render_image(render_conic(w, h, &rainbow_stops())))
             .clone()
     }
 

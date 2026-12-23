@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::cloud_save::hashing::LocalFileHashCacheEntry;
-use crate::cloud_save::manifest::types::{CloudSaveRule, RecompilationSaveRule};
+use crate::cloud_save::manifest::types::CloudSaveRule;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +31,4 @@ pub struct BuildLocalGameSnapshotPipelineInput {
     pub hash_cache: Vec<LocalFileHashCacheEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_rules: Option<Vec<CloudSaveRule>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recompilation_rules: Option<Vec<RecompilationSaveRule>>,
 }

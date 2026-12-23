@@ -59,7 +59,6 @@ impl Location {
             "storage" => RouteName::Storage,
             "downloads" => RouteName::Downloads,
             "game" => RouteName::Game,
-            "recompilation" => RouteName::Recompilation,
             "settings" => RouteName::Settings,
             "profile" => RouteName::Profile,
             "achievements" => RouteName::Achievements,
@@ -97,19 +96,6 @@ impl Location {
             .collect();
         format!("{}?{}", self.pathname, query.join("&"))
     }
-
-    /// The same location without `name` in its query.
-    pub fn without(&self, name: &str) -> Location {
-        Location {
-            pathname: self.pathname.clone(),
-            query: self
-                .query
-                .iter()
-                .filter(|(k, _)| k != name)
-                .cloned()
-                .collect(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,7 +106,6 @@ pub enum RouteName {
     Storage,
     Downloads,
     Game,
-    Recompilation,
     Settings,
     Profile,
     Achievements,

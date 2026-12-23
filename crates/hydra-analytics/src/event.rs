@@ -32,7 +32,6 @@ impl Input {
 pub enum Shop {
     Steam,
     Epic,
-    Launchbox,
     Custom,
     Other,
 }
@@ -42,7 +41,6 @@ impl From<&str> for Shop {
         match shop {
             "steam" => Shop::Steam,
             "epic" => Shop::Epic,
-            "launchbox" => Shop::Launchbox,
             "custom" => Shop::Custom,
             _ => Shop::Other,
         }
@@ -54,7 +52,6 @@ impl Shop {
         match self {
             Shop::Steam => "steam",
             Shop::Epic => "epic",
-            Shop::Launchbox => "launchbox",
             Shop::Custom => "custom",
             Shop::Other => "other",
         }

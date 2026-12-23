@@ -35,7 +35,6 @@ pub(super) enum MenuAction {
     Collection(Option<String>),
     CreateCollection,
     Source(String),
-    Platform(String),
     InstalledOnly,
     ClearFilters,
     /// The custom sort's "Reset custom order" (its confirmation).
@@ -54,12 +53,10 @@ pub(super) struct MenuNav {
     pub entries: Vec<(SharedString, MenuAction)>,
     /// The entries that are off (the keys and the typeahead skip them).
     pub disabled: Vec<usize>,
-    /// The Filters menu's two scrolling lists (collections, consoles) and
-    /// the items they hold, so the highlight scrolls into view.
+    /// The Filters menu's scrolling collections and the items
+    /// they hold, so the highlight scrolls into view.
     pub collections: ScrollHandle,
     pub collections_range: Range<usize>,
-    pub platforms: ScrollHandle,
-    pub platforms_range: Range<usize>,
 }
 
 impl MenuNav {
@@ -73,8 +70,6 @@ impl MenuNav {
             disabled: Vec::new(),
             collections: ScrollHandle::new(),
             collections_range: 0..0,
-            platforms: ScrollHandle::new(),
-            platforms_range: 0..0,
         }
     }
 
@@ -90,9 +85,6 @@ impl MenuNav {
         if self.collections_range.contains(&h) {
             self.collections
                 .scroll_to_item(h - self.collections_range.start);
-        } else if self.platforms_range.contains(&h) {
-            self.platforms
-                .scroll_to_item(h - self.platforms_range.start);
         }
     }
 }
@@ -250,15 +242,6 @@ impl LibraryPage {
                 sources.sort_by_key(|s| order.iter().position(|o| o == s).unwrap_or(9));
                 self.filters_changed(true, true);
             }
-            MenuAction::Platform(platform) => {
-                let platforms = &mut self.filters.platforms;
-                if platforms.contains(&platform) {
-                    platforms.retain(|s| *s != platform);
-                } else {
-                    platforms.push(platform);
-                }
-                self.filters_changed(true, true);
-            }
             MenuAction::InstalledOnly => {
                 self.filters.installed_only = !self.filters.installed_only;
                 self.filters_changed(true, true);
@@ -266,7 +249,6 @@ impl LibraryPage {
             MenuAction::ClearFilters => {
                 self.filters.collection = None;
                 self.filters.sources.clear();
-                self.filters.platforms.clear();
                 self.filters.installed_only = false;
                 self.close_menu(true, window, cx);
                 self.filters_changed(true, true);

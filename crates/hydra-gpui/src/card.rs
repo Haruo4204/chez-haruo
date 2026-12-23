@@ -17,12 +17,12 @@ use std::sync::Arc;
 
 use gpui::{
     Bounds, BoxShadow, Corners, Div, FontWeight, IntoElement, PaintQuad, ParentElement, Pixels,
-    RenderImage, SharedString, Styled, canvas, div, img, point, prelude::*, px, size, svg,
+    RenderImage, SharedString, Styled, canvas, div, point, prelude::*, px, size, svg,
 };
 
 use crate::assets::icon;
 use crate::data::{ArtMode, CardInfo};
-use crate::gradients::{GradientCache, paint_vertical};
+use crate::gradients::paint_vertical;
 use crate::images::Art;
 use crate::theme::{self, black, hex, rgba8, white};
 
@@ -68,9 +68,7 @@ impl BarTweens {
 pub struct CardCtx<'a> {
     /// the bars' easing widths
     pub bars: &'a BarTweens,
-    pub grads: &'a Rc<RefCell<GradientCache>>,
     pub sheen: Arc<RenderImage>,
-    pub emulator: Option<Arc<RenderImage>>,
     pub installed_label: &'a SharedString,
     pub scale_factor: f32,
     /// `--native-backdrop`: GPUI CE's own backdrop_blur(8px) on every badge.
@@ -157,40 +155,6 @@ fn playtime_badge(frost: Option<Arc<RenderImage>>, cover: CoverBounds, native: b
         })
 }
 
-/// .library-game-card__platform-badge: a 1px conic rainbow border around #1c1c1c.
-pub(crate) fn rainbow_badge(grads: Rc<RefCell<GradientCache>>, scale: f32) -> Div {
-    div()
-        .relative()
-        .flex_none()
-        .h(px(24.))
-        .rounded(px(6.))
-        .shadow(vec![
-            BoxShadow::new(px(0.), px(2.), black(0.25)).blur_radius(px(4.)),
-        ])
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    let w = (f32::from(bounds.size.width) * scale).round().max(1.0) as u32;
-                    let h = (f32::from(bounds.size.height) * scale).round().max(1.0) as u32;
-                    let ring = grads.borrow_mut().rainbow(w, h);
-                    let _ = window.paint_image(bounds, bounds, radii(6.), 0.0, ring, 0, false);
-                    let inner = Bounds {
-                        origin: point(bounds.origin.x + px(1.), bounds.origin.y + px(1.)),
-                        size: size(bounds.size.width - px(2.), bounds.size.height - px(2.)),
-                    };
-                    window.paint_quad(
-                        PaintQuad::new(inner)
-                            .background(hex(0x1c1c1c))
-                            .corner_radii(radii(5.)),
-                    );
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
-}
-
 /// What a card's media canvas paints, and again in gray over it for a
 /// drag's source card.
 #[derive(Clone)]
@@ -203,7 +167,7 @@ struct MediaPaint {
 }
 
 impl MediaPaint {
-    /// The cover, the placeholder or the classics framing in `bounds`.
+    /// The cover, the placeholder or the framed icon in `bounds`.
     fn paint(
         &self,
         window: &mut gpui::Window,
@@ -244,7 +208,7 @@ impl MediaPaint {
                     _ => {}
                 }
             }
-            ArtMode::Classics => {
+            ArtMode::Framed => {
                 window.paint_quad(
                     PaintQuad::new(bounds)
                         .background(hex(0x0a0a0a))
@@ -342,7 +306,7 @@ pub fn card(
         None
     };
 
-    // ---- media: shadow, cover / placeholder, classics framing
+    // ---- media: shadow, cover / placeholder, framed icon
     let media_radius;
     let gray_paint;
     let media = {
@@ -422,7 +386,7 @@ pub fn card(
     // ---- ::before sheen (z-index 1) and the overlay fade (z-index 3)
     let sheen = {
         let tex = ctx.sheen.clone();
-        let fade = mode != ArtMode::Classics && info.has_achievements();
+        let fade = mode != ArtMode::Framed && info.has_achievements();
         let r = media_radius;
         canvas(
             |_, _, _| (),
@@ -579,30 +543,7 @@ pub fn card(
         }
         right_items.push(imports.into_any_element());
     }
-    if !info.platform_label.is_empty() {
-        right_items.push(
-            rainbow_badge(ctx.grads.clone(), ctx.scale_factor)
-                .max_w(px(96.))
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(theme::TINY_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .line_height(px(11.))
-                        .text_color(hex(theme::MUTED))
-                        .child(info.platform_label.clone()),
-                )
-                .into_any_element(),
-        );
-    }
-    if info.ready && info.emulator == 0 {
+    if info.ready {
         // the installed badge's `title` (installed_tooltip)
         right_items.push(
             installed_title(
@@ -627,33 +568,6 @@ pub fn card(
                                 .text_size(px(theme::SMALL_SIZE))
                                 .line_height(px(12.))
                                 .text_color(white(0.8))
-                                .child(ctx.installed_label.clone()),
-                        )
-                    }),
-            )
-            .into_any_element(),
-        );
-    }
-    if info.ready && info.emulator > 0 {
-        right_items.push(
-            installed_title(
-                &info.id,
-                rainbow_badge(ctx.grads.clone(), ctx.scale_factor)
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .when_some(ctx.emulator.clone(), |d, emu| {
-                        d.child(img(emu).size(px(15.)).rounded(px(4.)).flex_none())
-                    })
-                    .when(!narrow_140, |d| {
-                        d.child(
-                            div()
-                                .whitespace_nowrap()
-                                .text_size(px(theme::TINY_SIZE))
-                                .font_weight(FontWeight::MEDIUM)
-                                .line_height(px(11.))
-                                .text_color(hex(theme::MUTED))
                                 .child(ctx.installed_label.clone()),
                         )
                     }),

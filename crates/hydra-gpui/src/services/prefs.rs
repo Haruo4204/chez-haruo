@@ -167,22 +167,6 @@ fn apply(patch: Map<String, Value>, removed: &[&str], cx: &mut App) -> Map<Strin
     }
     // the screenshot capture settings
     crate::screenshots::on_preferences_updated(&changed);
-    // clearing the RetroAchievements web API key forgets the emulator account
-    hydra_emulators::ra_credentials::on_preferences_patched(&db, &changed);
-    // emulator achievement tracking (emulator config files: on a worker)
-    {
-        use hydra_emulators::souvenir_config as souvenirs;
-        let change = souvenirs::tracking_change(
-            &changed,
-            &merged,
-            app::session(cx).read(cx).has_subscription,
-            souvenirs::platform(),
-        );
-        if change != souvenirs::TrackingChange::None {
-            let db = db.clone();
-            std::thread::spawn(move || souvenirs::apply_tracking_change(&db, change));
-        }
-    }
     cx.refresh_windows();
     merged
 }
@@ -236,7 +220,7 @@ fn pin_wine_prefixes(db: &hydra_db::Db, old: &Map<String, Value>) {
 }
 
 /// `HYDRA_DEV_PREFS=<JSON object>`: merged into userPreferences at startup
-/// (test data copies only), e.g. `{"classicsUseHeroLayout":true}`.
+/// (test data copies only), e.g. `{"disableNsfwAlert":true}`.
 pub fn dev_seed() {
     let Some(patch) = std::env::var("HYDRA_DEV_PREFS")
         .ok()

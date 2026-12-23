@@ -3,8 +3,6 @@
 //! widget and the panel; files.rs: the file browser; modals.rs: the
 //! approval; layers.rs: the modals over the window).
 
-pub(crate) mod destinations;
-pub(crate) mod emulator;
 mod files;
 mod layers;
 mod modals;

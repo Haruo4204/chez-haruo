@@ -6,9 +6,8 @@
 //! removal). API calls live in `hydra_core::reviews`.
 //!
 //! The section is `ReviewsState` (its state, requests and drawing) hosted by
-//! a page through [`ReviewsHost`]: the game page, and the recompilation page
-//! with its port's slug (`recompilationSlug`). The review prompt, the
-//! playtime and the first load stay the game page's.
+//! the game page through [`ReviewsHost`]. The review prompt, the playtime and
+//! the first load stay the game page's.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -237,8 +236,6 @@ pub struct ReviewsState {
     /// The reviewed game (set when the host opens the section).
     pub shop: String,
     pub object_id: String,
-    /// A recompilation port's reviews (`recompilationSlug`).
-    pub recompilation_slug: Option<String>,
     pub selectable: HashMap<String, SelectableText>,
     pub selectable_seen: HashSet<String>,
 }
@@ -267,18 +264,9 @@ fn tr(key: &str) -> SharedString {
     app::i18n().t(key).into()
 }
 
-/// The review check cache's key (the slug last).
-fn status_identity(
-    shop: &str,
-    object_id: &str,
-    user_id: Option<&str>,
-    recompilation_slug: Option<&str>,
-) -> String {
-    format!(
-        "{shop}:{object_id}:{}:{}",
-        user_id.unwrap_or_default(),
-        recompilation_slug.unwrap_or_default()
-    )
+/// The review check cache's key.
+fn status_identity(shop: &str, object_id: &str, user_id: Option<&str>) -> String {
+    format!("{shop}:{object_id}:{}", user_id.unwrap_or_default())
 }
 
 fn now_ms() -> i64 {
@@ -369,8 +357,7 @@ impl ReviewsState {
             return;
         };
         let (shop, object_id) = (self.shop.clone(), self.object_id.clone());
-        let slug = self.recompilation_slug.clone();
-        let identity = status_identity(&shop, &object_id, Some(&user_id), slug.as_deref());
+        let identity = status_identity(&shop, &object_id, Some(&user_id));
         let cached = STATUS_CACHE.with(|c| c.borrow().get(&identity).copied());
         self.has_reviewed = cached.unwrap_or(false);
         self.checking = cached.is_none();
@@ -379,7 +366,7 @@ impl ReviewsState {
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "review-check",
-            move || api::has_reviewed(&api, &shop, &object_id, slug.as_deref()),
+            move || api::has_reviewed(&api, &shop, &object_id),
             move |result, cx| {
                 let has_reviewed = match result {
                     Ok(value) => {
@@ -403,12 +390,7 @@ impl ReviewsState {
 
     /// Records whether the user reviewed the game, in the cache too.
     fn reviews_set_has_reviewed(&mut self, value: bool) {
-        let identity = status_identity(
-            &self.shop,
-            &self.object_id,
-            self.user_id.as_deref(),
-            self.recompilation_slug.as_deref(),
-        );
+        let identity = status_identity(&self.shop, &self.object_id, self.user_id.as_deref());
         STATUS_CACHE.with(|c| c.borrow_mut().insert(identity, value));
         self.has_reviewed = value;
         self.checking = false;
@@ -637,14 +619,13 @@ impl ReviewsState {
         }
         self.submitting = true;
         let (shop, object_id) = (self.shop.clone(), self.object_id.clone());
-        let slug = self.recompilation_slug.clone();
         let generation = self.generation;
         let api = app::api();
         let weak = cx.entity().downgrade();
         let sent = html.clone();
         ui_thread::spawn(
             "review-submit",
-            move || api::submit_review(&api, &shop, &object_id, &html, score, slug.as_deref()),
+            move || api::submit_review(&api, &shop, &object_id, &html, score),
             move |result, cx| {
                 let _ = weak.update(cx, |page, cx| {
                     if page.reviews().generation == generation {
@@ -1762,7 +1743,7 @@ impl ReviewsState {
         let now_ms = app::now_ms();
         let date = |at: &str| -> SharedString {
             hydra_core::library::parse_iso_millis(at)
-                .map(|at| hydra_i18n::date::format_distance(i18n.language(), at, now_ms, true))
+                .map(|at| hydra_i18n::date::format_distance(at, now_ms, true))
                 .unwrap_or_default()
                 .into()
         };
@@ -1914,16 +1895,6 @@ impl ReviewsState {
             };
             let profile_id = review.user.id.clone();
             let profile_id2 = review.user.id.clone();
-            let recompilation = review
-                .recompilation_name
-                .as_ref()
-                .filter(|_| crate::services::features::enabled("RECOMPILATIONS"))
-                .map(|name| {
-                    i18n.t_with(
-                        "game_details.review_played_with",
-                        &[("name", name.clone().into())],
-                    )
-                });
             let header = div()
                 .relative()
                 .flex()
@@ -2034,14 +2005,7 @@ impl ReviewsState {
                                                         crate::custom_theme::slot::REVIEW_PLAYTIME,
                                                     )
                                                 }),
-                                        )
-                                        .children(recompilation.map(|text| {
-                                            div()
-                                                .text_size(px(theme::TINY_SIZE))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(white(0.7))
-                                                .child(text)
-                                        })),
+                                        ),
                                 ),
                         ),
                 )
@@ -2557,7 +2521,7 @@ impl ReviewsState {
             let has_banner = banner.is_some();
             let own = user_id.as_deref() == Some(reply.user.id.as_str());
             let date: SharedString = hydra_core::library::parse_iso_millis(&reply.created_at)
-                .map(|at| hydra_i18n::date::format_distance(i18n.language(), at, now_ms, true))
+                .map(|at| hydra_i18n::date::format_distance(at, now_ms, true))
                 .unwrap_or_default()
                 .into();
             let date_title: SharedString = hydra_core::library::parse_iso_millis(&reply.created_at)

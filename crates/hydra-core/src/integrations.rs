@@ -1,7 +1,7 @@
 //! Store integrations, the logic without UI: the Steam card's view state and
 //! sync progress, when a Steam sync starts by itself, the Steam OpenID return
-//! parsing, the imported-games cleanup rules, the Epic card's presentation
-//! and the RetroAchievements connect errors.
+//! parsing, the imported-games cleanup rules and the Epic card's
+//! presentation.
 
 use serde_json::{Map, Value};
 
@@ -560,56 +560,5 @@ pub fn epic_presentation(state: Option<&EpicState>, hydra_logged_in: bool) -> Ep
         base("epic_status_connected", "success")
     } else {
         base("integration_status_not_connected", "neutral")
-    }
-}
-
-// ---- RetroAchievements --------------------------------------------------
-
-pub const RETRO_ACHIEVEMENTS_INTEGRATION_ENDPOINT: &str = "/profile/integrations/retroachievements";
-
-/// GET /profile/integrations/retroachievements
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RaStatus {
-    pub connected: bool,
-    pub username: String,
-    /// "active" | "invalid_credentials"
-    pub account_status: String,
-}
-
-impl RaStatus {
-    pub fn parse(value: &Value) -> Self {
-        Self {
-            connected: flag(value, "connected"),
-            username: text(value, "username").unwrap_or_default().to_string(),
-            account_status: text(value, "retroAchievementsAccountStatus")
-                .unwrap_or_default()
-                .to_string(),
-        }
-    }
-    pub fn invalid(&self) -> bool {
-        self.connected && self.account_status == "invalid_credentials"
-    }
-}
-
-/// The field a connect error belongs to: "password", "webApiKey" or "form".
-pub fn ra_error_field(message: Option<&str>) -> &'static str {
-    match message {
-        Some("profile/retroachievements-invalid-password") => "password",
-        Some("profile/retroachievements-invalid-web-api-key") => "webApiKey",
-        _ => "form",
-    }
-}
-
-/// The settings key for the connection window's error.
-pub fn ra_error_key(message: Option<&str>) -> &'static str {
-    match message {
-        Some("profile/retroachievements-invalid-password") => "retroachievements_invalid_password",
-        Some("profile/retroachievements-invalid-web-api-key") => {
-            "retroachievements_invalid_web_api_key"
-        }
-        Some("profile/retroachievements-missing-credentials") => {
-            "retroachievements_missing_credentials"
-        }
-        _ => "retroachievements_connect_error",
     }
 }

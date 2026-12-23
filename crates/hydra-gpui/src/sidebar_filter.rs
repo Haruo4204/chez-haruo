@@ -18,7 +18,7 @@ use gpui::{
     MouseButton, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
     div, prelude::*, px,
 };
-use hydra_core::library::{self, Category, SortBy};
+use hydra_core::library::{self, SortBy};
 
 use super::Sidebar;
 use crate::app::tr;
@@ -59,11 +59,10 @@ struct Nav {
     entries: Vec<(SharedString, Action)>,
 }
 
-/// An item's icon: a recolored glyph, a colored image (classics), or none.
+/// An item's icon: a recolored glyph, or none.
 enum Glyph {
     None,
     Mono(&'static str),
-    Color(&'static str),
     /// the Hydra mark bleeds 2px
     Hydra,
 }
@@ -93,10 +92,6 @@ fn group_label(text: SharedString) -> AnyElement {
     menu_surface::section_label(text).into_any_element()
 }
 
-fn separator() -> AnyElement {
-    menu_surface::separator().into_any_element()
-}
-
 /// A choice in the shared menu rows: its icon, or the check when chosen.
 fn item(
     nav: &mut Nav,
@@ -114,7 +109,6 @@ fn item(
     let lead = match glyph {
         Glyph::None => Lead::Blank,
         Glyph::Mono(name) => Lead::Icon(name),
-        Glyph::Color(name) => Lead::ColorIcon(name),
         Glyph::Hydra => Lead::Icon("hydra-source"),
     };
     menu_surface::row(
@@ -206,20 +200,6 @@ impl Sidebar {
         cx.stop_propagation();
     }
 
-    fn set_category(&mut self, value: Category) {
-        self.filters.category = value;
-        save("sidebar-category", value.as_str());
-        if !value.shows_platforms() {
-            self.filters.platforms.clear();
-            save_list("sidebar-platforms", &[]);
-        }
-        if !value.shows_sources() {
-            self.filters.sources.clear();
-            save_list("sidebar-sources", &[]);
-        }
-        self.after_filter_change();
-    }
-
     fn set_sort(&mut self, value: SortBy) {
         self.filters.sort_by = value;
         save("sidebar-sort-by", value.as_str());
@@ -252,23 +232,6 @@ impl Sidebar {
         self.scroll.set(0.0);
     }
 
-    /// The consoles the library has (classics' platforms), title order.
-    fn platform_options(&self) -> Vec<String> {
-        let mut set: Vec<String> = Vec::new();
-        for group in &self.ordered {
-            for member in &group.members {
-                if member.shop() == "launchbox"
-                    && let Some(platform) = member.str("platform").filter(|p| !p.is_empty())
-                    && !set.iter().any(|s| s == platform)
-                {
-                    set.push(platform.to_string());
-                }
-            }
-        }
-        set.sort_by(|a, b| library::compare_titles(a, b));
-        set
-    }
-
     /// The menu, at window level next to its trigger, while open.
     pub(crate) fn render_filter_menu(
         &mut self,
@@ -287,19 +250,6 @@ impl Sidebar {
             window.request_animation_frame();
         }
         let (available, imported) = library::available_sources(&self.ordered);
-        let platforms = self.platform_options();
-        // drop selected consoles the library no longer has
-        if !platforms.is_empty()
-            && self
-                .filters
-                .platforms
-                .iter()
-                .any(|p| !platforms.contains(p))
-        {
-            self.filters.platforms.retain(|p| platforms.contains(p));
-            save_list("sidebar-platforms", &self.filters.platforms);
-        }
-        let category = self.filters.category;
         let sort = self.filters.sort_by;
         let favorites = self.filters.favorites_first;
         let effective_sources: Vec<String> = if imported {
@@ -312,51 +262,12 @@ impl Sidebar {
         } else {
             Vec::new()
         };
-        let show_sources = category.shows_sources() && imported;
-        let show_platforms = category.shows_platforms() && !platforms.is_empty();
+        let show_sources = imported;
         let mut nav = Nav {
             highlight: self.filter_nav.keys.highlight,
             entries: Vec::new(),
         };
-        let mut first = div()
-            .min_w(px(180.))
-            .flex()
-            .flex_col()
-            // Platforms (category radio group)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(group_label(tr("sidebar.platforms_label")))
-                    .child(item(
-                        &mut nav,
-                        "filter-category-all".into(),
-                        Glyph::Mono("stack-14"),
-                        tr("library.category_all"),
-                        category == Category::All,
-                        |s, _| s.set_category(Category::All),
-                        cx,
-                    ))
-                    .child(item(
-                        &mut nav,
-                        "filter-category-pc".into(),
-                        Glyph::Mono("device-desktop-14"),
-                        tr("library.category_pc"),
-                        category == Category::Pc,
-                        |s, _| s.set_category(Category::Pc),
-                        cx,
-                    ))
-                    .child(item(
-                        &mut nav,
-                        "filter-category-classics".into(),
-                        Glyph::Color("classics"),
-                        tr("library.category_classics"),
-                        category == Category::Classics,
-                        |s, _| s.set_category(Category::Classics),
-                        cx,
-                    )),
-            )
-            .child(separator());
+        let mut first = div().min_w(px(180.)).flex().flex_col();
         // Sort by: favorites first and the sort radio group
         let sorts = [
             (SortBy::TitleAsc, "sort-desc", "library.sort_title"),
@@ -452,47 +363,7 @@ impl Sidebar {
             }
             second = second.child(group);
         }
-        if show_sources && show_platforms {
-            second = second.child(separator());
-        }
-        if show_platforms {
-            let mut group = div()
-                .flex()
-                .flex_col()
-                .child(group_label(tr("sidebar.consoles_label")))
-                .child(item(
-                    &mut nav,
-                    "filter-platforms-all".into(),
-                    Glyph::None,
-                    tr("library.all_consoles"),
-                    self.filters.platforms.is_empty(),
-                    |s, _| {
-                        s.filters.platforms.clear();
-                        save_list("sidebar-platforms", &[]);
-                        s.after_filter_change();
-                    },
-                    cx,
-                ));
-            for platform in platforms {
-                let checked = self.filters.platforms.contains(&platform);
-                let id = platform.clone();
-                group = group.child(item(
-                    &mut nav,
-                    format!("filter-platform-{platform}"),
-                    Glyph::None,
-                    platform.into(),
-                    checked,
-                    move |s, _| {
-                        toggle_in(&mut s.filters.platforms, &id);
-                        save_list("sidebar-platforms", &s.filters.platforms);
-                        s.after_filter_change();
-                    },
-                    cx,
-                ));
-            }
-            second = second.child(group);
-        }
-        let second_column = show_sources || show_platforms;
+        let second_column = show_sources;
         self.filter_nav.entries = nav.entries;
         // right of the trigger, top edges aligned, 8px off, kept 16px inside
         // the window

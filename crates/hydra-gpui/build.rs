@@ -49,7 +49,7 @@ fn main() {
     let assets = Path::new(&manifest).join("assets");
     println!("cargo:rerun-if-changed=assets");
     let mut files = Vec::new();
-    // two PNGs (the RetroAchievements logo, the notification ellipses)
+    // one PNG (the notification ellipses)
     collect(&assets.join("icons"), &assets, &["svg", "png"], &mut files);
     collect(&assets.join("gifs"), &assets, &["gif"], &mut files);
     collect(

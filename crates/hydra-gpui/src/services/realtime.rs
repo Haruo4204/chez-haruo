@@ -73,7 +73,7 @@ pub fn init(cx: &mut App) {
 pub fn connect(cx: &mut App) {
     // the sidebar's online count; friends events keep it current from here
     refresh_friends_online(cx);
-    // a Big Picture test run opens no socket (presence)
+    // a test run opens no socket (presence)
     if hydra_core::test_mode::skip("realtime socket (POST /auth/realtime)") {
         return;
     }

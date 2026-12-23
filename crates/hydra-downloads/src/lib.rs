@@ -22,7 +22,6 @@ pub mod http;
 pub mod installer;
 pub mod layout;
 pub mod manager;
-pub mod ps4_pkg;
 pub mod range_state;
 pub mod removal;
 pub mod throttle;

@@ -49,11 +49,6 @@ fn contain_rect(b: Bounds<gpui::Pixels>, aspect: f32) -> Bounds<gpui::Pixels> {
     }
 }
 
-fn format_time(seconds: f64) -> String {
-    let s = seconds.max(0.0) as u64;
-    format!("{}:{:02}", s / 60, s % 60)
-}
-
 /// `h2.game-details__description-title` (and the page's other h2 titles).
 pub fn section_title(text: SharedString) -> impl IntoElement {
     div()
@@ -183,30 +178,22 @@ impl GamePage {
             div().into_any_element()
         };
         // the description header needs shop details, similar games only
-        // take Steam and LaunchBox games, and custom games have no reviews
+        // take Steam games, and custom games have no reviews
         let shop = self.route.shop.clone();
-        // the simple page keeps the header for console games only
-        let show_header = (hydra_core::config::ONLINE_SERVICES || shop == "launchbox")
-            && (!self.loaded || self.details.is_some());
+        let show_header =
+            hydra_core::config::ONLINE_SERVICES && (!self.loaded || self.details.is_some());
         let scale = window.scale_factor();
         let description = self.lazy_part("description", |p| {
             Some(p.render_description(column, scale, cx).into_any_element())
         });
-        // without the sidebar, a console game's details follow its description
-        let launchbox = if hydra_core::config::ONLINE_SERVICES {
-            None
+        let similar = if hydra_core::config::ONLINE_SERVICES && shop == "steam" {
+            self.lazy_part("similar", |p| {
+                p.render_similar(column, now, scale, cx)
+                    .map(IntoElement::into_any_element)
+            })
         } else {
-            self.lazy_part("launchbox", |p| p.render_launchbox_details(now, cx))
+            None
         };
-        let similar =
-            if hydra_core::config::ONLINE_SERVICES && (shop == "steam" || shop == "launchbox") {
-                self.lazy_part("similar", |p| {
-                    p.render_similar(column, now, scale, cx)
-                        .map(IntoElement::into_any_element)
-                })
-            } else {
-                None
-            };
         let reviews = if hydra_core::config::ONLINE_SERVICES && shop != "custom" {
             self.lazy_part("reviews", |p| {
                 p.render_reviews(column, window, cx)
@@ -241,7 +228,6 @@ impl GamePage {
             .children(prompt)
             .child(div().w(px(column)).child(gallery))
             .child(div().w(px(column)).children(description))
-            .children(launchbox.map(|l| div().w(px(column)).child(l)))
             .children(similar.map(|s| div().w(px(column)).child(s)))
             .children(reviews.map(|r| track_bounds(div().w(px(column)).child(r), &reviews_anchor)))
     }
@@ -1354,13 +1340,10 @@ pub(super) fn drag_layer(
     .size_0()
 }
 
-/// A similar game card's media, painted: the cover; the classics layout
-/// (the contained cover over its blurred copy); or nothing (the placeholder
+/// A similar game card's media, painted: the cover, or nothing (the placeholder
 /// is drawn over it).
 pub(super) struct SimilarCover {
     image: Option<super::media::Img>,
-    backdrop: Option<super::media::Img>,
-    classics: bool,
     pub missing: bool,
 }
 
@@ -1383,59 +1366,8 @@ impl SimilarCover {
         let Some(image) = self.image.clone() else {
             return;
         };
-        if !self.classics {
-            let rect = cover_rect(bounds, image.aspect());
-            let _ = window.paint_image(bounds, rect, radii, 0.0, image.image.still(), 0, false);
-            return;
-        }
-        window.paint_quad(
-            PaintQuad::new(bounds)
-                .background(hex(theme::DARK_BACKGROUND))
-                .corner_radii(radii),
-        );
-        // blur(16px), scale(1.25), opacity .65: the copy under a veil of the
-        // dark background (GPUI CE has no image opacity)
-        if let Some(backdrop) = self.backdrop.clone() {
-            let grown = Bounds {
-                origin: point(
-                    bounds.origin.x - bounds.size.width * 0.125,
-                    bounds.origin.y - bounds.size.height * 0.125,
-                ),
-                size: size(bounds.size.width * 1.25, bounds.size.height * 1.25),
-            };
-            let rect = cover_rect(grown, backdrop.aspect());
-            let _ = window.paint_image(bounds, rect, radii, 0.0, backdrop.image.still(), 0, false);
-            window.paint_quad(
-                PaintQuad::new(bounds)
-                    .background(theme::with_alpha(hex(theme::DARK_BACKGROUND), 0.35))
-                    .corner_radii(radii),
-            );
-        }
-        // max 80% each way, contained, a 1px border and a soft shadow
-        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let aspect = image.aspect().max(0.01);
-        let fit_w = (w * 0.8).min(h * 0.8 * aspect);
-        let fit_h = fit_w / aspect;
-        let fit = Bounds {
-            origin: point(
-                bounds.origin.x + px((w - fit_w) / 2.0),
-                bounds.origin.y + px((h - fit_h) / 2.0),
-            ),
-            size: size(px(fit_w), px(fit_h)),
-        };
-        window.paint_drop_shadows(
-            fit,
-            radii,
-            0.0,
-            &[BoxShadow::new(px(0.), px(5.), black(0.09)).blur_radius(px(5.))],
-        );
-        let _ = window.paint_image(fit, fit, radii, 0.0, image.image.still(), 0, false);
-        window.paint_quad(
-            PaintQuad::new(fit)
-                .corner_radii(radii)
-                .border_widths(gpui::Edges::all(px(1.)))
-                .border_color(white(0.12)),
-        );
+        let rect = cover_rect(bounds, image.aspect());
+        let _ = window.paint_image(bounds, rect, radii, 0.0, image.image.still(), 0, false);
     }
 }
 
@@ -1475,7 +1407,7 @@ fn missing_cover() -> impl IntoElement {
 
 impl GamePage {
     /// The first of the card's sources that hasn't failed (a failed one
-    /// falls through to the next), with the classics backdrop.
+    /// falls through to the next).
     fn similar_cover(
         &mut self,
         game: &super::data::Similar,
@@ -1483,41 +1415,20 @@ impl GamePage {
         card_h: f32,
         scale: f32,
     ) -> SimilarCover {
-        let classics = game.shop == "launchbox";
         let mut cover = SimilarCover {
             image: None,
-            backdrop: None,
-            classics,
             missing: true,
         };
         for (j, url) in game.covers.iter().enumerate() {
             let key = format!("similar:{}:{j}", game.object_id);
-            let recipe = if classics {
-                super::Recipe::MaxWidth((card_w * 0.8 * scale).ceil() as u32)
-            } else {
-                super::Recipe::Fill(
-                    (card_w * 1.05 * scale).ceil() as u32,
-                    (card_h * 1.05 * scale).ceil() as u32,
-                )
-            };
+            let recipe = super::Recipe::Fill(
+                (card_w * 1.05 * scale).ceil() as u32,
+                (card_h * 1.05 * scale).ceil() as u32,
+            );
             self.images.request(&key, url, recipe);
             if let Some(image) = self.images.get(&key) {
                 cover.image = Some(image.clone());
                 cover.missing = false;
-                if classics {
-                    let bd = format!("similar-bd:{}:{j}", game.object_id);
-                    // a quarter size, blurred by 16px / 4
-                    self.images.request(
-                        &bd,
-                        url,
-                        super::Recipe::CoverBlur {
-                            w: (card_w * 1.25 / 4.0).ceil() as u32,
-                            h: (card_h * 1.25 / 4.0).ceil() as u32,
-                            sigma: 4.0,
-                        },
-                    );
-                    cover.backdrop = self.images.get(&bd).cloned();
-                }
                 break;
             }
             if !self.images.settled(&key) {

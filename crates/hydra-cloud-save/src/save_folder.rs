@@ -8,9 +8,9 @@
 
 use std::path::Path;
 
-use crate::cloud_save::manifest::{get_save_rules_for_game, GetSaveRulesForGameInput};
-use crate::cloud_save::path_resolution::{resolve_save_rules, ResolveSaveRulesInput};
-use crate::cloud_save::save_scanner::{scan_resolved_save_rules, ScannedCloudSaveRule};
+use crate::cloud_save::manifest::{GetSaveRulesForGameInput, get_save_rules_for_game};
+use crate::cloud_save::path_resolution::{ResolveSaveRulesInput, resolve_save_rules};
+use crate::cloud_save::save_scanner::{ScannedCloudSaveRule, scan_resolved_save_rules};
 use crate::context;
 use crate::ctx::Ctx;
 use crate::error::Result;
@@ -37,7 +37,6 @@ fn scan(ctx: &Ctx, game: &GameId) -> Result<Vec<ScannedCloudSaveRule>> {
         remote_id: None,
         user_data_path: ctx.user_data.to_string_lossy().into_owned(),
         source_url: None,
-        recompilation_rules: None,
     }))?;
     let resolved = resolve_save_rules(ResolveSaveRulesInput {
         shop: game.shop.clone(),

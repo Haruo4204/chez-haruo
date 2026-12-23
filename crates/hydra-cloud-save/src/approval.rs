@@ -11,7 +11,7 @@ use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
 use crate::details::unconfigured_custom_path_candidates;
-use crate::error::{fail, Result};
+use crate::error::{Result, fail};
 use crate::merge::Direction;
 use crate::model::{ApprovalFile, CustomPathApproval, GameId, SyncResult, SyncTrigger};
 use crate::sync;
@@ -96,7 +96,6 @@ fn create(
         clear();
         return Ok(None);
     };
-    // An emulator game's single save file is a file.
     let stored_kind = stored
         .ready
         .iter()
@@ -109,14 +108,7 @@ fn create(
                 .find(|b| b.raw_path == raw_path)
                 .and_then(|b| b.kind.clone())
         });
-    let relative_paths: Vec<&str> = files.iter().map(|f| f.relative_path.as_str()).collect();
-    let kind = custom_path::infer_kind(
-        &raw_path,
-        &relative_paths,
-        &game.shop,
-        crate::ctx::game_str(context.game.as_ref(), "platform"),
-        stored_kind.as_deref(),
-    );
+    let kind = custom_path::infer_kind(stored_kind.as_deref());
     let suggested = custom_path::decode(&raw_path, &custom_context)
         .ok()
         .map(|c| c.path);
@@ -238,14 +230,7 @@ pub fn create_rebind(
         .as_ref()
         .and_then(|b| b.kind.clone())
         .or_else(|| unresolved.as_ref().and_then(|b| b.kind.clone()));
-    let relative_paths: Vec<&str> = files.iter().map(|f| f.relative_path.as_str()).collect();
-    let kind = custom_path::infer_kind(
-        raw_path,
-        &relative_paths,
-        &game.shop,
-        crate::ctx::game_str(context.game.as_ref(), "platform"),
-        stored_kind.as_deref(),
-    );
+    let kind = custom_path::infer_kind(stored_kind.as_deref());
     if ready.is_none() && unresolved.is_none() && files.is_empty() {
         return fail("cloud_save_custom_path_not_registered");
     }

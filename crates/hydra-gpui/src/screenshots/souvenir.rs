@@ -189,41 +189,6 @@ fn is_blank_image(image: &DynamicImage) -> bool {
     hydra_capture::frame::is_blank_sample(&bgra)
 }
 
-/// An emulator's own screenshot as the souvenir. `Err("blank")`: the
-/// screenshot is blank.
-pub fn import_game_screenshot(
-    source_path: &Path,
-    game_title: &str,
-    achievement_display_name: &str,
-    game_id: &str,
-    achievement_id: &str,
-) -> Result<PathBuf, String> {
-    let image = image::open(source_path).map_err(|_| {
-        format!(
-            "Could not read emulator screenshot at {}",
-            source_path.display()
-        )
-    })?;
-    if image.width() == 0 || image.height() == 0 {
-        return Err(format!(
-            "Could not read emulator screenshot at {}",
-            source_path.display()
-        ));
-    }
-    if is_blank_image(&image) {
-        return Err("blank".into());
-    }
-    let path = paths::achievement_screenshot_path(
-        &achievement_screenshots_directory(),
-        game_title,
-        achievement_display_name,
-        game_id,
-        achievement_id,
-    );
-    write_jpeg(&path, &resize_to_fit(image.into_rgb8()))?;
-    Ok(path)
-}
-
 /// Delete the file, then its folder if empty.
 pub fn delete_game_screenshot(
     game_title: &str,

@@ -1295,9 +1295,8 @@ impl LeaderboardsPage {
         crate::friends_window::open(true, cx);
     }
 
-    /// Whether the game has something to launch (an executable, or a
-    /// classic's disc) and is not running, read from the library once per
-    /// game.
+    /// Whether the game has an executable to launch and is not running, read
+    /// from the library once per game.
     pub(super) fn can_play(&mut self, shop: &str, object_id: &str, cx: &gpui::App) -> bool {
         let key = hydra_db::keys::game(shop, object_id);
         let known = self
@@ -1313,11 +1312,7 @@ impl LeaderboardsPage {
                     .get("executablePath")
                     .and_then(Value::as_str)
                     .is_some_and(|path| !path.is_empty());
-                let discs = game
-                    .get("discs")
-                    .and_then(Value::as_array)
-                    .is_some_and(|discs| !discs.is_empty());
-                !deleted && (executable || (shop == "launchbox" && discs))
+                !deleted && executable
             })
         });
         let running = crate::services::games::is_running(&lb::game_key(shop, object_id), cx);

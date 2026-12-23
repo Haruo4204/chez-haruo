@@ -155,12 +155,6 @@ pub trait Events: Send + Sync + 'static {
     }
     /// Wakes the grouped souvenir worker, after the merge queued a souvenir.
     fn souvenir_queued(&self) {}
-    /// What an emulator's own trophy files unlocked for this game record
-    /// (RPCS3's TROPUSR.DAT; failures are logged and give none). Blocking,
-    /// on the watcher's threads.
-    fn emulator_trophy_unlocks(&self, _game: &Value) -> Vec<StoredUnlock> {
-        Vec::new()
-    }
 }
 
 /// How a merge treats its unlocks.
@@ -1030,31 +1024,6 @@ impl Watcher {
         result
     }
 
-    /// The emulator trophy unlocks of a game (its stored record).
-    fn emulator_trophies(&self, game: &Game) -> Vec<StoredUnlock> {
-        match self.db.get_in::<Value>(keys::GAMES, &game.key()) {
-            Some(record) => self.events.emulator_trophy_unlocks(&record),
-            None => Vec::new(),
-        }
-    }
-
-    /// Merges the unlocks an emulator's trophy files have (the sessions'
-    /// trophy watchers): how many were new. Blocking.
-    pub fn merge_unlocks(
-        &self,
-        shop: &str,
-        object_id: &str,
-        achievements: Vec<StoredUnlock>,
-        publish: bool,
-        options: MergeOptions,
-    ) -> Result<usize, ApiError> {
-        let Some(game) = self.game(shop, object_id) else {
-            return Ok(0);
-        };
-        let generation = self.memory.reset_generation(shop, object_id);
-        self.merge_with(&game, achievements, publish, generation, options)
-    }
-
     /// Merges unlocks into memory: returns how many were new.
     fn merge(
         &self,
@@ -1333,8 +1302,7 @@ impl Watcher {
         };
         let generation = self.memory.reset_generation(&game.shop, &game.object_id);
         let files = self.files_of(&game, None, None);
-        let mut unlocks = parse_all(&files);
-        unlocks.extend(self.emulator_trophies(&game));
+        let unlocks = parse_all(&files);
         let new = match self.merge(&game, unlocks, false, generation) {
             Ok(n) => n,
             Err(error) => {
@@ -1401,7 +1369,6 @@ impl Watcher {
                     .map(|u| StoredUnlock::new(u.name, u.unlock_time)),
             );
         }
-        unlocks.extend(self.emulator_trophies(game));
         if unlocks.is_empty() {
             return (0, false);
         }
@@ -1666,7 +1633,7 @@ impl Watcher {
 
     /// Sends due records one at a time.
     fn sync_run(&self) {
-        // a Big Picture test run keeps the queue for the next normal run
+        // a test run keeps the queue for the next normal run
         if crate::test_mode::skip("achievement sync (PUT /profile/games/achievements)") {
             return;
         }

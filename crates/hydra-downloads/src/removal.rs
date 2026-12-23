@@ -132,7 +132,7 @@ fn is_within(path: &str, folder: &Path) -> bool {
 }
 
 /// A recursive remove for a folder, which also removes a download that is a
-/// single file (an archive never extracted, a ROM) or a link.
+/// single file (an archive never extracted) or a link.
 fn remove(path: &Path, directory: bool) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
@@ -186,8 +186,6 @@ fn is_removable(download: &Map<String, Value>, folder: &Path) -> bool {
 
 /// Removes a Hydra download's files (Epic installs are a TODO).
 pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Result<(), String> {
-    // a PS4 PKG extraction of these files stops first
-    crate::ps4_pkg::cancel(id);
     let Some(download) = db.get_in::<Map<String, Value>>(keys::DOWNLOADS, id) else {
         return Ok(());
     };
@@ -233,34 +231,6 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
         if removed {
             game.insert("executablePath".into(), Value::Null);
             game.insert("installedSizeInBytes".into(), Value::Null);
-        }
-        if let (Some(folder), Some(discs)) = (
-            &folder,
-            game.get("discs").and_then(Value::as_array).cloned(),
-        ) {
-            let remaining: Vec<Value> = discs
-                .iter()
-                .filter(|d| {
-                    !d.get("path")
-                        .and_then(Value::as_str)
-                        .is_some_and(|p| is_within(p, folder))
-                })
-                .cloned()
-                .collect();
-            if remaining.len() != discs.len() {
-                let selected = game
-                    .get("selectedDiscPath")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                let keeps = remaining
-                    .iter()
-                    .any(|d| d.get("path").and_then(Value::as_str) == selected.as_deref());
-                game.insert("discs".into(), Value::Array(remaining));
-                if !keeps {
-                    game.insert("selectedDiscPath".into(), Value::Null);
-                }
-                // TODO(classics): refresh the RetroArch library stats
-            }
         }
     });
     Ok(())

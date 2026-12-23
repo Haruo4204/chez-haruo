@@ -20,13 +20,13 @@ use gpui::{
     Bounds, Context, CursorStyle, FontWeight, InteractiveElement, IntoElement, MotionDurationExt,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, RenderImage,
     ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, Transformation, Window,
-    canvas, div, img, millis, prelude::*, px, radians, svg,
+    canvas, div, millis, prelude::*, px, radians, svg,
 };
-use hydra_core::library::{Category, Presentation, SortBy};
+use hydra_core::library::{Presentation, SortBy};
 use hydra_media::images::Loader;
 
 use crate::Args;
-use crate::assets::{self, icon};
+use crate::assets::icon;
 use crate::card::{CardArt, CardCtx, card};
 use crate::components::menu_surface::{self, Lead, Row, Trail};
 use crate::data::{self, ArtMode, CardInfo, PageFilters, Shared, ViewMode};
@@ -58,11 +58,10 @@ const CARDS_AFTER_MS: u64 = 170;
 
 /// The preferences `data::card_info` reads (with the language): a change
 /// drops the cached card infos.
-const BADGE_PREFS: [&str; 6] = [
+const BADGE_PREFS: [&str; 5] = [
     "hideLibraryGameBadges",
     "hideSteamLibraryBadges",
     "hideEpicLibraryBadges",
-    "hideLibraryClassicsBadges",
     "hideLibraryReadySizeBadges",
     "hideLibraryAchievementProgress",
 ];
@@ -204,7 +203,6 @@ pub struct LibraryPage {
     thumbs: HashMap<String, Arc<RenderImage>>,
     thumb_order: VecDeque<String>,
     variant_failed: HashSet<String>,
-    emulators: Vec<Option<Arc<RenderImage>>>,
     grads: Rc<RefCell<GradientCache>>,
     installed_label: SharedString,
 
@@ -236,24 +234,16 @@ pub struct LibraryPage {
     /// The toolbar menus' keyboard (`library/menu_keys.rs`).
     menu_nav: menu_keys::MenuNav,
     thumb_drag: Option<(f32, f32)>,
-    categories: [Tween; 3],
 
     last_grid: Option<Grid>,
     covers_logged: bool,
     auto: Option<AutoScroll>,
     /// A toolbar or menu transition wants another frame.
     needs_frame: bool,
-    /// A classics scan is running.
-    importing_classics: bool,
-    /// the importing state's spinner clock
-    spin_started: Instant,
     /// The loading skeleton's shimmer clock.
     skeleton_started: Instant,
     /// The cards' bars easing their widths.
     bars: crate::card::BarTweens,
-    /// The classics onboarding modal: once per visit of the classics category
-    classics_onboarding: crate::components::classics_onboarding::Slot,
-    _scan_sub: Option<gpui::Subscription>,
 }
 
 struct AutoScroll {
@@ -288,24 +278,8 @@ impl LibraryPage {
             }
         })
         .detach();
-        let scale = window.scale_factor();
-        let emulators = assets::EMULATORS
-            .iter()
-            .map(|bytes| images::embedded_png(bytes, (15.0 * scale).ceil() as u32))
-            .collect();
-        let category = filters.category;
-        let cat = |c: Category| Tween::new(if category == c { 1.0 } else { 0.0 }, 150.0, ease);
+        let _scale = window.scale_factor();
         let installed_label = shared.tr("library.installed");
-        // only the scan's start and end matter here, not its progress ticks
-        let scan_sub = crate::services::classics_scan::slot(false, cx).map(|scan| {
-            cx.observe(&scan, |page: &mut LibraryPage, _, cx| {
-                let importing = crate::services::classics_scan::is_importing(cx);
-                if importing != page.importing_classics {
-                    page.importing_classics = importing;
-                    cx.notify();
-                }
-            })
-        });
         LibraryPage {
             shared,
             auto: args.auto_scroll.then(|| AutoScroll {
@@ -346,7 +320,6 @@ impl LibraryPage {
             thumbs: HashMap::new(),
             thumb_order: VecDeque::new(),
             variant_failed: HashSet::new(),
-            emulators,
             grads: Rc::new(RefCell::new(GradientCache::default())),
             installed_label,
             scroll: SmoothScroll::default(),
@@ -370,20 +343,11 @@ impl LibraryPage {
             chevron: Tween::new(0.0, 150.0, ease),
             menu_nav: menu_keys::MenuNav::new(cx),
             thumb_drag: None,
-            categories: [
-                cat(Category::All),
-                cat(Category::Pc),
-                cat(Category::Classics),
-            ],
             last_grid: None,
             covers_logged: false,
             needs_frame: false,
-            importing_classics: crate::services::classics_scan::is_importing(cx),
-            spin_started: Instant::now(),
             skeleton_started: Instant::now(),
             bars: Default::default(),
-            classics_onboarding: Default::default(),
-            _scan_sub: scan_sub,
         }
     }
 
@@ -481,12 +445,7 @@ impl LibraryPage {
             && !favorites_empty
             && !collection_empty
             && !hidden_pending;
-        // the classics import shows over the no-games and no-results states
-        let classics_importing =
-            self.filters.category == Category::Classics && self.importing_classics && no_filtered;
-        if classics_importing && !favorites_empty && !collection_empty {
-            "classics-importing"
-        } else if !has_games && !loading {
+        if !has_games && !loading {
             "no-games"
         } else if favorites_empty {
             "favorites"
@@ -500,14 +459,6 @@ impl LibraryPage {
             "hidden-loading"
         } else if has_games && hidden_selected && self.hidden_failed {
             "hidden-failed"
-        } else if no_results
-            && self.filters.category == Category::Classics
-            && !self
-                .groups
-                .iter()
-                .any(|group| group.game.shop() == "launchbox")
-        {
-            "no-classics"
         } else if no_results {
             "no-results"
         } else {
@@ -528,9 +479,7 @@ impl LibraryPage {
         self.thumb_order.clear();
         self.hovered = None;
         self.mouse = None;
-        // leaving the library resets the classics onboarding; a drag still
-        // running is dropped with its preview
-        self.classics_onboarding.reset();
+        // a drag still running is dropped with its preview
         if self.dragging() {
             self.drop_drag_state();
             self.apply_filters(false);
@@ -697,9 +646,8 @@ impl LibraryPage {
         // (a drag's live reorder applies them on every move)
         if !self.dragging() {
             eprintln!(
-                "library: {} cards ({:?}, sort {}, query {:?}) in {:.1} ms",
+                "library: {} cards (sort {}, query {:?}) in {:.1} ms",
                 self.shown.len(),
-                self.filters.category,
                 self.filters.sort_by.as_str(),
                 self.filters.query,
                 started.elapsed().as_secs_f64() * 1000.0
@@ -855,23 +803,6 @@ impl LibraryPage {
         }
     }
 
-    fn set_category(&mut self, category: Category, now: Instant) {
-        self.filters.category = category;
-        if !category.shows_platforms() {
-            self.filters.platforms.clear();
-        }
-        if !category.shows_sources() {
-            self.filters.sources.clear();
-        }
-        for (i, c) in [Category::All, Category::Pc, Category::Classics]
-            .iter()
-            .enumerate()
-        {
-            self.categories[i].set(if *c == category { 1.0 } else { 0.0 }, now);
-        }
-        self.filters_changed(true, true);
-    }
-
     /// Decode the art of the rows on screen (plus overscan) and evict the rest.
     fn load_visible(&mut self, grid: &Grid, offset: f32, scale: f32) -> (usize, usize) {
         let first_row = ((offset - 4.0) / grid.row_step).floor() as i64;
@@ -928,8 +859,8 @@ impl LibraryPage {
                 wanted.insert(plan.load_url.clone());
                 // an animated cover holds its first frame (the still) and
                 // plays while hovered, or always with autoplayAnimatedArtwork
-                // (the large card's hero too, unless it is a classic's
-                // blurred art); its frames load only then.
+                // (the large card's hero too, unless it is a framed
+                // icon); its frames load only then.
                 // Never on software rendering (every frame drawn on the CPU).
                 if plan.animated
                     && !crate::theme::software_rendering()
@@ -950,7 +881,7 @@ impl LibraryPage {
                 }
                 let recipe = if large {
                     Recipe::Hero {
-                        classics: plan.mode == ArtMode::Classics,
+                        framed: plan.mode == ArtMode::Framed,
                         w: w_px,
                         h: h_px,
                         scale,
@@ -1081,108 +1012,6 @@ impl LibraryPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let tr = |k: &str| self.shared.tr(k);
-        let category = self.filters.category;
-        let option = |i: usize,
-                      id: &'static str,
-                      glyph: &'static str,
-                      label: SharedString,
-                      c: Category,
-                      t: f32,
-                      cx: &mut Context<Self>| {
-            let fg_active = hex(theme::MUTED);
-            let fg = theme::mix(hex(theme::SUBTLE), fg_active, t);
-            let group: SharedString = id.into();
-            div()
-                .id(id)
-                .group(group.clone())
-                .h_full()
-                .px(px(12.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(theme::mix(white(0.0), theme::border(), t))
-                .bg(theme::with_alpha(crate::palette::selected(), t))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let now = Instant::now();
-                    if this.filters.category != c {
-                        this.set_category(c, now);
-                        cx.notify();
-                    }
-                }))
-                .child(
-                    svg()
-                        .path(icon(glyph))
-                        .size(px(14.))
-                        .flex_none()
-                        .text_color(fg)
-                        .transitions(|t| t.text_color(millis(150).with_easing(ease)))
-                        .group_hover(group.clone(), move |s| s.text_color(fg_active)),
-                )
-                .child(
-                    div()
-                        .text_size(px(theme::HINT_SIZE))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(fg)
-                        .transitions(|t| t.text_color(millis(150).with_easing(ease)))
-                        .group_hover(group, move |s| s.text_color(fg_active))
-                        .whitespace_nowrap()
-                        .child(label),
-                )
-                .map(|d| {
-                    let _ = i;
-                    // the category buttons: Tab, Enter / Space, the ring
-                    crate::components::focus::keyboard_button(d)
-                })
-        };
-        let t = [
-            self.categories[0].value(now),
-            self.categories[1].value(now),
-            self.categories[2].value(now),
-        ];
-        if self.categories.iter().any(|c| c.running(now)) {
-            self.needs_frame = true;
-        }
-        let category_filter = div()
-            .h(px(40.))
-            .p(px(2.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(white(0.06))
-            .bg(hex(theme::DARK_BACKGROUND))
-            .flex()
-            .gap(px(2.))
-            .child(option(
-                0,
-                "cat-all",
-                "stack-14",
-                tr("library.category_all"),
-                Category::All,
-                t[0],
-                cx,
-            ))
-            .child(option(
-                1,
-                "cat-pc",
-                "device-desktop-14",
-                tr("library.category_pc"),
-                Category::Pc,
-                t[1],
-                cx,
-            ))
-            .child(option(
-                2,
-                "cat-classics",
-                "gamepad-2",
-                tr("library.category_classics"),
-                Category::Classics,
-                t[2],
-                cx,
-            ));
-        let _ = category;
-
         let menu_open = self.menu == Some(Menu::Display);
         let trigger = |id: &'static str,
                        glyph: &'static str,
@@ -1470,9 +1299,7 @@ impl LibraryPage {
                     .min_w_0()
                     .overflow_hidden()
                     .gap(px(8.))
-                    .when(show_controls, |d| {
-                        d.child(category_filter).child(filters_trigger)
-                    })
+                    .when(show_controls, |d| d.child(filters_trigger))
                     // the hours of the games shown
                     .when(played > 0.0 && width > 900.0, |d| {
                         d.child(
@@ -1673,7 +1500,6 @@ impl LibraryPage {
             self.menu_nav.entries = entries;
             self.menu_nav.disabled = disabled;
             self.menu_nav.collections_range = 0..0;
-            self.menu_nav.platforms_range = 0..0;
         }
         let body = menu_surface::surface("display-menu", t, closing, origin)
             .absolute()
@@ -2005,28 +1831,12 @@ impl Render for LibraryPage {
                 .collect::<Vec<_>>()
         });
         let kind = self.empty_state();
-        // the classics icon spins: one turn a second
-        let spin = (kind == "classics-importing").then(|| {
-            window.request_animation_frame();
-            shell::animating();
-            self.spin_started.elapsed().as_secs_f32().fract() * std::f32::consts::TAU
-        });
         let empty = (!kind.is_empty()).then(|| {
             let (glyph, title, description) = match kind {
-                "classics-importing" => (
-                    "sync-24",
-                    "library.importing_classics_title",
-                    "library.importing_classics_description",
-                ),
                 "no-games" => (
                     "telescope-24",
                     "library.no_games_title",
                     "library.no_games_description",
-                ),
-                "no-classics" => (
-                    "gamepad-2",
-                    "library.no_classics_title",
-                    "library.no_classics_description",
                 ),
                 "favorites" => (
                     "heart-24",
@@ -2082,12 +1892,7 @@ impl Render for LibraryPage {
                                 svg()
                                     .path(icon(glyph))
                                     .size(px(24.))
-                                    .text_color(hex(theme::MUTED))
-                                    .when_some(spin, |s, angle| {
-                                        s.with_transformation(Transformation::rotate(radians(
-                                            angle,
-                                        )))
-                                    }),
+                                    .text_color(hex(theme::MUTED)),
                             ),
                     )
                 })
@@ -2126,14 +1931,6 @@ impl Render for LibraryPage {
 
         let menu = self.display_menu(now, cx).map(|m| m.into_any_element());
         let filters_menu = self.filters_menu(now, window, cx);
-        self.classics_onboarding.trigger(
-            hydra_core::config::ONLINE_SERVICES && self.filters.category == Category::Classics,
-        );
-        let classics_onboarding =
-            self.classics_onboarding
-                .render("library-classics-onboarding", window, cx, |page| {
-                    &mut page.classics_onboarding
-                });
         // HYDRA_DEV_LIBRARY_* (drag.rs)
         self.dev_hooks(window, cx);
         if std::mem::take(&mut self.needs_frame) {
@@ -2341,7 +2138,6 @@ impl Render for LibraryPage {
             .children(scrollbar)
             .children(menu)
             .children(filters_menu)
-            .children(classics_onboarding)
             .children(overlay)
     }
 }
@@ -2420,21 +2216,13 @@ impl LibraryPage {
             .grads
             .borrow_mut()
             .sheen(sheen_w, sheen_h, 0.5 + 0.5 * sheen_t);
-        let emulator = (info.emulator > 0)
-            .then(|| {
-                self.emulators
-                    .get(info.emulator as usize - 1)
-                    .cloned()
-                    .flatten()
-            })
-            .flatten();
         let art = self.covers.get(&plan.load_url);
         // the animated cover's frame while it plays (from its first frame
         // each time it starts: the animation is dropped when the hover ends;
         // anim_image wakes the page per frame)
         let playing = (plan.animated
             && !crate::theme::software_rendering()
-            && plan.mode != ArtMode::Classics
+            && plan.mode != ArtMode::Framed
             && (self.autoplay_animated || (fx.hover && self.hovered == Some(index))))
         .then(|| self.covers.get(&format!("anim:{}", plan.load_url)))
         .flatten()
@@ -2466,9 +2254,7 @@ impl LibraryPage {
                 },
                 &CardCtx {
                     bars: &self.bars,
-                    grads: &self.grads,
                     sheen: large_sheen,
-                    emulator,
                     installed_label: &self.installed_label,
                     scale_factor: scale,
                     native_backdrop: self.args.native_backdrop,
@@ -2498,9 +2284,7 @@ impl LibraryPage {
                 },
                 &CardCtx {
                     bars: &self.bars,
-                    grads: &self.grads,
                     sheen,
-                    emulator,
                     installed_label: &self.installed_label,
                     scale_factor: scale,
                     native_backdrop: self.args.native_backdrop,
@@ -2531,7 +2315,8 @@ impl LibraryPage {
 
     fn store_filters(&self) {
         let f = &self.filters;
-        crate::app::storage_set("library-category", f.category.as_str());
+        // (an old "steam_library" category reads as its source once)
+        crate::app::storage_remove("library-category");
         match &f.collection {
             Some(id) => crate::app::storage_set("library-collection", id),
             None => crate::app::storage_remove("library-collection"),
@@ -2541,16 +2326,12 @@ impl LibraryPage {
             &serde_json::to_string(&f.sources).unwrap_or_default(),
         );
         crate::app::storage_set(
-            "library-platforms",
-            &serde_json::to_string(&f.platforms).unwrap_or_default(),
-        );
-        crate::app::storage_set(
             "library-installed-only",
             if f.installed_only { "true" } else { "false" },
         );
     }
 
-    /// Filters are active: a collection, a library or console shown in the
+    /// Filters are active: a collection, a library shown in the
     /// menu, or installed only (the trigger's dot and the menu's Clear
     /// filters).
     fn filters_active(&self) -> bool {
@@ -2558,19 +2339,16 @@ impl LibraryPage {
         if f.collection.is_some() || f.installed_only {
             return true;
         }
-        // (the library scans only when a library or console is chosen)
-        let sources = !f.sources.is_empty() && f.category.shows_sources() && {
+        // (the library scans only when a library is chosen)
+        let sources = !f.sources.is_empty() && {
             let (available, has_imported) = data::available_sources(&self.groups);
             has_imported && f.sources.iter().any(|s| available.contains(&s.as_str()))
         };
         sources
-            || (!f.platforms.is_empty()
-                && f.category.shows_platforms()
-                && !data::platform_options(&self.groups).is_empty())
     }
 
     /// The Filters menu in the toolbar: collections, libraries (Steam/Epic
-    /// imports), consoles, installed only, clear filters.
+    /// imports), installed only, clear filters.
     fn filters_menu(
         &mut self,
         now: Instant,
@@ -2595,9 +2373,7 @@ impl LibraryPage {
             .map(|c| c.read(cx).items.clone())
             .unwrap_or_default();
         let (available, has_imported) = data::available_sources(&self.groups);
-        let platform_options = data::platform_options(&self.groups);
-        let show_sources = f.category.shows_sources() && has_imported;
-        let show_platforms = f.category.shows_platforms() && !platform_options.is_empty();
+        let show_sources = has_imported;
         let effective_sources: Vec<String> = f
             .sources
             .iter()
@@ -2816,48 +2592,6 @@ impl LibraryPage {
                 })
                 .collect::<Vec<_>>()
         });
-        let platforms_start = entries.len();
-        let platforms = show_platforms.then(|| {
-            let rows: Vec<gpui::AnyElement> = platform_options
-                .iter()
-                .map(|p| {
-                    let platform = p.clone();
-                    let i = entries.len();
-                    entries.push((
-                        p.clone().into(),
-                        menu_keys::MenuAction::Platform(platform.clone()),
-                    ));
-                    item(
-                        i,
-                        SharedString::from(format!("platform-{p}")),
-                        None,
-                        p.clone().into(),
-                        None,
-                        Some(f.platforms.contains(p)),
-                        false,
-                    )
-                    .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(i, *h, cx)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let action = menu_keys::MenuAction::Platform(platform.clone());
-                        this.run_menu_action(action, window, cx)
-                    }))
-                    .into_any_element()
-                })
-                .collect();
-            menu_surface::scroll_list(
-                "platforms-scroll",
-                div()
-                    .id("platforms-list")
-                    .max_h(px(6. * menu_surface::ROW_HEIGHT))
-                    .flex()
-                    .flex_col()
-                    .children(rows),
-                Some(&self.menu_nav.platforms),
-                window,
-                cx,
-            )
-        });
-        let platforms_range = platforms_start..entries.len();
         // the Show installed only switch
         let installed = f.installed_only;
         let switch_at = entries.len();
@@ -2943,7 +2677,6 @@ impl LibraryPage {
             self.menu_nav.entries = entries;
             self.menu_nav.disabled.clear();
             self.menu_nav.collections_range = collections_range;
-            self.menu_nav.platforms_range = platforms_range;
         }
         let body = menu_surface::surface("filters-menu", t, closing, origin)
             .absolute()
@@ -2989,11 +2722,6 @@ impl LibraryPage {
                 d.child(separator())
                     .child(label(tr("sidebar.libraries_label")))
                     .children(rows)
-            })
-            .when_some(platforms, |d, list| {
-                d.child(separator())
-                    .child(label(tr("sidebar.consoles_label")))
-                    .child(list)
             })
             .child(separator())
             .child(switch)

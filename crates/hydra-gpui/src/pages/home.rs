@@ -26,16 +26,6 @@ use crate::pages::home_data;
 use crate::theme::{self, Tween, black, ease, hex};
 use crate::{gifs, shell, ui_thread};
 
-/// `GET /catalogue/featured?language=` (public): Big Picture's hero, with a
-/// fixed "en". The main window shows the Recap banner in its place.
-pub fn fetch_featured(api: &HydraApi, language: &str) -> Result<Value, ApiError> {
-    api.get(
-        "/catalogue/featured",
-        &[("language", language.to_string())],
-        Options::public(),
-    )
-}
-
 /// `GET /catalogue/{category}?take=&skip=0` (public), with the user's download
 /// sources of each game. The main window takes 12, Big Picture's home rows 24
 /// (12 for the hard platinums).

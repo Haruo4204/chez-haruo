@@ -68,7 +68,7 @@ pub fn can_discard(d: &Download) -> bool {
     is_completed_like(d)
 }
 
-/// Where Big Picture's downloads page shows a record.
+/// Where the downloads page shows a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
     Hero,
@@ -122,9 +122,9 @@ pub fn renderer_bucket(
     }
 }
 
-/// The ids of each area of Big Picture's downloads page.
+/// The ids of each area of the downloads page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BigPictureView {
+pub struct AreaView {
     pub hero_id: Option<String>,
     pub queue_ids: Vec<String>,
     pub paused_ids: Vec<String>,
@@ -134,7 +134,7 @@ pub struct BigPictureView {
 /// The active download is the hero; with none, the first queued one (else
 /// the first paused one) takes its place and leaves its list. Queued and
 /// paused follow the saved order, the rest by timestamp.
-pub fn big_picture_view(downloads: &[Download], layout: &Layout) -> BigPictureView {
+pub fn area_view(downloads: &[Download], layout: &Layout) -> AreaView {
     let visible: Vec<&Download> = downloads
         .iter()
         .filter(|d| placement(d) != Placement::Hidden)
@@ -151,7 +151,7 @@ pub fn big_picture_view(downloads: &[Download], layout: &Layout) -> BigPictureVi
     let paused_ids = merge_ids(&paused, &layout.paused_order);
 
     if let Some(active) = active {
-        return BigPictureView {
+        return AreaView {
             hero_id: Some(id(active)),
             queue_ids,
             paused_ids,
@@ -163,7 +163,7 @@ pub fn big_picture_view(downloads: &[Download], layout: &Layout) -> BigPictureVi
         Some(hero) => ids.into_iter().filter(|e| e != hero).collect(),
         None => ids,
     };
-    BigPictureView {
+    AreaView {
         queue_ids: without_hero(queue_ids),
         paused_ids: without_hero(paused_ids),
         hero_id,
@@ -377,6 +377,7 @@ pub fn all(db: &Db) -> Vec<Download> {
             Value::Object(map) => Some(map),
             _ => None,
         })
+        .filter(|download| !hydra_core::library::is_unsupported(&id(download)))
         .collect()
 }
 

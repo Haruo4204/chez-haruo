@@ -84,7 +84,7 @@ fn local_notifications() -> Vec<Value> {
 
 fn time_label(n: &Value) -> String {
     let created = hydra_core::library::parse_iso_millis(&text(n, "createdAt")).unwrap_or(0);
-    hydra_i18n::date::format_distance(app::i18n().language(), created, app::now_ms(), false)
+    hydra_i18n::date::format_distance(created, app::now_ms(), false)
 }
 
 impl NotificationsPage {
@@ -787,9 +787,6 @@ impl NotificationsPage {
                     Some(image) if badge => d.child(img(image).size(px(32.))),
                     // image-fit: cover, the 8px corners on the image itself
                     Some(image) => d.child(crate::components::cover::cover_rounded(image, 8.)),
-                    None if glyph == "ra" => d.child(
-                        img(SharedString::from("icons/retroachievements.png")).size(px(32.)),
-                    ),
                     None => {
                         let file = match glyph {
                             "download" => "download-24",

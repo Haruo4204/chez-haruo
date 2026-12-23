@@ -27,7 +27,7 @@ const SVG_MAX_PX: u32 = 512;
 #[derive(Clone, Copy, Debug)]
 pub enum Recipe {
     /// A library card: the art in a `w`x`h` device-pixel box (with room for
-    /// the 1.02 hover scale) plus the badge frost and the classics backdrop.
+    /// the 1.02 hover scale) plus the badge frost and the framed icon's backdrop.
     Card {
         mode: ArtMode,
         w: u32,
@@ -43,10 +43,10 @@ pub enum Recipe {
     /// icon). Ask for it under `wide:` + the url, apart from the square.
     Width { px: u32 },
     /// The large card's hero, `w`x`h` device px (with room for the 1.01
-    /// hover scale): the cover plus its frost; classics: the art contained
+    /// hover scale): the cover plus its frost; framed: the icon contained
     /// in 60% x 80% over the blurred backdrop.
     Hero {
-        classics: bool,
+        framed: bool,
         w: u32,
         h: u32,
         scale: f32,
@@ -101,11 +101,11 @@ pub struct Art {
     pub image: Arc<RenderImage>,
     /// `backdrop-filter: blur(8px)` stand-in: the art blurred at quarter size.
     pub frost: Option<Arc<RenderImage>>,
-    /// Classics: `filter: blur(16px) saturate(1.1)` of the art.
+    /// Framed: `filter: blur(16px) saturate(1.1)` of the art.
     pub backdrop: Option<Arc<RenderImage>>,
     /// Decoded width in device pixels (to re-decode when cards grow).
     pub px_w: u32,
-    /// The art's own aspect ratio (w / h), for contain/classics framing.
+    /// The art's own aspect ratio (w / h), for contain/framed art.
     pub aspect: f32,
     /// Logos: how far the shadow image reaches past the logo, in device px.
     pub pad: f32,
@@ -193,10 +193,6 @@ impl ImageCache {
 
     pub fn get(&self, key: &str) -> Option<&Art> {
         self.entries.get(key)
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
     }
 
     pub fn is_failed(&self, key: &str) -> bool {
@@ -453,12 +449,12 @@ fn make_art(img: DynamicImage, recipe: Recipe) -> Art {
             }
         }
         Recipe::Hero {
-            classics,
+            framed,
             w,
             h,
             scale,
         } => {
-            if classics {
+            if framed {
                 // max-width 60%, max-height 80%, contain
                 let art = fit_inside(&img, (w as f32 * 0.6) as u32, (h as f32 * 0.8) as u32);
                 // blur(18px) saturate(1.1), scale(1.2), opacity .6 over $background
@@ -561,7 +557,7 @@ fn make_art(img: DynamicImage, recipe: Recipe) -> Art {
                     anim: None,
                 }
             }
-            ArtMode::Classics => {
+            ArtMode::Framed => {
                 // max-width/height 80% (contain), plus the blurred backdrop
                 // (object-fit: cover, scale 1.25, blur 16px, saturate 1.1).
                 let art = fit_inside(&img, (w as f32 * 0.8) as u32, (h as f32 * 0.8) as u32);
@@ -605,7 +601,7 @@ pub fn thumbhash_image(hash: &str) -> Option<Arc<RenderImage>> {
     Some(render_image(img))
 }
 
-/// A PNG embedded in the binary (the emulator icons).
+/// A PNG embedded in the binary (the Decky icon).
 pub fn embedded_png(bytes: &[u8], px: u32) -> Option<Arc<RenderImage>> {
     let img = image::load_from_memory(bytes).ok()?;
     let img = if img.width() > px {
@@ -639,12 +635,6 @@ pub fn load_square(
         let out = img.resize_to_fill(device.max(1), device.max(1), FilterType::CatmullRom);
         let image = render_image(out.to_rgba8());
         crate::ui_thread::invoke(move |cx| done(image, cx));
-    });
-}
-
-pub fn warm(url: String) {
-    crate::app::loader().run(move |http| {
-        let _ = media::fetch(http, &url.into());
     });
 }
 

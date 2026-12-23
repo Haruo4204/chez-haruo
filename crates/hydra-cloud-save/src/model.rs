@@ -58,18 +58,6 @@ impl SnapshotVariant {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StateMetadata {
-    pub emulator_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub core_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host_platform: Option<String>,
-}
-
 /// A file's identity and its key.
 pub trait FileIdentity {
     fn variant_id(&self) -> &str;
@@ -82,8 +70,7 @@ pub trait FileIdentity {
     }
 }
 
-/// A borrowed file is its file (the disc identity checks take `&dyn
-/// FileIdentity` lists).
+/// A borrowed file is its file.
 impl<T: FileIdentity + ?Sized> FileIdentity for &T {
     fn variant_id(&self) -> &str {
         (**self).variant_id()
@@ -120,8 +107,6 @@ pub struct SnapshotFile {
     pub hash: String,
     pub size_bytes: u64,
     pub last_modified_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state_metadata: Option<StateMetadata>,
 }
 
 /// `RemoteSnapshotSummary`
@@ -210,8 +195,6 @@ pub struct AnchorEntry {
     pub relative_path: String,
     pub hash: String,
     pub size_bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state_metadata: Option<StateMetadata>,
 }
 
 impl From<&SnapshotFile> for AnchorEntry {
@@ -222,7 +205,6 @@ impl From<&SnapshotFile> for AnchorEntry {
             relative_path: file.relative_path.clone(),
             hash: file.hash.clone(),
             size_bytes: file.size_bytes,
-            state_metadata: file.state_metadata.clone(),
         }
     }
 }
@@ -533,9 +515,6 @@ pub struct FileDetails {
     pub comparisons: Vec<V2Comparison>,
     pub variants: Vec<V2Variant>,
     pub unresolved_remote_variant_count: u64,
-    /// Emulator games: the save destinations the user must confirm.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub emulator_destinations: Option<Vec<crate::emulator_destination::Destination>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

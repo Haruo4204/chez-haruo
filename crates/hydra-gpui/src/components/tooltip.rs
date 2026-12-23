@@ -123,17 +123,6 @@ pub fn entity(cx: &App) -> Option<Entity<Tooltips>> {
     cx.try_global::<TooltipGlobal>().map(|g| g.0.clone())
 }
 
-/// Show `text` next to `anchor` (window coordinates) for `owner`.
-pub fn show(
-    owner: SharedString,
-    text: SharedString,
-    anchor: Bounds<Pixels>,
-    place: Place,
-    cx: &mut App,
-) {
-    show_tip(owner, text, anchor, place, false, 0, cx);
-}
-
 fn show_tip(
     owner: SharedString,
     text: SharedString,

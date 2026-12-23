@@ -37,10 +37,6 @@ use serde_json::Value;
 
 pub use feed::{Feed, Source};
 pub use game_box::GameBox;
-/// Big Picture's cards refresh an expired picture through the same refresher.
-pub use hub::refresh_image;
-/// Big Picture's like chips call the main app's toggle.
-pub use hub::toggle_like;
 pub use hub::{Hub, hub, notify_my_game_screenshots_changed};
 pub use local_mock::open as open_mock_local;
 /// The danger zone's local side under HYDRA_SCREENSHOTS_MOCK.
@@ -49,16 +45,7 @@ pub mod mock_local {
         broadcast_now, count_files_for_game, delete_files_for_game, for_game,
     };
 }
-/// Big Picture's lightbox: the same update with its own toasts, the same
-/// delete, the same comment requests.
-pub use comments::{
-    request_comment_delete, request_comment_report, request_edit, request_post, request_vote,
-};
-pub use hub::{delete_screenshot, fetch_screenshot};
 pub use manage::entity as manage_entity;
-/// Big Picture's manage modal saves through the same update.
-pub use manage::update_screenshot;
-pub use manage::{UpdateDone, update_screenshot_with};
 pub use modal::{entity as modal_entity, open_modal};
 pub use review::is_mock_local;
 pub use viewer::{Entry, NavList, entity as viewer_entity, open_by_id, open_viewer};
@@ -157,8 +144,7 @@ pub fn format_date_time(ms: i64) -> String {
 
 /// How long ago, in the UI language ("5 minutes ago").
 pub fn format_distance(ms: i64) -> String {
-    let language = crate::app::i18n().language().to_string();
-    hydra_i18n::date::format_distance(&language, ms, crate::app::now_ms(), true)
+    hydra_i18n::date::format_distance(ms, crate::app::now_ms(), true)
 }
 
 /// Monotonic milliseconds for the feed ledger.

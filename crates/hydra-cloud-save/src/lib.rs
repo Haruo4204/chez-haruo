@@ -31,15 +31,6 @@ const BUILT_ERROR_CODES: &[&str] = &[
     "cloud_save_restore_final_hash_failed",
     "cloud_save_restore_skip_hash_task_failed",
     "cloud_save_restore_skip_hash_failed",
-    // eligibility.rs `disc_wrong_game_error_code`, sync.rs (a disc provider)
-    "cloud_save_rpcs3_save_wrong_game",
-    "cloud_save_shadps4_save_wrong_game",
-    "cloud_save_rpcs3_disc_missing",
-    "cloud_save_shadps4_disc_missing",
-    // shadps4.rs `disc_error_code`
-    "cloud_save_shadps4_disc_unverified",
-    "cloud_save_shadps4_disc_mismatch",
-    "cloud_save_shadps4_disc_stale_sku",
 ];
 
 // ---- the native engine
@@ -54,7 +45,6 @@ pub mod analyze;
 pub mod anchors;
 pub mod approval;
 pub mod automatic;
-pub mod catalogue_title_ids;
 pub mod context;
 pub mod contract;
 pub mod ctx;
@@ -63,9 +53,6 @@ pub mod custom_path_store;
 pub mod default_migration;
 pub mod details;
 pub mod eligibility;
-pub mod emulator;
-pub mod emulator_destination;
-pub mod emulator_disc_identity;
 pub mod environment;
 pub mod error;
 pub mod game_root;
@@ -73,21 +60,18 @@ pub mod launch;
 pub mod merge;
 pub mod model;
 pub mod paths;
-pub mod recompilation;
 pub mod remote;
 pub mod restore;
 pub mod restore_plan;
-pub mod rpcs3;
 pub mod save_files;
 pub mod save_folder;
-pub mod shadps4;
 pub mod snapshot;
 pub mod steam;
 pub mod sync;
 pub mod upload;
 pub mod util;
 
-pub use ctx::{init, Ctx, Event};
+pub use ctx::{Ctx, Event, init};
 pub use error::{Error, Result};
 
 // ---- pure presentation logic (what the UI shows)

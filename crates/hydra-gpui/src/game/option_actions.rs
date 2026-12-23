@@ -23,9 +23,6 @@ use crate::services::steam_shortcuts;
 use crate::theme::{self, hex};
 use crate::ui_thread;
 
-const RETRO_ACHIEVEMENTS_SETTINGS_URL: &str =
-    "https://retroachievements.org/settings#resettable-game-select";
-
 #[derive(Default)]
 struct State {
     shop: String,
@@ -205,7 +202,7 @@ fn steam_uninstall(cx: &mut App) {
 
 /// Asks Steam to uninstall the app (steam://uninstall/<appid>), then the
 /// success toast.
-pub(crate) fn request_steam_uninstall(app_id: &str, cx: &mut App) {
+pub(crate) fn request_steam_uninstall(app_id: &str, _cx: &mut App) {
     let app_id = app_id.to_string();
     let url = format!("steam://uninstall/{app_id}");
     ui_thread::spawn(
@@ -404,13 +401,10 @@ fn add_tracking_executable(shop: String, object_id: String) {
 }
 
 /// Resets a game's achievements, blocking (a worker): the pending souvenirs
-/// cancelled, the local achievement files in the shared folders (and
-/// RPCS3's, shadPS4's and the PS4 ports' trophy files) removed and
+/// cancelled, the local achievement files in the shared folders removed and
 /// forgotten, the reported count dropped, then
 /// `DELETE /profile/games/achievements/{remoteId}` and the local souvenir
-/// assets. Both windows' Reset button. A PS3 game RPCS3 runs is refused
-/// first (`reset_achievements_game_running`: it would write its trophy file
-/// back). A test run refuses it before anything is removed
+/// assets. A test run refuses it before anything is removed
 /// (`test_mode::block`).
 pub(crate) fn reset_game_achievements(
     db: &hydra_db::Db,
@@ -419,9 +413,6 @@ pub(crate) fn reset_game_achievements(
     object_id: &str,
 ) -> Result<(), String> {
     let key = keys::game(shop, object_id);
-    if hydra_emulators::session::system(&key).as_deref() == Some("ps3") {
-        return Err(RESET_GAME_RUNNING.into());
-    }
     if hydra_core::test_mode::block("reset achievements") {
         return Err("test mode: blocked reset achievements".into());
     }
@@ -453,29 +444,7 @@ pub(crate) fn reset_game_achievements(
             return Err(error.to_string());
         }
     }
-    // a PS4 game's shadPS4 trophy files; a file that can't be removed fails
-    // the reset (logged to the achievements log) before anything remote is
-    // deleted
-    hydra_emulators::shadps4_trophies::remove_trophy_files(db, &game).map_err(|e| {
-        log::error!(target: "achievements", "{e}");
-        e.to_string()
-    })?;
-    // a PS3 game's RPCS3 trophy files
-    hydra_emulators::rpcs3_trophies::remove_files(db, Some(api), &Value::Object(game.clone()))
-        .map_err(|e| {
-            log::error!(target: "achievements", "{e}");
-            e.to_string()
-        })?;
     let paths: Vec<std::path::PathBuf> = files.into_iter().map(|f| f.path).collect();
-    // and its PS4 ports' trophies (a running port's are left alone and
-    // cleaned once it closes)
-    hydra_emulators::recompilation_trophy_reset::reset(
-        &hydra_emulators::recompilation_trophy_watcher::Context {
-            db: crate::app::db(),
-            downloads: crate::pages::recompilation::downloads_path(),
-        },
-        &game,
-    );
     crate::services::achievements::forget_files(&key, &paths);
     if game.contains_key("reportedUnlockedAchievementCount")
         || game.contains_key("unlockedAchievementCount")
@@ -505,9 +474,6 @@ pub(crate) fn reset_game_achievements(
     }
     Ok(())
 }
-
-/// The reset's error while RPCS3 runs the game.
-const RESET_GAME_RUNNING: &str = "reset_achievements_game_running";
 
 /// A `.lnk` stands for its target on Windows.
 pub(crate) fn parse_executable_path(path: &Path) -> String {
@@ -592,13 +558,8 @@ impl GamePage {
         header: impl Fn(SharedString, Option<SharedString>) -> gpui::Div,
         window: &mut Window,
     ) -> Option<AnyElement> {
-        // a shortcut needs something to launch: the executable or a disc
-        let has_target = !text(game, "executablePath").is_empty()
-            || (shop == "launchbox"
-                && game
-                    .get("discs")
-                    .and_then(Value::as_array)
-                    .is_some_and(|d| d.iter().any(|disc| disc.get("path").is_some())));
+        // a shortcut needs something to launch: the executable
+        let has_target = !text(game, "executablePath").is_empty();
         let (steam_exists, steam_busy) = with(|s| (s.steam_shortcut_exists, s.steam_shortcut_busy));
         if !has_target && !steam_exists {
             return None;
@@ -819,15 +780,6 @@ impl GamePage {
             },
             &[("game", title.into())],
         );
-        // classics use RetroAchievements, but PS3 and PS4 classics have
-        // emulator trophies
-        let launchbox = shop == "launchbox"
-            && !matches!(
-                hydra_emulators::known::platform_to_system(
-                    game.get("platform").and_then(Value::as_str)
-                ),
-                Some("ps3" | "ps4")
-            );
         let target = (shop.clone(), object_id.clone());
         let weak = cx.entity().downgrade();
         let mut confirm = Confirm::new(
@@ -841,18 +793,7 @@ impl GamePage {
             },
         );
         confirm.delete_layout = true;
-        if launchbox {
-            // Classics: reset on RetroAchievements first, then confirm it here.
-            confirm.note = Some(tr("game_details.reset_achievements_retroachievements_note"));
-            confirm.link = Some((
-                tr("game_details.reset_achievements_retroachievements_link"),
-                RETRO_ACHIEVEMENTS_SETTINGS_URL,
-            ));
-            confirm.checkbox = Some(tr(
-                "game_details.reset_achievements_retroachievements_confirm",
-            ));
-            confirm.require_checkbox = true;
-        } else if shop == "steam" {
+        if shop == "steam" {
             confirm.note = Some(tr("game_details.reset_achievements_steam_note"));
         }
         modal::confirm(confirm, cx);
@@ -884,14 +825,7 @@ impl GamePage {
                     }
                     Err(error) => {
                         log::error!("Failed to reset achievements: {error}");
-                        toast::error(
-                            tr(if error.contains(RESET_GAME_RUNNING) {
-                                "game_details.reset_achievements_game_running"
-                            } else {
-                                "game_details.reset_achievements_error"
-                            }),
-                            cx,
-                        );
+                        toast::error(tr("game_details.reset_achievements_error"), cx);
                     }
                 }
                 cx.refresh_windows();

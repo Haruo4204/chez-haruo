@@ -950,11 +950,6 @@ impl Sidebar {
         {
             wanted.insert(format!("wide:{url}"));
         }
-        if let Some(url) = crate::app::session(cx).read(cx).running_disc.as_ref()
-            && !url.is_empty()
-        {
-            wanted.insert(format!("disc:{url}"));
-        }
         self.icons.set_wanted(wanted);
         for &i in &drawn {
             if let Some(url) = &self.rows[i].icon_url {
@@ -1029,7 +1024,7 @@ impl Sidebar {
             .filter(|(title, _)| signed_in && !title.is_empty());
         // 24px wide, as tall as its own aspect makes it
         let running_icon = running.as_ref().and_then(|(_, url)| {
-            (!url.is_empty() && session.running_disc.is_none())
+            (!url.is_empty())
                 .then(|| {
                     let px_ = (24.0 * scale).ceil() as u32;
                     let key = format!("wide:{url}");
@@ -1040,22 +1035,6 @@ impl Sidebar {
                 })
                 .flatten()
         });
-        // a PlayStation / GameCube / Wii classic's spinning
-        // disc instead of the icon, its art (32px, cover) once it loaded
-        let disc_art = session
-            .running_disc
-            .clone()
-            .filter(|_| running.is_some())
-            .map(|url| {
-                (!url.is_empty())
-                    .then(|| {
-                        let px_ = (crate::components::classic_disc::SIZE * scale).ceil() as u32;
-                        let key = format!("disc:{url}");
-                        self.icons.request(&key, Recipe::Square { px: px_ }, px_);
-                        self.icons.get(&key).map(|a| a.image.clone())
-                    })
-                    .flatten()
-            });
         let menu_t = self.menu_t.value(now);
         let chevron_t = self.chevron.value(now);
         if self.menu_t.running(now) || self.chevron.running(now) {
@@ -1224,9 +1203,8 @@ impl Sidebar {
                             })),
                     )
                     .when(running.is_some(), |d| {
-                        d.child(match (disc_art, running_icon) {
-                            (Some(art), _) => crate::components::classic_disc::disc(art, window),
-                            (None, Some((image, h))) => div()
+                        d.child(match running_icon {
+                            Some((image, h)) => div()
                                 .w(px(24.))
                                 .h(px(h))
                                 .flex_none()
@@ -1234,7 +1212,7 @@ impl Sidebar {
                                 .overflow_hidden()
                                 .child(img(image).rounded(px(4.)).w(px(24.)).h(px(h)))
                                 .into_any_element(),
-                            (None, None) => svg()
+                            None => svg()
                                 .path(icon("steam-logo"))
                                 .size(px(24.))
                                 .flex_none()
@@ -1786,7 +1764,7 @@ pub fn scrollbar(
 impl Sidebar {
     /// Open or close the profile menu (200ms ease-out in, 150ms ease-in out).
     /// A double click on a game: play it, or the toast that says what is
-    /// missing (an executable, or a classic's disc).
+    /// missing.
     fn play_or_warn(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(game) = self
             .ordered
@@ -1796,52 +1774,26 @@ impl Sidebar {
         else {
             return;
         };
-        let classics = game.shop() == "launchbox";
-        let can_play = game.executable_path().is_some_and(|p| !p.is_empty())
-            || (classics
-                && game
-                    .get("discs")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|d| !d.is_empty()));
+        let can_play = game.executable_path().is_some_and(|p| !p.is_empty());
         if can_play {
             crate::services::games::play(game.shop(), game.object_id(), cx);
             return;
         }
-        let hint = if classics {
-            crate::app::tr_with(
-                "sidebar.game_has_no_disc_hint",
-                &[
-                    (
-                        "options",
-                        crate::app::tr("game_details.options").to_string().into(),
-                    ),
-                    (
-                        "settings",
-                        crate::app::tr("sidebar.settings").to_string().into(),
-                    ),
-                    (
-                        "emulation",
-                        crate::app::tr("settings.emulation").to_string().into(),
-                    ),
-                ],
-            )
-        } else {
-            crate::app::tr_with(
-                "sidebar.game_has_no_executable_hint",
-                &[
-                    (
-                        "options",
-                        crate::app::tr("game_details.options").to_string().into(),
-                    ),
-                    (
-                        "locations",
-                        crate::app::tr("game_details.settings_category_locations")
-                            .to_string()
-                            .into(),
-                    ),
-                ],
-            )
-        };
+        let hint = crate::app::tr_with(
+            "sidebar.game_has_no_executable_hint",
+            &[
+                (
+                    "options",
+                    crate::app::tr("game_details.options").to_string().into(),
+                ),
+                (
+                    "locations",
+                    crate::app::tr("game_details.settings_category_locations")
+                        .to_string()
+                        .into(),
+                ),
+            ],
+        );
         crate::components::toast::warning(hint, cx);
     }
 

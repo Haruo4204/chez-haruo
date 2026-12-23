@@ -5,10 +5,6 @@
 //! user's achievements (`?userId=`).
 //!
 //! The comparison with another user is achievements_compare.rs.
-//!
-//! A LaunchBox game's list comes from RetroAchievements when a Web API key
-//! is saved; without one the toolbar shows the RetroAchievements connect
-//! banner (components/ra_connect.rs).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -155,8 +151,6 @@ pub struct AchievementsPage {
     list_width: Rc<std::cell::Cell<f32>>,
     /// the own toolbar's height as laid out (it wraps when narrow)
     toolbar_height: Rc<std::cell::Cell<f32>>,
-    /// the game details' `retroAchievementsGameId` (LaunchBox games)
-    ra_game_id: Option<i64>,
     other_avatar: Option<Arc<RenderImage>>,
     hero: Option<Arc<RenderImage>>,
     logo: Option<Arc<RenderImage>>,
@@ -274,7 +268,6 @@ impl AchievementsPage {
             filter_anchor: Default::default(),
             list_width: Rc::new(std::cell::Cell::new(932.0)),
             toolbar_height: Rc::new(std::cell::Cell::new(TOOLBAR_HEIGHT)),
-            ra_game_id: None,
             other_avatar: None,
             hero: None,
             logo: None,
@@ -340,7 +333,6 @@ impl AchievementsPage {
         self.hero = None;
         self.logo = None;
         self.has_logo = false;
-        self.ra_game_id = None;
         self.search_text.clear();
         let search = self.search.clone();
         search.update(cx, |t, cx| t.emplace("", cx));
@@ -360,34 +352,14 @@ impl AchievementsPage {
         {
             let (api, db) = (api.clone(), db.clone());
             let (shop, object_id) = (shop.to_string(), object_id.to_string());
-            let language = app::i18n().language().to_string();
-            let retro_achievements =
-                crate::services::achievements::uses_retro_achievements(&api, &shop);
             ui_thread::spawn(
                 "achievements-page",
-                move || {
-                    // a classic's shop details first (the banner, and the
-                    // RetroAchievements game id), like the context
-                    let ra_game_id = (shop == "launchbox")
-                        .then(|| {
-                            crate::game::launchbox_ra_game_id(&db, &api, &object_id, &language)
-                        })
-                        .flatten();
-                    let list = if retro_achievements {
-                        Ok(crate::services::achievements::retro_achievements(
-                            &api, &db, &shop, &object_id, ra_game_id,
-                        ))
-                    } else {
-                        crate::services::achievements::sync_and_get(&api, &db, &shop, &object_id)
-                    };
-                    (ra_game_id, list)
-                },
-                move |(ra_game_id, result), cx| {
+                move || crate::services::achievements::sync_and_get(&api, &db, &shop, &object_id),
+                move |result, cx| {
                     let _ = weak.update(cx, |page, cx| {
                         if page.generation != generation {
                             return;
                         }
-                        page.ra_game_id = ra_game_id;
                         match result {
                             Ok(list) => {
                                 page.achievements = list;
@@ -1226,8 +1198,6 @@ impl Render for AchievementsPage {
         } else {
             // .achievements__toolbar wraps (flex-wrap) when the row is full:
             // its height as laid out is measured for the space under the banner
-            let ra_banner = self.user_id.is_none()
-                && crate::components::ra_connect::wanted(&self.shop, self.ra_game_id);
             let measured = self.toolbar_height.clone();
             let toolbar = div()
                 .relative()
@@ -1304,61 +1274,50 @@ impl Render for AchievementsPage {
                 .child(sort_el)
                 // __toolbar-end: margin-left auto
                 .child(
-                    div()
-                        .ml_auto()
-                        .flex()
-                        .items_center()
-                        .gap(px(16.))
-                        .when(ra_banner, |d| {
-                            d.child(crate::components::ra_connect::banner(
-                                "achievements-ra-connect",
-                                false,
-                            ))
-                        })
-                        .child(
-                            div()
-                                .id("earned-points")
-                                .group("earned-points")
-                                .flex()
-                                .flex_none()
-                                .whitespace_nowrap()
-                                .items_center()
-                                .gap(px(8.))
-                                .when(!subscriber, |d| {
-                                    // --locked: the `title`, the value underlined on hover
-                                    native_title(
-                                        d.cursor_pointer().on_click(|_, _, _| {
-                                            crate::hydra_cloud::show("achievements-points");
-                                        }),
-                                        tr("achievement.how_to_earn_achievements_points"),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .text_color(hex(theme::BODY))
-                                        .child(tr("achievement.earned_points")),
+                    div().ml_auto().flex().items_center().gap(px(16.)).child(
+                        div()
+                            .id("earned-points")
+                            .group("earned-points")
+                            .flex()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .when(!subscriber, |d| {
+                                // --locked: the `title`, the value underlined on hover
+                                native_title(
+                                    d.cursor_pointer().on_click(|_, _, _| {
+                                        crate::hydra_cloud::show("achievements-points");
+                                    }),
+                                    tr("achievement.how_to_earn_achievements_points"),
                                 )
-                                .child(
-                                    svg()
-                                        .path(icon("hydra-source"))
-                                        .size(px(18.))
-                                        .text_color(hex(theme::MUTED)),
-                                )
-                                .child(
-                                    div()
-                                        .id("earned-points-value")
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(hex(theme::MUTED))
-                                        .when(!subscriber, |d| {
-                                            d.group_hover("earned-points", |s| s.underline())
-                                        })
-                                        .child(if subscriber {
-                                            points
-                                        } else {
-                                            "??? / ???".to_string()
-                                        }),
-                                ),
-                        ),
+                            })
+                            .child(
+                                div()
+                                    .text_color(hex(theme::BODY))
+                                    .child(tr("achievement.earned_points")),
+                            )
+                            .child(
+                                svg()
+                                    .path(icon("hydra-source"))
+                                    .size(px(18.))
+                                    .text_color(hex(theme::MUTED)),
+                            )
+                            .child(
+                                div()
+                                    .id("earned-points-value")
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(hex(theme::MUTED))
+                                    .when(!subscriber, |d| {
+                                        d.group_hover("earned-points", |s| s.underline())
+                                    })
+                                    .child(if subscriber {
+                                        points
+                                    } else {
+                                        "??? / ???".to_string()
+                                    }),
+                            ),
+                    ),
                 );
             (
                 toolbar.into_any_element(),

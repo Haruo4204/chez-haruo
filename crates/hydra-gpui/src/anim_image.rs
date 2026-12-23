@@ -44,7 +44,7 @@ use gpui::{
 };
 use image::{Frames, RgbaImage};
 
-pub use hydra_anim::{chromium_delay, fill, fit_inside, fit_width, scale};
+pub use hydra_anim::{chromium_delay, fill, fit_inside, fit_width};
 use hydra_anim::{maybe_animated, open_frames};
 
 /// Frames decoded past the one on screen.

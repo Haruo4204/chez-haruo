@@ -268,12 +268,6 @@ pub fn before_quit() {
             manager.shutdown_torrent();
         });
     }
-    // the souvenir watchers stop and the emulators' souvenir sessions
-    // (RetroArch's log, PPSSPP's config copy, DuckStation's LogToFile) are
-    // cleaned up.
-    settle_within("stopping emulator capture sessions", PLAYTIME_STEP, || {
-        hydra_emulators::session::stop_all_souvenir_capture_sessions()
-    });
     // the running games' playtime sessions close; the single-instance pipe
     // closes with the process.
     settle_within(

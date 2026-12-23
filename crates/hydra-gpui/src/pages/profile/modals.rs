@@ -96,7 +96,7 @@ impl ProfilePage {
                     user_id.as_deref(),
                     profile::FRIENDS_PAGE_SIZE,
                     page * profile::FRIENDS_PAGE_SIZE,
-                    &["steam", "launchbox"],
+                    &["steam"],
                 )
             },
             move |result, cx| {

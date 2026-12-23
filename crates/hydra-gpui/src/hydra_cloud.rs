@@ -303,11 +303,6 @@ pub fn on_subscribe() {
     }
 }
 
-/// The modal is up (or fading out).
-pub fn is_open() -> bool {
-    with(|s| s.open || s.closing)
-}
-
 /// Close: the 0.25s fade-out, then hidden (the page stays loaded).
 pub fn close() {
     let now = Instant::now();

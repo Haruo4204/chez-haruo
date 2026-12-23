@@ -42,31 +42,6 @@ pub static FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/NotoSans-Medium.ttf"),
     include_bytes!("../assets/fonts/NotoSans-SemiBold.ttf"),
     include_bytes!("../assets/fonts/NotoSans-Bold.ttf"),
-    // Big Picture (`@fontsource/space-grotesk` 300 to 700: static
-    // instances of Space Grotesk 2.000, the same outlines and metrics)
-    include_bytes!("../assets/fonts/SpaceGrotesk-Light.ttf"),
-    include_bytes!("../assets/fonts/SpaceGrotesk-Regular.ttf"),
-    include_bytes!("../assets/fonts/SpaceGrotesk-Medium.ttf"),
-    include_bytes!("../assets/fonts/SpaceGrotesk-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf"),
-];
-
-macro_rules! emulators {
-    ($($name:literal),* $(,)?) => {
-        &[$(include_bytes!(concat!("../assets/images/emulators/", $name, ".png"))),*]
-    };
-}
-
-/// 1 duckstation, 2 pcsx2, 3 rpcs3, 4 ppsspp, 5 dolphin, 6 retroarch,
-/// 7 shadps4 (index - 1).
-pub static EMULATORS: &[&[u8]] = emulators![
-    "duckstation",
-    "pcsx2",
-    "rpcs3",
-    "ppsspp",
-    "dolphin",
-    "retroarch",
-    "shadps4"
 ];
 
 pub struct Assets;

@@ -64,12 +64,9 @@ fn is_skipped(id: &str) -> bool {
             | "viewer-state"
             | "video-controls"
             | "level-up"
-    ) || [
-        "dropdown-item-",
-        "tray-menu-row-",
-    ]
-    .iter()
-    .any(|prefix| id.starts_with(prefix))
+    ) || ["dropdown-item-", "tray-menu-row-"]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
 }
 
 /// A row of a context menu: `cm-<item>`.
@@ -108,7 +105,6 @@ fn indexed_row(id: &str) -> Option<&'static str> {
         "page" => "catalogue_page",
         "search-history" | "search-history-remove" => "search_history",
         "search-suggestion" => "search_suggestion",
-        "onboarding-dot" => "classics_onboarding",
         _ => return None,
     })
 }
@@ -164,8 +160,6 @@ pub fn menu_item(item: &str) -> &'static str {
         // a collection's own id
         _ if item.starts_with("collection-") => "game_collection",
         "rename-collection" | "delete-collection" => "collection_edit",
-        "update" => "recompilation_update",
-        "change-rom" => "recompilation_rom",
         "integrations" => "integrations_open",
         "export" => "save_export",
         "backup" => "save_upload",
@@ -182,10 +176,7 @@ fn exact(id: &str) -> Option<&'static str> {
         "home" => "nav_home",
         "catalogue" => "nav_catalogue",
         "library" => "nav_library",
-        "downloads"
-        | "hero-download-link"
-        | "hero-epic-updating"
-        => "nav_downloads",
+        "downloads" | "hero-download-link" | "hero-epic-updating" => "nav_downloads",
         "leaderboards" => "nav_leaderboards",
         "settings" => "nav_settings",
         "menu-notifications" => "nav_notifications",
@@ -216,7 +207,7 @@ fn exact(id: &str) -> Option<&'static str> {
         "decky" => "decky_install",
         "search-field" | "header-search-trigger" | "header-search-input" => "search_open",
         "search-clear" | "search-clear-history" | "sidebar-filter-clear" => "search_clear",
-        "search-shop-pc" | "search-shop-classics" => "search_mode",
+        "search-shop-pc" => "search_mode",
 
         // ---- home ----
         "home-hero" | "home-hero-open-game-page" => "home_hero",
@@ -225,17 +216,13 @@ fn exact(id: &str) -> Option<&'static str> {
         "home-card" => "game_card",
 
         // ---- catalogue ----
-        "catalogue-item" | "catalogue-classic" => "game_card",
+        "catalogue-item" => "game_card",
         "catalogue-plus" | "hero-add" | "home-hero-add-to-library" => "add_to_library",
-        "mode-modern" | "mode-classics" | "catalogue-mode-modern" | "catalogue-mode-classics" => {
-            "catalogue_mode"
-        }
+        "mode-modern" | "catalogue-mode-modern" => "catalogue_mode",
         "catalogue-filters-button" | "catalogue-hidden-filters-button" => "catalogue_filters",
-        "filter-chip"
-        | "filter-chip-x"
-        | "proton-tier"
-        | "recomp-toggle"
-        | "release-year-slider" => "catalogue_filter",
+        "filter-chip" | "filter-chip-x" | "proton-tier" | "release-year-slider" => {
+            "catalogue_filter"
+        }
         "catalogue-clear-all"
         | "release-clear"
         | "catalogue-clear-filters"
@@ -245,7 +232,7 @@ fn exact(id: &str) -> Option<&'static str> {
         | "page-jump-open" => "catalogue_page",
 
         // ---- library ----
-        "cat-all" | "cat-pc" | "cat-classics" => "library_category",
+        "cat-all" | "cat-pc" => "library_category",
         "library-filters-search-input" => "library_search",
         "reset-custom-order"
         | "library-filters-sort-select"
@@ -265,16 +252,12 @@ fn exact(id: &str) -> Option<&'static str> {
         "scan-confirm" => "library_scan_confirm",
         "scan-cancel" | "scan-close" | "scan-skip" => "library_scan_close",
         "scan-add-folder" | "scan-folder-remove" => "library_scan_folder",
-        "scan-continue" | "scan-background" | "classics-scan-indicator" => "classics_scan",
 
         // ---- game page ----
-        "hero-play"
-        | "recomp-play"
-        | "recomp-done-play"
-        | "game-hero-primary-action"
-        | "library-hero-launch-button"
-        | "lb-play" => "game_play",
-        "hero-close" | "recomp-close" => "game_close",
+        "hero-play" | "game-hero-primary-action" | "library-hero-launch-button" | "lb-play" => {
+            "game_play"
+        }
+        "hero-close" => "game_close",
         "hero-favorite" | "game-hero-toggle-favorite" | "library-hero-favorite-button" => {
             "game_favorite"
         }
@@ -298,9 +281,7 @@ fn exact(id: &str) -> Option<&'static str> {
         "hero-transfer" | "transfer-start" => "game_transfer",
         "transfer-browse" | "transfer-clear" | "drive-card" => "game_transfer_folder",
         "transfer-cancel" => "game_transfer_cancel",
-        "hero-cloud" | "hero-emulation-cloud" | "recomp-cloud" | "game-hero-open-cloud-save" => {
-            "cloud_save_open"
-        }
+        "hero-cloud" | "game-hero-open-cloud-save" => "cloud_save_open",
         "hero-epic-resume" => "epic_resume",
         "hero-epic-update" => "epic_update",
         "hero-epic-play-anyway" | "epic-play-offline" | "epic-play-local-saves" => {
@@ -416,21 +397,13 @@ fn exact(id: &str) -> Option<&'static str> {
         | "disc-selection-modal-dont-ask"
         | "game-launch-settings-add-disc-executable"
         | "game-launch-settings-add-disc-file" => "game_discs",
-        "asset-reload" | "asset-preview-frame" | "asset-classics-settings" => "game_asset",
+        "asset-reload" | "asset-preview-frame" => "game_asset",
 
         // ---- cloud saves ----
-        "cloud-action" | "cloud-action-syncing" => {
-            "cloud_save_sync"
-        }
-        "cloud-keep-local" | "epic-cloud-use-local" => {
-            "cloud_save_keep_local"
-        }
-        "cloud-keep-remote" | "epic-cloud-use-remote" => {
-            "cloud_save_keep_cloud"
-        }
-        "cloud-switch" | "epic-cloud-switch" => {
-            "cloud_save_toggle"
-        }
+        "cloud-action" | "cloud-action-syncing" => "cloud_save_sync",
+        "cloud-keep-local" | "epic-cloud-use-local" => "cloud_save_keep_local",
+        "cloud-keep-remote" | "epic-cloud-use-remote" => "cloud_save_keep_cloud",
+        "cloud-switch" | "epic-cloud-switch" => "cloud_save_toggle",
         "cloud-files-check"
         | "cloud-files-add"
         | "cloud-files-delete"
@@ -442,26 +415,10 @@ fn exact(id: &str) -> Option<&'static str> {
         | "cloud-approval-confirm"
         | "cloud-destination"
         | "cloud-destination-remove"
-        | "custom-path-rebind"
-       
-        => "cloud_save_folder",
-        "cloud-emulator-config" | "cloud-retroarch-config" | "cloud-disc-identity" => {
-            "cloud_save_setup"
-        }
+        | "custom-path-rebind" => "cloud_save_folder",
         "epic-cloud-sync" | "epic-cloud-retry" => "epic_cloud_sync",
         "epic-cloud-folder" | "epic-cloud-folder-pick" => "epic_cloud_folder",
-        "game-emu-refresh"
-        | "cloud-refresh"
-        | "local-saves-refresh"
-        | "emulation-detail-cloud-refresh" => "save_refresh",
-        "emu-restore-confirm"
-        | "emu-restore-pick"
-        | "emulation-cloud-restore-confirm"
-        | "emulation-cloud-restore-pick-button" => "save_restore",
-        "emulation-rename-save" | "emulation-cloud-rename-confirm" => "save_rename",
-        "game-emu-add-card"
-        | "emulation-detail-memory-cards-detect"
-        | "emulation-detail-memory-cards-pick" => "memory_card",
+        "cloud-refresh" | "local-saves-refresh" => "save_refresh",
 
         // ---- reviews ----
         "review-submit" => "review_submit",
@@ -670,80 +627,18 @@ fn exact(id: &str) -> Option<&'static str> {
         // ---- integrations ----
         "integration-steam-connect"
         | "integration-epic-connect"
-        | "integration-retroachievements-connect"
         | "integration-steam-sign-in"
-        | "integration-epic-sign-in"
-        | "integration-retroachievements-sign-in"
-        | "sidebar-ra-connect"
-        | "achievements-ra-connect"
-        | "ra-connect" => "integration_connect",
-        "integration-steam-disconnect"
-        | "integration-epic-disconnect"
-        | "integration-retroachievements-disconnect" => "integration_disconnect",
+        | "integration-epic-sign-in" => "integration_connect",
+        "integration-steam-disconnect" | "integration-epic-disconnect" => "integration_disconnect",
         "integration-steam-sync"
         | "integration-epic-sync"
-        | "integration-retroachievements-sync"
         | "integration-steam-check"
         | "integration-epic-check" => "integration_sync",
-        "integration-steam-cancel" | "integration-epic-cancel" | "ra-cancel" => {
-            "integration_cancel"
-        }
-        "ra-create-account" => "integration_create_account",
+        "integration-steam-cancel" | "integration-epic-cancel" => "integration_cancel",
         "integrations-real-debrid-save"
         | "integrations-torbox-save"
         | "integrations-premiumize-save"
         | "integrations-all-debrid-save" => "debrid_save",
-
-        // ---- emulators ----
-        "emulation-back" | "emulation-detail-back-button" => "emulator_back",
-        "remove-emulator" | "emulation-detail-remove-emulator" => "emulator_remove",
-        "add-rom-folder"
-        | "setup-rom-add"
-        | "setup-rom-browse"
-        | "setup-rom-remove"
-        | "setup-rom-change"
-        | "emulation-detail-add-folder" => "emulator_rom_folder",
-        "library-rescan" | "detail-rescan" | "emulation-detail-rescan" => "emulator_rescan",
-        "save-location-select"
-        | "save-location-browse"
-        | "emulation-detail-save-location-browse" => "emulator_save_location",
-        "roms-prev" | "roms-next" => "emulator_roms_page",
-        "setup-continue" | "setup-download-ready" => "emulator_setup_continue",
-        "setup-back" | "setup-download-back" => "emulator_setup_back",
-        "setup-skip" | "setup-cancel-scan" => "emulator_setup_skip",
-        "setup-browse" | "setup-no-emulator" | "setup-website" => "emulator_setup_find",
-        "setup-firmware-check"
-        | "setup-firmware-folder"
-        | "setup-firmware-guide"
-        | "setup-bios-check"
-        | "setup-bios-folder" => "emulator_setup_firmware",
-        "setup-done-browse" | "setup-done-manage" => "emulator_setup_done",
-        "setup-cores-install"
-        | "setup-cores-change"
-        | "setup-cores-reset"
-        | "emulation-detail-install-all-cores"
-        | "emulation-detail-cores-folder-change"
-        | "emulation-detail-cores-folder-reset" => "emulator_cores",
-        "emulation-detail-executable-button" | "emulation-detail-redetect-button" => {
-            "emulator_executable"
-        }
-        "onboarding-next" | "onboarding-dot" => "classics_onboarding",
-
-        // ---- recompilations ----
-        "recomp-install" | "recomp-continue" => "recompilation_install",
-        "recomp-update" => "recompilation_update",
-        "recomp-update-pkg"
-        | "recomp-rom"
-        | "recomp-change-file"
-        | "recomp-rom-download"
-        | "recomp-rom-file"
-        | "rom-source"
-        | "rom-source-filter" => "recompilation_rom",
-        "recomp-change-location" | "rom-download-change" | "rom-download-path" => {
-            "recompilation_folder"
-        }
-        "recomp-more" => "recompilation_menu",
-        "recomp-github" => "recompilation_github",
 
         // ---- modals ----
         "modal-close" | "modal-back" | "modal-header-back" | "file-explorer-close" => "modal_close",
@@ -763,10 +658,8 @@ fn exact(id: &str) -> Option<&'static str> {
         "launcher-open-hydra" => "launcher_open_hydra",
         "launcher-close" => "launcher_close",
         // help links whose id ends in "-guide" (the Downloads page's
-        // "Downloading metadata (?)", the Wii saves pages)
-        "downloading-metadata-guide" | "local-saves-wii-guide" | "game-emu-wii-guide" => {
-            "help_center"
-        }
+        // "Downloading metadata (?)")
+        "downloading-metadata-guide" => "help_center",
 
         _ => return None,
     })
@@ -777,7 +670,7 @@ const PREFIXES: &[(&str, &str)] = &[
     ("filter-platform-", "sidebar_filter"),
     ("filter-sort-", "sidebar_filter"),
     ("filter-source-", "sidebar_filter"),
-    // the filter menu's "All", "PC", "Classics", "Favorites first" rows
+    // the filter menu's "Favorites first" rows
     ("filter-category-", "sidebar_filter"),
     ("filter-favorites-", "sidebar_filter"),
     ("filter-sources-", "sidebar_filter"),
@@ -810,7 +703,6 @@ const PREFIXES: &[(&str, &str)] = &[
     ("game-sidebar-", "game_section"),
     ("game-customization-settings-", "game_customize"),
     ("ach:", "game_achievements"),
-    ("port:", "recompilation_open"),
     ("lb-row-", "leaderboards_profile"),
     ("lb-", "leaderboards_option"),
     ("side-", "leaderboards_board"),
@@ -847,22 +739,11 @@ const PREFIXES: &[(&str, &str)] = &[
     ("folder-open-", "cloud_save_folder"),
     ("folder-rebind-", "cloud_save_folder"),
     ("folder-remove-", "folder_remove"),
-    ("folder-change-", "emulator_rom_folder"),
     ("tree-toggle-", "cloud_save_files"),
-    ("game-emu-upload-", "save_upload"),
-    ("game-emu-restore-", "save_restore"),
     ("game-cloud-settings-restore-", "save_restore"),
-    ("game-emu-rename-", "save_rename"),
-    ("game-emu-delete-", "save_delete"),
     ("cloud-menu-", "save_menu"),
     ("local-save-menu-", "save_menu"),
-    ("emulation-cloud-menu-", "save_menu"),
     ("game-cloud-settings-", "save_menu"),
-    ("emu-restore-target-", "save_restore"),
-    ("emulation-cloud-restore-target-", "save_restore"),
-    ("emulation-cloud-rename-", "save_rename"),
-    ("memcard-", "memory_card"),
-    ("emulation-memcard-", "memory_card"),
     // profile, friends
     ("profile-card-", "game_card"),
     ("profile-library-game-", "game_card"),
@@ -935,7 +816,7 @@ const PREFIXES: &[(&str, &str)] = &[
     ("achievement-", "achievement_open"),
     ("shop-tab-", "shop_tab"),
     ("shop-item-", "shop_item"),
-    // settings, integrations, emulators
+    // settings, integrations
     ("settings-cat-", "settings_category"),
     ("tabs-item-settings-page-tabs-", "settings_category"),
     ("account-privacy-", "settings_privacy"),
@@ -948,18 +829,6 @@ const PREFIXES: &[(&str, &str)] = &[
     ("downloads-sources-remove-", "source_remove"),
     ("integration-", "integration_option"),
     ("debrid-", "debrid_option"),
-    ("console-", "emulator_open"),
-    ("emulation-overview-", "emulator_open"),
-    ("emulation-rom-folder-", "emulator_rom_folder"),
-    ("subfolders-", "emulator_rom_folder"),
-    ("setup-install-", "emulator_setup_install"),
-    ("setup-visit-", "emulator_setup_find"),
-    ("setup-", "emulator_setup"),
-    ("detail-tab-", "emulator_tab"),
-    ("rom-", "emulator_rom"),
-    ("res-", "emulator_executable"),
-    ("emulation-detail-", "emulator_option"),
-    ("recomp-", "recompilation_option"),
     ("guide-", "help_center"),
     ("feedback-kind-", "feedback_step"),
     // Big Picture
@@ -980,7 +849,6 @@ pub fn route(route: crate::nav::RouteName) -> &'static str {
         RouteName::Storage => "storage",
         RouteName::Downloads => "downloads",
         RouteName::Game => "game",
-        RouteName::Recompilation => "recompilation",
         RouteName::Settings => "settings.general",
         RouteName::Profile => "profile",
         RouteName::Achievements => "achievements",
@@ -1002,7 +870,6 @@ pub fn settings_screen(category: &str) -> &'static str {
         "compatibility" => "settings.compatibility",
         "account_privacy" => "settings.account_privacy",
         "developer" => "settings.developer",
-        "emulation" => "settings.emulation",
         _ => OTHER,
     }
 }

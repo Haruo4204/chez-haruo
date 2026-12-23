@@ -280,27 +280,6 @@ pub(super) fn api_content(n: &Value, badges: &[Value]) -> (String, String, &'sta
             "thumbsup",
             false,
         ),
-        "RETROACHIEVEMENTS_CREDENTIALS_RESTORED" => (
-            tw("retroachievements_credentials_restored_title", &[]),
-            tw("retroachievements_credentials_restored_description", &[]),
-            "ra",
-            false,
-        ),
-        "RETROACHIEVEMENTS_CREDENTIALS_INVALID" => (
-            tw("retroachievements_credentials_invalid_title", &[]),
-            tw("retroachievements_credentials_invalid_description", &[]),
-            "ra",
-            false,
-        ),
-        "RETROACHIEVEMENTS_SYNC_FAILED" => (
-            tw("retroachievements_sync_failed_title", &[]),
-            tw(
-                "retroachievements_sync_failed_description",
-                &[("gameTitle", var(n, "gameTitle"))],
-            ),
-            "ra",
-            false,
-        ),
         "CLOUD_GIFT_RECEIVED" => {
             let months: Option<f64> = var(n, "durationMonths").parse().ok();
             let title = match months {
@@ -432,7 +411,7 @@ pub(super) fn url_target(n: &Value) -> Option<String> {
     {
         return Some(format!("/badges/{name}"));
     }
-    if path == "/profile/integrations/retroachievements" || path == "/profile/integrations/steam" {
+    if path == "/profile/integrations/steam" {
         return Some("/settings?tab=integrations".into());
     }
     if path.starts_with("/game/") {

@@ -1028,10 +1028,6 @@ pub(super) fn render(now: Instant, window: &mut Window, cx: &mut App) -> Option<
                 .as_ref()
                 .map(|a| source_summary(a.file_count, a.total_size_bytes))
                 .unwrap_or_default();
-            // the emulator save destinations to confirm, and the confirmed ones
-            for section in super::destinations::sections(details, disabled) {
-                body = body.child(section);
-            }
             let toolbar = operation.is_some() || is_conflict || !local_empty || has_save_data;
             if toolbar {
                 let mut bar = div()

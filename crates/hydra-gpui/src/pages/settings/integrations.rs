@@ -1,33 +1,22 @@
 //! The Integrations tab: the integration cards above the debrid services.
-//! The RetroAchievements card is here; the Steam and Epic Games cards are
+//! The Steam and Epic Games cards are
 //! `integrations_steam.rs` and `integrations_epic.rs`.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FontWeight, Global, InteractiveElement,
     IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, TextRun, Window, canvas, div, img, prelude::FluentBuilder, px, svg,
+    StyledImage, Window, div, img, prelude::FluentBuilder, px, svg,
 };
-use hydra_core::api::Options;
-use hydra_core::integrations::{RETRO_ACHIEVEMENTS_INTEGRATION_ENDPOINT, RaStatus};
-use serde_json::{Map, Value, json};
 
 use super::SettingsPage;
 use crate::app::{self, tr, tr_with};
 use crate::assets::icon;
 use crate::components::button::{ButtonTheme, button};
-use crate::components::modal::{self, Confirm};
 use crate::components::skeleton::skeleton;
-use crate::components::toast;
-use crate::services::prefs;
 use crate::theme::{self, hex, white};
-use crate::ui_thread;
-
-const RA_USER_PIC_URL: &str = "https://media.retroachievements.org/UserPic";
 
 #[path = "integrations_steam.rs"]
 mod steam;
@@ -41,27 +30,11 @@ fn t(key: &str) -> SharedString {
     tr(&format!("settings.{key}"))
 }
 
-#[derive(Default)]
-struct Ra {
-    loading: bool,
-    refreshing: bool,
-    submitting: bool,
-    status: RaStatus,
-    last_checked: Option<i64>,
-    avatar: Option<Arc<RenderImage>>,
-    avatar_for: String,
-}
-
-/// The cards' state, shared by the settings page and the connection window.
+/// The cards' state.
 pub struct Integrations {
-    ra: Ra,
     steam: steam::Steam,
     epic: epic::Epic,
     started: Instant,
-    /// the emulator note's width (its question icon follows the text)
-    note_width: Rc<Cell<f32>>,
-    /// HYDRA_DEV_RA_STATUS: a status shown without a request
-    mock: Option<String>,
 }
 
 struct IntegrationsGlobal(Entity<Integrations>);
@@ -70,14 +43,9 @@ impl Global for IntegrationsGlobal {}
 
 pub fn install(cx: &mut App) {
     let entity = cx.new(|_| Integrations {
-        ra: Ra::default(),
         steam: steam::Steam::default(),
         epic: epic::Epic::default(),
         started: Instant::now(),
-        note_width: Rc::new(Cell::new(0.0)),
-        mock: std::env::var("HYDRA_DEV_RA_STATUS")
-            .ok()
-            .filter(|v| !v.is_empty()),
     });
     cx.set_global(IntegrationsGlobal(entity));
 }
@@ -100,292 +68,6 @@ pub fn refresh(cx: &mut App) {
     update(cx, |s, _| s.started = Instant::now());
     steam::refresh_on_mount(cx);
     epic::refresh(true, cx);
-    ra_refresh(false, false, cx);
-}
-
-/// on-retroachievements-connected (the connection window finished)
-pub fn on_retroachievements_connected(cx: &mut App) {
-    ra_refresh(true, true, cx);
-}
-
-// ---- RetroAchievements --------------------------------------------------
-
-fn has_ra_key(mock: Option<&str>) -> bool {
-    match mock {
-        Some("missing") => false,
-        Some(_) => true,
-        None => prefs::get()
-            .get("retroAchievementsWebApiKey")
-            .and_then(Value::as_str)
-            .is_some_and(|k| !k.is_empty()),
-    }
-}
-
-/// The dev mock's status: "active" | "invalid" | "missing" | "disconnected".
-fn mock_status(mock: &str) -> RaStatus {
-    match mock {
-        "disconnected" => RaStatus::default(),
-        other => RaStatus {
-            connected: true,
-            username: "HydraTester".into(),
-            account_status: if other == "invalid" {
-                "invalid_credentials".into()
-            } else {
-                "active".into()
-            },
-        },
-    }
-}
-
-fn ra_get(cx: &mut App, done: impl FnOnce(Result<RaStatus, String>, &mut App) + Send + 'static) {
-    if let Some(mock) = entity(cx).and_then(|e| e.read(cx).mock.clone()) {
-        done(Ok(mock_status(&mock)), cx);
-        return;
-    }
-    let api = app::api();
-    ui_thread::spawn(
-        "ra-status",
-        move || {
-            api.get(
-                RETRO_ACHIEVEMENTS_INTEGRATION_ENDPOINT,
-                &[],
-                Options::default(),
-            )
-            .map(|v| RaStatus::parse(&v))
-            .map_err(|e| e.to_string())
-        },
-        done,
-    );
-}
-
-/// Reads the RetroAchievements status again (`silent`, `toast_on_connect`).
-fn ra_refresh(silent: bool, toast_on_connect: bool, cx: &mut App) {
-    if !app::session(cx).read(cx).signed_in {
-        update(cx, |s, _| {
-            s.ra.status = RaStatus::default();
-            s.ra.last_checked = None;
-            s.ra.loading = false;
-        });
-        return;
-    }
-    if !silent {
-        update(cx, |s, _| s.ra.loading = true);
-    }
-    ra_get(cx, move |result, cx| {
-        match result {
-            Ok(status) => {
-                if toast_on_connect && status.connected {
-                    toast::success(t("retroachievements_account_linked"), cx);
-                }
-                update(cx, |s, _| {
-                    s.ra.status = status;
-                    s.ra.last_checked = Some(app::now_ms());
-                });
-                load_ra_avatar(cx);
-            }
-            Err(error) => {
-                log::error!("RetroAchievements status: {error}");
-                if !silent {
-                    update(cx, |s, _| s.ra.status = RaStatus::default());
-                }
-            }
-        }
-        update(cx, |s, _| s.ra.loading = false);
-    });
-}
-
-/// `RA_USER_PIC_URL/<username>.png`, the person icon on error
-fn load_ra_avatar(cx: &mut App) {
-    let Some(entity) = entity(cx) else { return };
-    // the dev mock's made-up user has no picture to fetch
-    if entity.read(cx).mock.is_some() {
-        return;
-    }
-    let username = entity.update(cx, |s, _| {
-        let name = if s.ra.status.connected {
-            s.ra.status.username.clone()
-        } else {
-            String::new()
-        };
-        if s.ra.avatar_for == name {
-            return None;
-        }
-        s.ra.avatar_for = name.clone();
-        s.ra.avatar = None;
-        Some(name)
-    });
-    let Some(username) = username.filter(|u| !u.is_empty()) else {
-        return;
-    };
-    let encoded: String = reqwest::Url::parse("http://q/")
-        .ok()
-        .and_then(|mut u| {
-            u.path_segments_mut().ok()?.push(&username);
-            Some(u.path().trim_start_matches('/').to_string())
-        })
-        .unwrap_or_else(|| username.clone());
-    let url = format!("{RA_USER_PIC_URL}/{encoded}.png");
-    crate::images::load_max_width(
-        url,
-        (38.0 * app::scale()).ceil() as u32,
-        move |image, cx| {
-            update(cx, |s, _| {
-                if s.ra.avatar_for == username {
-                    s.ra.avatar = Some(image);
-                }
-            });
-        },
-    );
-}
-
-fn ra_action(action: &str, cx: &mut App) {
-    match action {
-        "sign-in" => {
-            crate::services::auth_window::open(crate::services::auth_window::Page::SignIn, cx)
-        }
-        "connect" => crate::retroachievements_window::open(cx),
-        "sync" => ra_sync(cx),
-        "disconnect" => ra_open_disconnect(cx),
-        _ => {}
-    }
-}
-
-/// settings-retroachievements__modal: the note, "Delete the achievements"
-/// (checked), Cancel and Disconnect.
-fn ra_open_disconnect(cx: &mut App) {
-    modal::confirm_checked(
-        Confirm {
-            title: t("retroachievements_disconnect_title"),
-            description: SharedString::default(),
-            confirm_label: t("integration_disconnect"),
-            cancel_label: t("cancel"),
-            danger: true,
-            delete_layout: true,
-            note: Some(t("retroachievements_disconnect_description")),
-            link: None,
-            checkbox: Some(t("retroachievements_delete_on_disconnect")),
-            checkbox_hint: None,
-            require_checkbox: false,
-            keep_open: false,
-            pinned: false,
-            on_cancel: None,
-            on_confirm: Box::new(|delete, _, cx| {
-                if delete {
-                    // the second modal once this one is gone (deferred out of
-                    // the dialogs' own update both times)
-                    cx.defer(|cx| modal::on_closed(|_, cx| cx.defer(ra_confirm_delete), cx));
-                } else {
-                    ra_disconnect(false, cx);
-                }
-            }),
-        },
-        true,
-        cx,
-    );
-}
-
-/// The second modal: "Delete RetroAchievements achievements?"
-fn ra_confirm_delete(cx: &mut App) {
-    modal::confirm(
-        Confirm::new(
-            t("retroachievements_delete_confirm_title"),
-            t("retroachievements_delete_confirm_description"),
-            t("retroachievements_delete_confirm_button"),
-            t("cancel"),
-            true,
-            |_, cx| ra_disconnect(true, cx),
-        ),
-        cx,
-    );
-}
-
-/// Sync: re-read the status, toast, keep the username preference.
-fn ra_sync(cx: &mut App) {
-    update(cx, |s, _| s.ra.refreshing = true);
-    ra_get(cx, |result, cx| {
-        match result {
-            Ok(status) => {
-                prefs::update(
-                    Map::from_iter([(
-                        "retroAchievementsUsername".to_string(),
-                        if status.connected {
-                            json!(status.username)
-                        } else {
-                            Value::Null
-                        },
-                    )]),
-                    cx,
-                );
-                update(cx, |s, _| {
-                    s.ra.status = status;
-                    s.ra.last_checked = Some(app::now_ms());
-                });
-                load_ra_avatar(cx);
-                toast::success(t("retroachievements_status_updated"), cx);
-            }
-            Err(error) => {
-                log::error!("RetroAchievements status: {error}");
-                toast::error(t("retroachievements_connect_error"), cx);
-            }
-        }
-        update(cx, |s, _| s.ra.refreshing = false);
-    });
-}
-
-/// Disconnect, deleting the achievements when asked.
-fn ra_disconnect(delete_achievements: bool, cx: &mut App) {
-    if entity(cx).is_some_and(|e| e.read(cx).mock.is_some()) {
-        log::info!("RetroAchievements disconnect (mock, delete {delete_achievements}): not sent");
-        return;
-    }
-    update(cx, |s, _| s.ra.submitting = true);
-    let api = app::api();
-    ui_thread::spawn(
-        "ra-disconnect",
-        move || {
-            // the local achievements reset before the request (with the
-            // pending souvenirs) and after it
-            if delete_achievements {
-                hydra_emulators::ra_sync::reset_local_achievements(true);
-            }
-            api.delete(
-                &format!(
-                    "{RETRO_ACHIEVEMENTS_INTEGRATION_ENDPOINT}?deleteAchievements={delete_achievements}"
-                ),
-                Options::default(),
-            )
-            .map(|_| {
-                if delete_achievements {
-                    hydra_emulators::ra_sync::reset_local_achievements(false);
-                }
-            })
-            .map_err(|e| e.to_string())
-        },
-        |result, cx| {
-            match result {
-                Ok(()) => {
-                    update(cx, |s, _| {
-                        s.ra.status = RaStatus::default();
-                        s.ra.last_checked = None;
-                    });
-                    load_ra_avatar(cx);
-                    toast::success(t("retroachievements_account_unlinked"), cx);
-                    prefs::update(
-                        Map::from_iter([
-                            ("retroAchievementsWebApiKey".to_string(), Value::Null),
-                            ("retroAchievementsUsername".to_string(), Value::Null),
-                        ]),
-                        cx,
-                    );
-                }
-                Err(error) => {
-                    log::error!("RetroAchievements disconnect: {error}");
-                    toast::error(t("retroachievements_connect_error"), cx);
-                }
-            }
-            update(cx, |s, _| s.ra.submitting = false);
-        },
-    );
 }
 
 // ---- the card -----------------------------------------------------------
@@ -440,10 +122,6 @@ struct Card {
     description: Option<SharedString>,
     profile: Option<Profile>,
     messages: Vec<SharedString>,
-    /// settings-retroachievements__reconnect-hint: text, enabled
-    hint: Option<(SharedString, bool)>,
-    /// the guide link note: text, article
-    note: Option<(SharedString, &'static str)>,
     /// a bare <p> (14px): "Sign in to Hydra to connect your Steam account"
     plain: Option<SharedString>,
     /// __progress: the label, the count, the bar (None: indeterminate)
@@ -473,113 +151,11 @@ fn last_synced(at: Option<i64>) -> SharedString {
     }
 }
 
-fn ra_card(s: &Integrations, signed_in: bool) -> Card {
-    let ra = &s.ra;
-    let has_key = has_ra_key(s.mock.as_deref());
-    let invalid = ra.status.invalid();
-    let missing_key = ra.status.connected && !invalid && !has_key;
-    let (status, tone) = if invalid {
-        (
-            t("retroachievements_status_invalid_credentials"),
-            Tone::Warning,
-        )
-    } else if missing_key {
-        (t("retroachievements_status_missing_key"), Tone::Warning)
-    } else if ra.status.connected {
-        (t("retroachievements_status_active"), Tone::Success)
-    } else {
-        (t("integration_status_not_connected"), Tone::Neutral)
-    };
-    let mut actions = Vec::new();
-    if !signed_in {
-        actions.push(action(
-            "sign-in",
-            t("steam_sign_in"),
-            ButtonTheme::Primary,
-            "",
-            true,
-        ));
-    } else if !ra.status.connected {
-        actions.push(action(
-            "connect",
-            t("integration_connect"),
-            ButtonTheme::Primary,
-            "link",
-            !ra.submitting,
-        ));
-    } else {
-        if invalid || missing_key {
-            actions.push(action(
-                "connect",
-                t("integration_reconnect"),
-                ButtonTheme::Primary,
-                "link",
-                !ra.submitting,
-            ));
-        } else {
-            actions.push(action(
-                "sync",
-                t("integration_sync"),
-                ButtonTheme::Outline,
-                "sync",
-                !ra.refreshing && !ra.submitting,
-            ));
-        }
-        actions.push(action(
-            "disconnect",
-            t("integration_disconnect"),
-            ButtonTheme::Danger,
-            "",
-            !ra.submitting && !ra.refreshing,
-        ));
-    }
-    let connected = ra.status.connected;
-    Card {
-        id: "retroachievements",
-        title: t("retroachievements"),
-        status,
-        tone,
-        loading: ra.loading,
-        actions,
-        description: (!connected).then(|| t("retroachievements_description")),
-        profile: connected.then(|| Profile {
-            avatar: ra.avatar.clone(),
-            username: ra.status.username.clone().into(),
-            meta: last_synced(ra.last_checked),
-        }),
-        messages: if connected && invalid {
-            vec![t("retroachievements_invalid_credentials_description")]
-        } else {
-            Vec::new()
-        },
-        hint: (connected && missing_key).then(|| {
-            (
-                t("retroachievements_missing_key_description"),
-                !ra.submitting,
-            )
-        }),
-        note: Some((
-            t("retroachievements_emulator_note"),
-            "retroachievements-emulators",
-        )),
-        plain: None,
-        progress: None,
-    }
-}
-
 fn card_action(card: &'static str, action: &str, cx: &mut App) {
     match card {
-        "retroachievements" => ra_action(action, cx),
         "steam" => steam::on_action(action, cx),
         "epic" => epic::on_action(action, cx),
         _ => {}
-    }
-}
-
-fn card_hint(card: &'static str, cx: &mut App) {
-    let submitting = entity(cx).is_some_and(|e| e.read(cx).ra.submitting);
-    if card == "retroachievements" && !submitting {
-        crate::retroachievements_window::open(cx);
     }
 }
 
@@ -653,102 +229,6 @@ fn para(text: SharedString) -> gpui::Div {
         .child(text)
 }
 
-/// The guide link inside the emulator note: the text (underlined on hover) and
-/// the 12px question icon inline after its last line.
-fn guide_note(
-    text: SharedString,
-    article: &'static str,
-    width: &Rc<Cell<f32>>,
-    window: &mut Window,
-) -> AnyElement {
-    let w = width.get();
-    // the end of the last line, from the text wrapped at the last width
-    let end = (w > 0.0)
-        .then(|| {
-            let run = TextRun {
-                len: text.len(),
-                font: gpui::font(theme::FONT),
-                color: theme::hsla(hex(theme::BODY)),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-                letter_spacing: None,
-            };
-            window
-                .text_system()
-                .shape_text(
-                    text.clone(),
-                    px(theme::SMALL_SIZE),
-                    &[run],
-                    Some(px(w)),
-                    None,
-                )
-                .ok()
-                .and_then(|shaped| {
-                    let lines = shaped.line_count().max(1);
-                    shaped
-                        .visual_position_for_byte_index(text.len(), px(18.))
-                        .map(|p| (f32::from(p.x), lines))
-                })
-        })
-        .flatten();
-    // " " (3.1px at 12px) + the icon, on the last line when it fits
-    let (icon_x, icon_line, wraps) = match end {
-        Some((x, lines)) => {
-            let wraps = x + 3.1 + 12.0 > w;
-            (
-                if wraps { 0.0 } else { x + 3.1 },
-                lines - 1 + usize::from(wraps),
-                wraps,
-            )
-        }
-        None => (0.0, 0, false),
-    };
-    let measured = width.clone();
-    div()
-        .id(SharedString::from(format!("guide-note-{article}")))
-        .group("guide-note")
-        .relative()
-        .w_full()
-        .cursor_pointer()
-        .when(wraps, |d| d.pb(px(18.)))
-        .on_click(move |_, _, _| crate::services::help::open_article(article))
-        .child(
-            para(text)
-                .id("guide-note-text")
-                .w_full()
-                .group_hover("guide-note", |s| s.underline()),
-        )
-        .when(end.is_some(), |d| {
-            d.child(
-                svg()
-                    .path(icon("question-12"))
-                    .absolute()
-                    .left(px(icon_x))
-                    .top(px(icon_line as f32 * 18.0 + 3.8))
-                    .size(px(12.))
-                    .text_color(hex(theme::BODY)),
-            )
-        })
-        .child(
-            canvas(
-                move |bounds, window, _| {
-                    let width = f32::from(bounds.size.width);
-                    if (measured.get() - width).abs() > 0.5 {
-                        measured.set(width);
-                        window.refresh();
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
-        .into_any_element()
-}
-
 fn status_row(card: &Card) -> AnyElement {
     let tint = match card.tone {
         Tone::Warning => hex(theme::WARNING),
@@ -786,31 +266,17 @@ fn status_row(card: &Card) -> AnyElement {
         .into_any_element()
 }
 
-fn card_view(
-    card: Card,
-    narrow: bool,
-    started: Instant,
-    note_width: &Rc<Cell<f32>>,
-    window: &mut Window,
-) -> AnyElement {
+fn card_view(card: Card, narrow: bool, started: Instant) -> AnyElement {
     let light = hex(0x444444);
-    let logo = if card.id == "retroachievements" {
-        img(SharedString::from("icons/retroachievements.png"))
-            .size(px(18.))
-            .flex_none()
-            .into_any_element()
-    } else {
-        svg()
-            .path(icon(if card.id == "steam" {
-                "steam-integration-logo"
-            } else {
-                "epic-integration-logo"
-            }))
-            .size(px(18.))
-            .flex_none()
-            .text_color(hex(theme::BODY))
-            .into_any_element()
-    };
+    let logo = svg()
+        .path(icon(if card.id == "steam" {
+            "steam-integration-logo"
+        } else {
+            "epic-integration-logo"
+        }))
+        .size(px(18.))
+        .flex_none()
+        .text_color(hex(theme::BODY));
     // __heading: logo, title, status (flex-wrap: the status drops under)
     let heading = div()
         .flex_1()
@@ -952,21 +418,6 @@ fn card_view(
                         }),
                 )
         });
-        let hint = card.hint.map(|(text, enabled)| {
-            div()
-                .id(SharedString::from(format!("integration-{id}-hint")))
-                .text_color(hex(theme::BODY))
-                .when(!enabled, |d| d.opacity(theme::DISABLED_OPACITY))
-                .when(enabled, |d| {
-                    d.cursor_pointer()
-                        .hover(|s| s.underline())
-                        .on_click(move |_, _, cx| card_hint(id, cx))
-                })
-                .child(text)
-        });
-        let note = card
-            .note
-            .map(|(text, article)| guide_note(text, article, note_width, window));
         div()
             .min_h(px(40.))
             .flex()
@@ -983,8 +434,6 @@ fn card_view(
             .children(profile)
             .children(card.progress.map(|p| progress_view(p, started)))
             .children(card.messages.into_iter().map(para))
-            .children(hint)
-            .children(note)
             .into_any_element()
     };
     div()
@@ -1010,22 +459,17 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let signed_in = app::session(cx).read(cx).signed_in;
-        let (cards, started, note_width, loading) = match entity(cx) {
+        let (cards, started, loading) = match entity(cx) {
             // the cards sign in through Hydra's servers
             Some(e) if hydra_core::config::ONLINE_SERVICES => {
                 let s = e.read(cx);
                 (
-                    vec![
-                        steam::card(s, signed_in),
-                        epic::card(s, signed_in),
-                        ra_card(s, signed_in),
-                    ],
+                    vec![steam::card(s, signed_in), epic::card(s, signed_in)],
                     s.started,
-                    s.note_width.clone(),
-                    s.ra.loading || steam::animating(s, signed_in) || epic::animating(s),
+                    steam::animating(s, signed_in) || epic::animating(s),
                 )
             }
-            _ => (Vec::new(), now, Rc::default(), false),
+            _ => (Vec::new(), now, false),
         };
         if loading {
             // the skeletons shimmer, the indeterminate bar moves
@@ -1043,7 +487,7 @@ impl SettingsPage {
             .children(
                 cards
                     .into_iter()
-                    .map(|card| card_view(card, narrow, started, &note_width, window)),
+                    .map(|card| card_view(card, narrow, started)),
             );
         div()
             .flex()

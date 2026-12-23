@@ -66,7 +66,6 @@ pub struct Shell {
     notifications: Option<Entity<crate::pages::notifications::NotificationsPage>>,
     shop: Option<Entity<crate::pages::shop::ShopPage>>,
     achievements: Option<Entity<crate::pages::achievements::AchievementsPage>>,
-    recompilation: Option<Entity<crate::pages::recompilation::RecompilationPage>>,
     leaderboards: Option<Entity<crate::pages::leaderboards::LeaderboardsPage>>,
     profile: Option<Entity<crate::pages::profile::ProfilePage>>,
     web_profile: Option<Entity<crate::web_profile::WebProfilePage>>,
@@ -103,23 +102,6 @@ struct ShellHandle {
 }
 
 impl gpui::Global for ShellHandle {}
-
-/// `navigate(path)` from anywhere. Runs after the current event, so it is
-/// safe to call from inside the window's own handlers.
-/// The game page on screen: (shop, objectId).
-pub fn current_game(cx: &gpui::App) -> Option<(String, String)> {
-    let handle = cx.try_global::<ShellHandle>()?;
-    let shell = handle.shell.upgrade()?;
-    let route = shell.read(cx).location().game()?;
-    Some((route.shop, route.object_id))
-}
-
-/// The main window's route is the settings page (its sections are mounted).
-pub fn on_settings(cx: &gpui::App) -> bool {
-    cx.try_global::<ShellHandle>()
-        .and_then(|handle| handle.shell.upgrade())
-        .is_some_and(|shell| shell.read(cx).location().route() == crate::nav::RouteName::Settings)
-}
 
 /// The open game page re-reads its Epic install options when the Epic
 /// connection is (re)established.
@@ -558,7 +540,6 @@ impl Shell {
             notifications: None,
             shop: None,
             achievements: None,
-            recompilation: None,
             leaderboards: None,
             profile: None,
             web_profile: None,
@@ -614,14 +595,6 @@ impl Shell {
             .update(cx, |p, cx| p.set_library(groups, loaded.library_len, cx));
         // the record may have changed (executable chosen, game added or removed)
         crate::cloud_save::page::refresh_game();
-        // a library batch finished: the emulation cards and the recompilation
-        // ports' ROM state
-        if let Some(settings) = self.settings.clone() {
-            settings.update(cx, |p, cx| p.on_library_changed(cx));
-        }
-        if let Some(recompilation) = self.recompilation.clone() {
-            recompilation.update(cx, |p, cx| p.on_library_changed(cx));
-        }
         // A page opened before the library loaded (`--game`) gets its entry now.
         if let (Some(game), Some(route)) = (self.game.clone(), self.location().game()) {
             let entry = self.find_entry(&route);
@@ -924,8 +897,6 @@ impl Shell {
                 }
             };
             let urls = location.param("urls").map(str::to_string);
-            let system = location.param("system").map(str::to_string);
-            let section = location.param("section").map(str::to_string);
             // the `#fragment` (Location drops it): the souvenir toggle link
             let hash = self.history[self.index]
                 .split_once('#')
@@ -933,8 +904,6 @@ impl Shell {
             page.update(cx, |p, cx| {
                 p.open(tab.as_deref(), urls.as_deref(), cx);
                 p.reveal_hash(hash.as_deref(), cx);
-                // `?system=…&section=emulator`: the emulator's detail view
-                p.open_emulation_link(system.as_deref(), section.as_deref(), cx);
                 // `?theme=…&authorId=…&authorName=…` (install-theme): the import modal
                 p.open_theme_import(
                     location.param("theme"),
@@ -994,38 +963,6 @@ impl Shell {
             };
             let params = location.query.clone();
             page.update(cx, |p, cx| p.open(&params, cx));
-        }
-        if route != RouteName::Recompilation
-            && let Some(page) = &self.recompilation
-        {
-            page.update(cx, |p, _| p.close());
-        }
-        if route == RouteName::Recompilation {
-            let page = match &self.recompilation {
-                Some(page) => page.clone(),
-                None => {
-                    let page = cx.new(crate::pages::recompilation::RecompilationPage::new);
-                    cx.subscribe_in(
-                        &page,
-                        window,
-                        |this: &mut Shell, _, ev: &NavEvent, window, cx| {
-                            this.on_nav(ev.clone(), window, cx)
-                        },
-                    )
-                    .detach();
-                    self.recompilation = Some(page.clone());
-                    page
-                }
-            };
-            let segments: Vec<String> = location.segments().iter().map(|s| s.to_string()).collect();
-            let object_id = segments.first().cloned().unwrap_or_default();
-            let slug = segments.get(1).cloned().unwrap_or_default();
-            // ?rom=1 (the ROM step) or ?rom=update (the game update step)
-            let open_rom = location.param("rom");
-            let conflict = location.param("openCloudSaveConflict") == Some("1");
-            page.update(cx, |p, cx| {
-                p.open(&object_id, &slug, open_rom, conflict, cx)
-            });
         }
         if route == RouteName::Achievements {
             let page = match &self.achievements {
@@ -1119,9 +1056,6 @@ impl Shell {
                 location.param("openCloudSaveConflict") == Some("1"),
                 location.param("openCloudSavePathApproval") == Some("1"),
             );
-            crate::cloud_save::emulator::open_battery_conflict(
-                location.param("openCloudSaveBatteryConflict"),
-            );
             let page = cx.new(|cx| GamePage::new(shared, loader, args, game, entry, window, cx));
             if location.param("reviews") == Some("true") {
                 page.update(cx, |p, cx| p.scroll_to_reviews_later(cx));
@@ -1189,7 +1123,7 @@ impl Shell {
         };
         let path;
         let view = match route {
-            RouteName::Game | RouteName::Recompilation => location.pathname.as_str(),
+            RouteName::Game => location.pathname.as_str(),
             RouteName::Profile => location.segments().first().copied().unwrap_or_default(),
             RouteName::Achievements => {
                 path = location.to_path();
@@ -1371,9 +1305,6 @@ impl Render for Shell {
             }
             (RouteName::Leaderboards, _) if self.leaderboards.is_some() => {
                 self.leaderboards.clone().unwrap().into_any_element()
-            }
-            (RouteName::Recompilation, _) if self.recompilation.is_some() => {
-                self.recompilation.clone().unwrap().into_any_element()
             }
             (RouteName::Achievements, _) if self.achievements.is_some() => {
                 self.achievements.clone().unwrap().into_any_element()
@@ -1596,14 +1527,6 @@ impl Render for Shell {
             .children(crate::screenshot_ui::manage_entity(cx).map(|manage| {
                 crate::overlay::window_layer(window, crate::overlay::priority::MODAL, manage)
             }))
-            // the emulation saves' restore, rename and memory card scan modals
-            .children(crate::emulation_saves::entity(cx).map(|layers| {
-                crate::overlay::window_layer(
-                    window,
-                    crate::overlay::priority::EMULATION_SAVES,
-                    layers,
-                )
-            }))
             .children(
                 crate::pages::settings::replacement::entity(cx).map(|modal| {
                     crate::overlay::window_layer(window, crate::overlay::priority::MODAL, modal)
@@ -1626,16 +1549,6 @@ impl Render for Shell {
             .children(crate::components::prompt::entity(cx).map(|prompts| {
                 crate::overlay::window_layer(window, crate::overlay::priority::MODAL, prompts)
             }))
-            .children(crate::services::classics::entity(cx).map(|picker| {
-                crate::overlay::window_layer(window, crate::overlay::priority::MODAL, picker)
-            }))
-            .children(
-                crate::services::classics_scan::entities(cx)
-                    .into_iter()
-                    .map(|scan| {
-                        crate::overlay::window_layer(window, crate::overlay::priority::MODAL, scan)
-                    }),
-            )
             .children(crate::update_callout::entity(cx).map(|callout| {
                 crate::overlay::window_layer(
                     window,

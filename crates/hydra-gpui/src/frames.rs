@@ -111,11 +111,6 @@ pub fn end(animating: bool) {
     });
 }
 
-/// Frames before an idle gap don't count as intervals of an animation.
-pub fn idle() {
-    FRAMES.with(|f| f.borrow_mut().last_start = None);
-}
-
 pub fn covers_ready() {
     FRAMES.with(|f| {
         let mut f = f.borrow_mut();

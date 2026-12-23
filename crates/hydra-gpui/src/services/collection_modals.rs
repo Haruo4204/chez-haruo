@@ -28,10 +28,6 @@ thread_local! {
 /// Hears when the collection menu or its modals open and close.
 pub type OnChange = Rc<dyn Fn(bool, &mut App)>;
 
-pub fn menu_or_modal_open() -> bool {
-    MENU_OR_MODAL.with(Cell::get)
-}
-
 fn set_menu_or_modal(open: bool, on_change: &Option<OnChange>, cx: &mut App) {
     MENU_OR_MODAL.with(|m| m.set(open));
     if let Some(on_change) = on_change {

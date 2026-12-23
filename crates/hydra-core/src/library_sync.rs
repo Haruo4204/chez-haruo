@@ -869,36 +869,25 @@ fn fetch_library_since_epoch(
     Ok(None)
 }
 
-/// The account library, classics, and both hidden lists (older APIs answer
-/// 404 for the hidden ones).
+/// The account library and its hidden list (older APIs answer 404 for the
+/// hidden one).
 pub fn fetch_remote_profile_games(api: &HydraApi) -> Result<Vec<Value>, ApiError> {
-    let launchbox = || vec![("shop", "launchbox".to_string())];
-    let hidden = |params: Vec<(&'static str, String)>| {
-        fetch_all_pages(api, "/profile/games/hidden", &params).or_else(|error| match error {
-            ApiError::Status { status: 404, .. } => Ok(Vec::new()),
-            other => Err(other),
-        })
-    };
-    let (default, classics, hidden_games, hidden_classics) = std::thread::scope(|scope| {
+    let (default, hidden) = std::thread::scope(|scope| {
         let default = scope.spawn(|| fetch_library(api, &[]));
-        let classics = scope.spawn(|| fetch_library(api, &launchbox()).unwrap_or_default());
-        let hidden_games = scope.spawn(|| hidden(Vec::new()));
-        let hidden_classics = scope.spawn(|| hidden(launchbox()));
+        let hidden = scope.spawn(|| {
+            fetch_all_pages(api, "/profile/games/hidden", &[]).or_else(|error| match error {
+                ApiError::Status { status: 404, .. } => Ok(Vec::new()),
+                other => Err(other),
+            })
+        });
         let join = |h: std::thread::ScopedJoinHandle<'_, Result<Vec<Value>, ApiError>>| {
             h.join()
                 .unwrap_or_else(|_| Err(ApiError::Network("fetch panicked".into())))
         };
-        (
-            join(default),
-            classics.join().unwrap_or_default(),
-            join(hidden_games),
-            join(hidden_classics),
-        )
+        (join(default), join(hidden))
     });
     let mut all = default?;
-    all.extend(classics);
-    all.extend(hidden_games?);
-    all.extend(hidden_classics?);
+    all.extend(hidden?);
     crate::executables::remember_library(&all);
     Ok(all)
 }

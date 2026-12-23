@@ -2,23 +2,22 @@
 //! time), commits it, and records the anchor.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use base64::Engine as _;
 use hydra_core::api::Options;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::anchors;
 use crate::cloud_save::upload::upload_local_save_blob;
 use crate::contract::{self, PrepareFile};
 use crate::ctx::Ctx;
-use crate::error::{fail, Error, Result};
+use crate::error::{Error, Result, fail};
 use crate::model::{
     AnchorEntry, FileIdentity, GameId, RemoteGameSnapshot, SnapshotFile, SnapshotVariant,
 };
-use crate::recompilation;
-use crate::snapshot::{aggregate_hash, LocalSnapshot};
+use crate::snapshot::{LocalSnapshot, aggregate_hash};
 
 pub const MAX_SNAPSHOT_FILE_COUNT: usize = 500;
 pub const MAX_SNAPSHOT_SIZE_BYTES: u64 = 2_147_483_647;
@@ -70,7 +69,6 @@ fn prepare_payload(
     custom_path_raw_paths: &[String],
     variants: &[SnapshotVariant],
     files: &[SnapshotFile],
-    retroarch_game: bool,
 ) -> Result<Value> {
     let variants_value = serde_json::to_value(variants).unwrap_or(Value::Null);
     let validated_variants = contract::validate_variants(&variants_value, Some(&game.shop))?;
@@ -85,7 +83,7 @@ fn prepare_payload(
     {
         return fail("Cloud Save custom file references an inactive path");
     }
-    let mut payload = recompilation::api_game(&game.shop, &game.object_id);
+    let mut payload = json!({ "shop": game.shop, "objectId": game.object_id });
     let object = payload.as_object_mut().expect("api game object");
     object.insert("platform".into(), json!(platform));
     if let Some(hostname) = crate::util::hostname() {
@@ -93,13 +91,6 @@ fn prepare_payload(
     }
     object.insert("snapshotHash".into(), json!(snapshot_hash));
     object.insert("baseVersion".into(), json!(base_version));
-    if retroarch_game
-        || files
-            .iter()
-            .any(|f| f.raw_path.starts_with("<emulator>/retroarch-v2/"))
-    {
-        object.insert("retroArchFormatVersion".into(), json!(2));
-    }
     object.insert("customPathRawPaths".into(), json!(raw_paths));
     object.insert("variants".into(), variants_value);
     object.insert("files".into(), files_value);
@@ -161,7 +152,6 @@ fn upload_snapshot(
         custom_path_raw_paths,
         variants,
         files,
-        crate::emulator::provider_kind(ctx.game(game).as_ref()) == Some("retroarch"),
     )?;
     let response = ctx.api.post(
         "/profile/cloud-saves/prepare-snapshot",
@@ -383,14 +373,6 @@ pub fn create_remote_snapshot(
         .clone()
         .unwrap_or_else(|| local.variants.clone());
     let files = options.files.clone().unwrap_or_else(|| local.files.clone());
-    // A disc-based emulator: only the catalogue's titles go up.
-    if let Some(identity) =
-        crate::emulator_disc_identity::assert_disc_identity(ctx.game(game).as_ref())?
-    {
-        let custom_context = crate::custom_path::context_from_path_context(&local.path_context);
-        let bindings = crate::custom_path_store::bindings(ctx, game, &custom_context)?;
-        identity.assert_snapshot_files(&files, &bindings.ready)?;
-    }
     let custom = options
         .custom_path_raw_paths
         .clone()

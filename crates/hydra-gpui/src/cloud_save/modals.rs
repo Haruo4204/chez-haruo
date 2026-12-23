@@ -38,10 +38,6 @@ thread_local! {
 
 /// Closes the approval: not while selecting or confirming.
 pub(super) fn approval_close() {
-    if super::destinations::is_open() {
-        super::destinations::close();
-        return;
-    }
     let closed = with(|s| {
         if s.approval.selecting || s.approval.confirming {
             return None;
@@ -60,10 +56,6 @@ pub(super) fn approval_close() {
 }
 
 fn choose(kind: CustomPathKind) {
-    if super::destinations::is_open() {
-        super::destinations::select();
-        return;
-    }
     let Some(id) = ui::approval_id_if_idle() else {
         return;
     };
@@ -77,10 +69,6 @@ fn choose(kind: CustomPathKind) {
 }
 
 fn confirm() {
-    if super::destinations::is_open() {
-        super::destinations::confirm();
-        return;
-    }
     let Some(id) = ui::approval_id_if_idle() else {
         return;
     };
@@ -90,31 +78,6 @@ fn confirm() {
     });
     if let Some(a) = ui::actions() {
         a.approval_confirm(&id);
-    }
-}
-
-/// The destination flow seen as a manual-sync approval of a folder.
-fn destination_approval(
-    flow: &super::destinations::Flow,
-) -> hydra_cloud_save::model::CustomPathApproval {
-    let destination = flow.pending.clone().unwrap_or_else(|| unreachable!());
-    hydra_cloud_save::model::CustomPathApproval {
-        id: format!(
-            "emulator-destination:{}:{}",
-            destination.raw_path, destination.kind
-        ),
-        game_id: hydra_cloud_save::model::GameId::new("", ""),
-        purpose: "manual-sync".into(),
-        raw_path: destination.raw_path.clone(),
-        kind: Some("dir".into()),
-        suggested_path: destination.path_hint.clone(),
-        selected_path: flow.selected.clone(),
-        can_use_suggested_path: false,
-        file_count: destination.file_count,
-        total_size_bytes: 0,
-        files: Vec::new(),
-        snapshot_id: None,
-        snapshot_version: None,
     }
 }
 
@@ -248,30 +211,7 @@ pub(super) fn render_approval(
         )
     })?;
     let anim = anim?;
-    // the emulator destination flow borrows this modal (no approval then)
-    let destination = super::destinations::current().filter(|_| a.approval.is_none());
-    let a = match &destination {
-        Some(flow) => ApprovalState {
-            selecting: flow.selecting,
-            confirming: flow.confirming,
-            ..a
-        },
-        None => a,
-    };
-    let synthetic;
-    let approval = match (&a.approval, &destination) {
-        (Some(approval), _) => approval,
-        (None, Some(flow)) => {
-            synthetic = destination_approval(flow);
-            &synthetic
-        }
-        _ => return None,
-    };
-    let (destination_path, destination_hint, folder_enabled) = destination
-        .as_ref()
-        .map(super::destinations::modal_fields)
-        .map(|(p, h, e)| (Some(p), h, e))
-        .unwrap_or((None, None, true));
+    let approval = a.approval.as_ref()?;
     // a new approval: the file list starts collapsed
     EXPAND.with(|e| {
         let mut e = e.borrow_mut();
@@ -296,16 +236,12 @@ pub(super) fn render_approval(
         approval.file_count,
         &[("size", Arg::from(bytes(approval.total_size_bytes)))],
     );
-    let path = destination_path.unwrap_or_else(|| {
-        approval
-            .selected_path
-            .clone()
-            .or_else(|| approval.suggested_path.clone())
-            .unwrap_or_default()
-    });
-    let hint = if destination.is_some() {
-        destination_hint.map(t).unwrap_or_default()
-    } else if approval.selected_path.is_some() {
+    let path = approval
+        .selected_path
+        .clone()
+        .or_else(|| approval.suggested_path.clone())
+        .unwrap_or_default();
+    let hint = if approval.selected_path.is_some() {
         String::new()
     } else {
         t("cloud_save_v2_path_approval_destination_unavailable")
@@ -362,7 +298,7 @@ pub(super) fn render_approval(
             .text_color(hex(theme::MUTED))
             .child(description),
     );
-    if has_remote_files && destination.is_none() {
+    if has_remote_files {
         body = body.child(
             div()
                 .rounded(px(8.))
@@ -460,8 +396,7 @@ pub(super) fn render_approval(
                 .on_click(|_, _, _| choose(CustomPathKind::File)),
         );
     }
-    let folder =
-        button("cloud-approval-folder", ButtonTheme::Outline).disabled(busy || !folder_enabled);
+    let folder = button("cloud-approval-folder", ButtonTheme::Outline).disabled(busy);
     let folder = if a.selecting {
         // the outline button's foreground
         folder.child(spinner(18., hex(theme::MUTED), window))

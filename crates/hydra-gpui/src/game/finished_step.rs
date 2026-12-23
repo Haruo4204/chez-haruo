@@ -56,18 +56,6 @@ fn is_unextracted_archive(download: &serde_json::Map<String, Value>) -> bool {
             .any(|ext| folder.ends_with(ext))
 }
 
-/// A PS4 game whose download is a PKG.
-pub(crate) fn is_unextracted_ps4_pkg(
-    member: &LibraryGame,
-    download: &serde_json::Map<String, Value>,
-) -> bool {
-    hydra_emulators::known::platform_to_system(member.str("platform")) == Some("ps4")
-        && download
-            .get("folderName")
-            .and_then(Value::as_str)
-            .is_some_and(|f| f.to_lowercase().ends_with(".pkg"))
-}
-
 /// The download's folder and whether it is extracting: a new key checks
 /// again.
 fn folder_key(download: &serde_json::Map<String, Value>) -> String {
@@ -138,15 +126,6 @@ fn answer(member: &LibraryGame, download: &serde_json::Map<String, Value>) -> Op
     None
 }
 
-/// The download has an installer (Big Picture's download menu): false
-/// while the check runs.
-pub(crate) fn has_installer(member: &LibraryGame) -> bool {
-    member
-        .download()
-        .and_then(|download| answer(member, download))
-        .is_some_and(|(installer, _)| installer)
-}
-
 /// The step for the page's download member (None: no step, the hero shows
 /// Play or Download).
 pub(crate) fn step(member: &LibraryGame) -> Option<Step> {
@@ -168,17 +147,6 @@ pub(crate) fn step(member: &LibraryGame) -> Option<Step> {
     } else if member.str("executablePath").is_some_and(|p| !p.is_empty()) {
         // "play"
         return None;
-    } else if member.shop() == "launchbox" {
-        // "play" with discs; a PS4 game whose download is still its PKG
-        // extracts; another classic without discs shows nothing
-        let has_discs = member
-            .get("discs")
-            .and_then(Value::as_array)
-            .is_some_and(|d| !d.is_empty());
-        if has_discs || !is_unextracted_ps4_pkg(member, download) {
-            return None;
-        }
-        Step::Extract
     } else if is_unextracted_archive(download) {
         Step::Extract
     } else if flag(download, "installerRunning") {

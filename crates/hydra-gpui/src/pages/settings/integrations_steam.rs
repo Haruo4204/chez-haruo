@@ -50,8 +50,18 @@ fn iso_ms(text: Option<&str>) -> Option<i64> {
     text.and_then(hydra_core::library::parse_iso_millis)
 }
 
+/// The API's `message` from an error response.
 fn api_message(error: &ApiError) -> Option<String> {
-    crate::retroachievements_window::api_message(error)
+    match error {
+        ApiError::Status {
+            body: Some(body), ..
+        } => body
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        ApiError::Network(message) => Some(message.clone()),
+        _ => None,
+    }
 }
 
 /// The tab opened.
@@ -688,8 +698,6 @@ pub(super) fn card(s: &Integrations, signed_in: bool) -> Card {
         description: None,
         profile: None,
         messages: Vec::new(),
-        hint: None,
-        note: None,
         plain: None,
         progress: None,
     };

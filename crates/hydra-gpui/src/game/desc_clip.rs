@@ -164,37 +164,6 @@ impl DescClips {
         self.start_in(key, src, width, page, |p| &mut p.desc_clips, sequence_only);
     }
 
-    /// The clip under `key` for another window's page (Big Picture's
-    /// description): started the first time (`host` holds these clips at
-    /// `access`), then its newest frame (`None` until the first one, the
-    /// caller draws the poster meanwhile) and the clip, which plays while
-    /// the caller marks it `seen()`. `None` while loading or after a
-    /// failure.
-    pub fn frame<T: 'static>(
-        &mut self,
-        key: &str,
-        src: &str,
-        width: f32,
-        host: WeakEntity<T>,
-        access: fn(&mut T) -> &mut DescClips,
-    ) -> Option<(Option<Arc<RenderImage>>, Arc<Clip>)> {
-        if !self.slots.contains_key(key) {
-            self.start_in(key, src, width, host, access, false);
-        }
-        let Some(Slot::Playing { clip, current }) = self.slots.get_mut(key) else {
-            return None;
-        };
-        if let Some(frame) = clip.take_frame() {
-            let (w, h) = (frame.width(), frame.height());
-            let image = Arc::new(RenderImage::new(vec![image::Frame::new(frame)]));
-            if let Some((old, _, _)) = current.replace((image, w, h)) {
-                self.retired.push(old);
-            }
-        }
-        let frame = current.as_ref().map(|(image, _, _)| image.clone());
-        Some((frame, clip.clone()))
-    }
-
     fn start_in<T: 'static>(
         &mut self,
         key: &str,

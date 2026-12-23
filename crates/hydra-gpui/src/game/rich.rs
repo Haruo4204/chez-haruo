@@ -30,10 +30,6 @@ impl Rich {
         StyledText::new(self.text.clone()).with_highlights(self.runs.clone())
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty()
-    }
-
     /// The text with its links clickable: Steam's description links carry
     /// `target="_blank"`, so they open in the browser (the pointer is a
     /// hand over them). Only web links open.

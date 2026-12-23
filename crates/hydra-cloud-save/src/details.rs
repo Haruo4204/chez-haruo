@@ -7,7 +7,7 @@ use crate::analyze::{self, Analysis, AnalyzeOptions};
 use crate::automatic;
 use crate::ctx::Ctx;
 use crate::custom_path;
-use crate::error::{fail, Result};
+use crate::error::{Result, fail};
 use crate::merge::Direction;
 use crate::model::{
     CloudSaveState, ComparisonStatus, FileDetails, FileIdentity, GameId, LocalSnapshotSummary,
@@ -227,7 +227,7 @@ pub fn file_details(ctx: &Ctx, game: &GameId) -> Result<FileDetails> {
     if analysis.local.source_files.len() != analysis.local.files.len() {
         return fail("Local cloud save file sources do not match the snapshot");
     }
-    let mut local_files: Vec<V2File> = analysis
+    let local_files: Vec<V2File> = analysis
         .local
         .files
         .iter()
@@ -254,7 +254,7 @@ pub fn file_details(ctx: &Ctx, game: &GameId) -> Result<FileDetails> {
             }
         })
         .collect::<Result<_>>()?;
-    let mut remote_details: Vec<V2File> = remote_files
+    let remote_details: Vec<V2File> = remote_files
         .iter()
         .map(|file| {
             let variant = variant_by_id
@@ -273,12 +273,6 @@ pub fn file_details(ctx: &Ctx, game: &GameId) -> Result<FileDetails> {
             })
         })
         .collect::<Result<_>>()?;
-    // the emulator's own file names (RetroArch)
-    let provider = crate::emulator::provider_for(analysis.context.game.as_ref());
-    if let (Some(provider), Some(record)) = (&provider, analysis.context.game.as_ref()) {
-        provider.set_display_names(record, &mut local_files, &mut remote_details);
-    }
-
     let conflict_ids: HashSet<&String> = analysis
         .merge
         .conflicts
@@ -420,29 +414,6 @@ pub fn file_details(ctx: &Ctx, game: &GameId) -> Result<FileDetails> {
         Vec::new()
     };
 
-    let emulator_destinations = match (&provider, analysis.context.game.as_ref()) {
-        (Some(_), Some(record)) => {
-            let pending: HashSet<String> = analysis
-                .merge
-                .unresolved_remote_entry_ids
-                .iter()
-                .cloned()
-                .collect();
-            let automatic: HashSet<String> = analysis
-                .restorable_emulator_entry_ids
-                .iter()
-                .cloned()
-                .collect();
-            Some(crate::emulator_destination::for_details(
-                ctx,
-                record,
-                &remote_files,
-                &pending,
-                &automatic,
-            ))
-        }
-        _ => None,
-    };
     let total = analysis.local.total_size_bytes();
     Ok(FileDetails {
         state,
@@ -457,6 +428,5 @@ pub fn file_details(ctx: &Ctx, game: &GameId) -> Result<FileDetails> {
         comparisons,
         variants,
         unresolved_remote_variant_count: unresolved_variant_count,
-        emulator_destinations,
     })
 }

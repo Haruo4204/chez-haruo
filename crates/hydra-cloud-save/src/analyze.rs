@@ -8,7 +8,7 @@ use crate::context::{self, GameContext};
 use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
-use crate::error::{fail, Result};
+use crate::error::{Result, fail};
 use crate::merge::{self, Direction, MergeInput, MergeResult, ObservedTarget};
 use crate::model::{
     CloudSaveState, CustomPathBindings, FileIdentity, GameId, RemoteSnapshotSummary,
@@ -31,8 +31,6 @@ pub struct Analysis {
     pub custom_path_bindings: CustomPathBindings,
     pub pending_custom_path_raw_paths: Vec<String>,
     pub installation_owned_custom_path_raw_paths: Vec<String>,
-    pub preserve_cloud_only_entry_ids: Vec<String>,
-    pub restorable_emulator_entry_ids: Vec<String>,
     /// The local snapshot, with its context.
     pub local: LocalSnapshot,
     pub environment_id: String,
@@ -76,11 +74,6 @@ impl Analysis {
             .iter()
             .cloned()
             .collect();
-        let empty = HashSet::new();
-        let cloud_only: HashSet<String> =
-            self.preserve_cloud_only_entry_ids.iter().cloned().collect();
-        let restorable: HashSet<String> =
-            self.restorable_emulator_entry_ids.iter().cloned().collect();
         merge::merge(&MergeInput {
             local_files: &self.local.files,
             local_variants: &self.local.variants,
@@ -99,9 +92,6 @@ impl Analysis {
             direction: self.sync_direction,
             resolutions: Some(&resolutions),
             preserve_local_missing_raw_paths: &owned,
-            preserve_local_missing_entry_ids: &empty,
-            preserve_cloud_only_entry_ids: &cloud_only,
-            restorable_emulator_entry_ids: &restorable,
             treat_local_as_new_raw_paths: &pending,
         })
     }
@@ -115,87 +105,21 @@ pub fn analyze(
     options: AnalyzeOptions,
 ) -> Result<Analysis> {
     let context = match supplied {
-        // a disc-based emulator's layout may have moved since the supplied
-        // context was read
-        Some(c) if !crate::emulator_disc_identity::requires_fresh_context(c.game.as_ref()) => {
-            c.clone()
-        }
-        _ => context::game_context(ctx, game, None)?,
+        Some(c) => c.clone(),
+        None => context::game_context(ctx, game, None)?,
     };
     let snapshots = remote::list_snapshots(ctx, game)?;
     let active = snapshots.into_iter().next();
-    let original_manifest = match &active {
+    let manifest = match &active {
         Some(snapshot) => Some(remote::restore_manifest(ctx, &SnapshotRef::from(snapshot))?),
         None => None,
-    };
-    // RetroArch: older snapshots read as retroarch-v2.
-    let retroarch = crate::emulator::provider_for(context.game.as_ref())
-        .filter(|p| p.kind() == "retroarch")
-        .zip(context.game.clone());
-    let migration = match (&retroarch, &original_manifest) {
-        (Some((provider, record)), Some(manifest)) => Some(crate::emulator::migrate_manifest(
-            &game.shop,
-            &game.object_id,
-            manifest,
-            provider.selected_legacy_battery_raw_path(record).as_deref(),
-        )),
-        _ => None,
-    };
-    if migration.as_ref().is_some_and(|m| m.conflict_count > 0) {
-        return fail("cloud_save_retroarch_legacy_battery_conflict");
-    }
-    let manifest = match &migration {
-        Some(m) => Some(m.manifest.clone()),
-        None => original_manifest,
     };
     if let Some(m) = &manifest {
         if m.snapshot.shop != game.shop || m.snapshot.object_id != game.object_id {
             return fail("Active Cloud Save snapshot belongs to another game");
         }
     }
-    // A disc-based emulator: the discs must be the catalogue's titles, and
-    // so must every file.
-    let save_identity = crate::emulator_disc_identity::assert_disc_identity(context.game.as_ref())?;
-    let savedata_title_ids = save_identity
-        .as_ref()
-        .map(|identity| identity.savedata_title_ids.clone());
-    if let Some(identity) = &save_identity {
-        let files: Vec<_> = manifest
-            .iter()
-            .flat_map(|m| &m.files)
-            .filter(|f| !f.raw_path.starts_with("<custom>"))
-            .cloned()
-            .collect();
-        identity.assert_snapshot_files(&files, &[])?;
-    }
-    let current_anchor = anchors::get(ctx, game, &context.environment_id, active.is_none())?;
-    let anchor = match (&retroarch, &active) {
-        (Some((provider, record)), Some(active)) => {
-            let original = match current_anchor {
-                Some(anchor) => Some(anchor),
-                None => anchors::for_snapshot(ctx, game, &active.id)?,
-            };
-            let empty = std::collections::HashMap::new();
-            let state_ids = migration
-                .as_ref()
-                .map(|m| &m.state_id_by_legacy_key)
-                .unwrap_or(&empty);
-            if let (Some(_), Some(original)) = (&migration, &original) {
-                provider.seed_from_legacy_anchor(record, original, state_ids);
-            }
-            crate::emulator::migrate_anchor(
-                &game.shop,
-                &game.object_id,
-                original.as_ref(),
-                &context.environment_id,
-                migration
-                    .as_ref()
-                    .and_then(|m| m.selected_battery_raw_path.as_deref()),
-                state_ids,
-            )
-        }
-        _ => current_anchor,
-    };
+    let anchor = anchors::get(ctx, game, &context.environment_id, active.is_none())?;
     let custom_context = custom_path::context_from_path_context(&context.path_context);
     let remote_custom = manifest
         .as_ref()
@@ -220,9 +144,6 @@ pub fn analyze(
         &remote_files,
         Some(tracked),
     )?;
-    if let Some(identity) = &save_identity {
-        identity.assert_snapshot_files(&remote_files, &bindings.ready)?;
-    }
     let installation_owned: HashSet<String> =
         if options.allow_installation_owned_custom_path_deletion {
             HashSet::new()
@@ -230,40 +151,7 @@ pub fn analyze(
             custom_path_store::installation_owned_raw_paths(&bindings, &context.path_context)
         };
 
-    let preserve_local_missing_ids = crate::emulator::legacy_extra_battery_ids(&remote_files);
-    let mut preserve_cloud_only: HashSet<String> = remote_files
-        .iter()
-        .filter(|f| crate::emulator::is_retroarch_archived_battery(*f))
-        .map(|f| f.file_key())
-        .collect();
-    if let Some((provider, record)) = &retroarch {
-        if remote_files
-            .iter()
-            .any(|f| f.relative_path == "transfer-pak.sav")
-            && provider.active_has_transfer_pak(record) != Some(true)
-        {
-            for file in &remote_files {
-                if file.relative_path == "transfer-pak.sav"
-                    && crate::emulator::parse_retroarch_game_raw_path(&file.raw_path).is_some()
-                {
-                    preserve_cloud_only.insert(file.file_key());
-                }
-            }
-        }
-    }
-
-    let mut local = snapshot::build(
-        ctx,
-        game,
-        &context,
-        Some(bindings.clone()),
-        &remote_files,
-        savedata_title_ids.as_deref(),
-    )?;
-    if let Some(identity) = &save_identity {
-        identity.assert_snapshot_files(&local.files, &bindings.ready)?;
-    }
-    let mut restorable_emulator: HashSet<String> = HashSet::new();
+    let mut local = snapshot::build(ctx, game, &context, Some(bindings.clone()), &remote_files)?;
 
     if let Some(manifest) = &manifest {
         let local_ids: HashSet<String> = local.files.iter().map(|f| f.file_key()).collect();
@@ -290,14 +178,8 @@ pub fn analyze(
                 &subset,
                 Some(&context.path_context),
                 Some(&bindings.ready),
-                savedata_title_ids.as_deref(),
             ) {
                 Ok(plan) => {
-                    for action in &plan.actions {
-                        if crate::emulator::is_emulator_raw_path(&action.file.raw_path) {
-                            restorable_emulator.insert(action.file.file_key());
-                        }
-                    }
                     let actions: Vec<ObservedTarget> = plan
                         .actions
                         .iter()
@@ -322,7 +204,9 @@ pub fn analyze(
                     )?;
                 }
                 Err(error) if restore_plan::is_unavailable_environment(&error) => {
-                    log::warn!("[Cloud Save] Skipping remote target observation without a usable restore environment ({error})");
+                    log::warn!(
+                        "[Cloud Save] Skipping remote target observation without a usable restore environment ({error})"
+                    );
                 }
                 Err(error) => return Err(error),
             }
@@ -343,9 +227,6 @@ pub fn analyze(
         direction,
         resolutions: None,
         preserve_local_missing_raw_paths: &installation_owned,
-        preserve_local_missing_entry_ids: &preserve_local_missing_ids,
-        preserve_cloud_only_entry_ids: &preserve_cloud_only,
-        restorable_emulator_entry_ids: &restorable_emulator,
         treat_local_as_new_raw_paths: &pending_set,
     })?;
     let merged_custom = crate::util::sorted_unique(
@@ -371,18 +252,12 @@ pub fn analyze(
     };
     let mut owned: Vec<String> = installation_owned.into_iter().collect();
     owned.sort();
-    let mut preserve_cloud_only: Vec<String> = preserve_cloud_only.into_iter().collect();
-    preserve_cloud_only.sort();
-    let mut restorable_emulator: Vec<String> = restorable_emulator.into_iter().collect();
-    restorable_emulator.sort();
     Ok(Analysis {
         environment_id: local.environment_id.clone(),
         context,
         custom_path_bindings: bindings,
         pending_custom_path_raw_paths: pending,
         installation_owned_custom_path_raw_paths: owned,
-        preserve_cloud_only_entry_ids: preserve_cloud_only,
-        restorable_emulator_entry_ids: restorable_emulator,
         local,
         sync_direction: direction,
         anchor,

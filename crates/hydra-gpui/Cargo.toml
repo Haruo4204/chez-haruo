@@ -12,10 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 hydra-brand = { path = "../hydra-brand" }
-# Big Picture's language picker: locale-aware sorting and the search's accent
-# folding
-icu_collator = "2"
-unicode-normalization = "0.1"
 anyhow = "1"
 gpui.workspace = true
 gpui_platform.workspace = true
@@ -29,17 +25,15 @@ hydra-core = { path = "../hydra-core" }
 hydra-analytics = { path = "../hydra-analytics" }
 hydra-anim = { path = "../hydra-anim" }
 hydra-i18n = { path = "../hydra-i18n" }
-# Big Picture's focus and navigation logic
-# Big Picture's controllers and its stores and helpers
 hydra-media = { path = "../hydra-media" }
 hydra-store = { path = "../hydra-store" }
 hydra-archive = { path = "../hydra-archive" }
 chrono.workspace = true
 pulldown-cmark.workspace = true
-# parsing the recompilation README's HTML to sanitize it
+# parsing the release notes' HTML to sanitize it
 tl = "0.7"
 hydra-launch = { path = "../hydra-launch" }
-hydra-emulators = { path = "../hydra-emulators" }
+
 hydra-cloud-save = { path = "../hydra-cloud-save" }
 # the save stats parsers, a library loaded at run time
 libloading = "0.8"

@@ -15,7 +15,7 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 
-use crate::cloud_save::pipeline::{discover_local_save_files, BuildLocalGameSnapshotPipelineInput};
+use crate::cloud_save::pipeline::{BuildLocalGameSnapshotPipelineInput, discover_local_save_files};
 use crate::context;
 use crate::ctx::Ctx;
 use crate::error::Result;
@@ -59,7 +59,6 @@ pub fn local_save_files(ctx: &Ctx, game: &GameId) -> Result<Vec<LocalSaveFile>> 
             environment_id: context.environment_id.clone(),
             hash_cache: Vec::new(),
             extra_rules: None,
-            recompilation_rules: None,
         },
     ))?;
     let store_users: HashMap<String, String> = variants

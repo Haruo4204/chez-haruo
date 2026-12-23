@@ -83,6 +83,20 @@ pub fn games() -> Vec<RiotGame> {
         .collect()
 }
 
+/// The icon Riot keeps for the game a program belongs to.
+pub fn icon_of(program: &Path) -> Option<PathBuf> {
+    let wanted = path_key(program);
+    let game = games()
+        .into_iter()
+        .find(|game| path_key(&game.program) == wanted)?;
+    let id = format!("{}.{}", game.product, game.patchline);
+    let icon = data_folder()?
+        .join("Metadata")
+        .join(&id)
+        .join(format!("{id}.ico"));
+    icon.is_file().then_some(icon)
+}
+
 /// Riot's client, from its own list.
 fn client() -> Option<PathBuf> {
     let text = std::fs::read_to_string(data_folder()?.join("RiotClientInstalls.json")).ok()?;

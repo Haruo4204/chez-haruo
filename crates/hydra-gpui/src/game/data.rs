@@ -36,8 +36,6 @@ pub struct Similar {
 
 pub enum Msg {
     Details(Option<steam::AppDetails>, u128),
-    /// The classics hero's data (launchbox games).
-    Classics(super::classics_data::Classics),
     Assets(steam::Assets),
     Stats(Stats),
     Hltb(Vec<Hltb>),
@@ -388,7 +386,7 @@ pub fn fetch_similar(api: Arc<HydraApi>, db: Arc<Db>, shop: String, object_id: S
                         .filter(|s| !s.is_empty())
                         .map(str::to_string)
                 };
-                if game_shop != "steam" && game_shop != "launchbox" {
+                if game_shop != "steam" {
                     return None;
                 }
                 // the card's covers: cover, library, icon (deduplicated),
@@ -434,7 +432,7 @@ pub fn fetch_reviews(
     tx: Tx,
 ) {
     std::thread::spawn(move || {
-        let msg = match reviews::fetch_reviews(&api, &shop, &object_id, skip, &sort, None) {
+        let msg = match reviews::fetch_reviews(&api, &shop, &object_id, skip, &sort) {
             Ok(page) => Msg::Reviews {
                 page,
                 reset,

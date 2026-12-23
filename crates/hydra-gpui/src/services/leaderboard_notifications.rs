@@ -168,7 +168,7 @@ pub fn publish(_cx: &mut App) {
                 .unwrap_or_default();
             fresh(&notifications, &shown, app::now_ms())
         },
-        |notifications, cx| {
+        |notifications, _cx| {
             let items: Vec<(Value, Item)> = notifications
                 .into_iter()
                 .filter_map(|n| item(&n).map(|i| (n, i)))

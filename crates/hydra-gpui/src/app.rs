@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use gpui::{App, AppContext, Context, Entity, Global, RenderImage, SharedString};
+use gpui::{App, AppContext, Entity, Global, RenderImage, SharedString};
 use hydra_core::api::{HydraApi, Options};
 use hydra_db::{Db, keys};
 use hydra_i18n::{Arg, I18n};
@@ -363,9 +363,6 @@ pub struct Session {
     pub unread_chat: u32,
     /// The running game's title and icon URL (under the profile name).
     pub running_game: Option<(SharedString, SharedString)>,
-    /// The running game is a PlayStation / GameCube / Wii classic: its disc
-    /// art (`customIconUrl`, else `iconUrl`; may be empty) for the sidebar disc.
-    pub running_disc: Option<SharedString>,
     /// The raw `userDetails` (`/profile/me`).
     pub details: Option<Value>,
 }
@@ -537,13 +534,4 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or_default()
-}
-
-/// Notify `entity` from a worker thread.
-pub fn notify_later<T: 'static>(entity: gpui::WeakEntity<T>) {
-    ui_thread::invoke(move |cx| {
-        if let Some(e) = entity.upgrade() {
-            e.update(cx, |_, cx: &mut Context<T>| cx.notify());
-        }
-    });
 }

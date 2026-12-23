@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use hydra_core::api::HydraApi;
-use hydra_db::{keys, Db};
+use hydra_db::{Db, keys};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
@@ -93,13 +93,6 @@ impl Ctx {
     /// The game's record in the games sublevel.
     pub fn game(&self, game: &GameId) -> Option<Value> {
         self.db.get_in::<Value>(keys::GAMES, &game.level_key())
-    }
-
-    /// The library's record, else an installed recompilation port's own record
-    /// ([`crate::recompilation::cloud_save_game`]).
-    pub fn cloud_save_game(&self, game: &GameId) -> Option<Value> {
-        self.game(game)
-            .or_else(|| crate::recompilation::cloud_save_game(self, game))
     }
 
     pub fn put_game(&self, game: &GameId, value: &Value) -> Result<()> {

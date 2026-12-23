@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::cloud_save::custom_path_overlap::{
-    check_cloud_save_custom_path_overlap, CheckCloudSaveCustomPathOverlapInput,
-    CheckCloudSaveCustomPathOverlapResult,
+    CheckCloudSaveCustomPathOverlapInput, CheckCloudSaveCustomPathOverlapResult,
+    check_cloud_save_custom_path_overlap,
 };
 use crate::cloud_save::manifest::types::{CloudSaveRule, CloudSaveRuleCondition};
 use crate::context::{GameContext, PathContext};
@@ -459,14 +459,13 @@ pub fn to_rule(custom: &CustomPath) -> CloudSaveRule {
     }
 }
 
-/// The manifest's rules for the game (a recompilation port's own rules,
-/// [`crate::recompilation::save_rules`]).
+/// The manifest's rules for the game.
 pub fn approved_rules(
     ctx: &Ctx,
     game: &GameId,
     context: &GameContext,
 ) -> Result<Vec<CloudSaveRule>> {
-    use crate::cloud_save::manifest::{get_save_rules_for_game, GetSaveRulesForGameInput};
+    use crate::cloud_save::manifest::{GetSaveRulesForGameInput, get_save_rules_for_game};
     let rules = crate::block_on(get_save_rules_for_game(GetSaveRulesForGameInput {
         shop: game.shop.clone(),
         object_id: game.object_id.clone(),
@@ -474,10 +473,6 @@ pub fn approved_rules(
         remote_id: crate::ctx::game_str(context.game.as_ref(), "remoteId").map(str::to_string),
         user_data_path: ctx.user_data.to_string_lossy().into_owned(),
         source_url: None,
-        recompilation_rules: crate::recompilation::save_rules(
-            &context.path_context,
-            crate::ctx::game_str(context.game.as_ref(), "executablePath"),
-        ),
     }))?;
     Ok(rules.rules)
 }

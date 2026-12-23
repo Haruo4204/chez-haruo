@@ -101,7 +101,7 @@ pub fn render(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                     ),
             )
             .child(
-                img("images/emulation/ps2.png")
+                img("images/flame-static.png")
                     .w_full()
                     .h(px(56.))
                     .rounded(px(4.)),
@@ -244,7 +244,7 @@ pub fn render(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                     linear_color_stop(hex(0x0088ff), 1.),
                 ))
                 .child(
-                    img("images/emulation/ps1.png")
+                    img("images/flame-static.png")
                         .absolute()
                         .inset_0()
                         .size_full(),

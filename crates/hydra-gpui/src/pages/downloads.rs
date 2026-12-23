@@ -68,15 +68,6 @@ pub struct DownloadsPage {
     installers: HashMap<String, (String, bool)>,
     /// The request key the availability effect last ran for.
     installer_request: String,
-    /// The PS4 PKG job's hero: its own bar, rolling percentage and logo
-    /// hover, swapped in while it draws.
-    job_progress: Tween,
-    job_slots: Vec<Slot>,
-    job_logo_hover: Tween,
-    /// The job whose Cancel was pressed (`shop:objectId:mode`); a new job
-    /// of the same game starts with Cancel enabled, and leaving the page
-    /// forgets it (`release`).
-    cancelled_job: Option<String>,
     _observe: Option<gpui::Subscription>,
     _games: Option<gpui::Subscription>,
 }
@@ -186,26 +177,6 @@ fn completed_step(entry: &Entry, running: bool, has_installer: Option<bool>) -> 
         // Play turns into Close while the game runs
         return if running { "close" } else { "play" };
     }
-    if text(game, "shop") == Some("launchbox") {
-        let discs = game
-            .get("discs")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        // a PS4 game's PKG download extracts
-        let ps4_pkg = hydra_emulators::known::platform_to_system(text(game, "platform"))
-            == Some("ps4")
-            && download
-                .get("folderName")
-                .and_then(Value::as_str)
-                .is_some_and(|f| f.to_lowercase().ends_with(".pkg"));
-        return if discs > 0 {
-            "play"
-        } else if ps4_pkg {
-            "extract"
-        } else {
-            "open-folder"
-        };
-    }
     let folder = download
         .get("folderName")
         .and_then(Value::as_str)
@@ -255,10 +226,6 @@ impl DownloadsPage {
             last_packet_game: None,
             installers: HashMap::new(),
             installer_request: String::new(),
-            job_progress: Tween::new(0.0, 300.0, ease),
-            job_slots: Vec::new(),
-            job_logo_hover: Tween::new(0.0, 200.0, ease),
-            cancelled_job: None,
             _observe: observe,
             // Play and Close follow the running games
             _games: crate::services::games::entity(cx)
@@ -358,7 +325,6 @@ impl DownloadsPage {
                 let _ = window.drop_image(image);
             }
         }
-        self.cancelled_job = None;
     }
 
     /// A packet: the speed history and the peak.
@@ -693,10 +659,7 @@ impl DownloadsPage {
             )
     }
 
-    /// The hero. `pkg_job` is a PS4 PKG job's (`shop:objectId:mode`, whether
-    /// its Cancel was pressed): it shows extracting, with Cancel in place of
-    /// the download's buttons.
-    #[allow(clippy::too_many_arguments)]
+    /// The hero.
     fn hero(
         &mut self,
         entry: &Entry,
@@ -704,12 +667,10 @@ impl DownloadsPage {
         in_megabytes: bool,
         page_w: f32,
         now: Instant,
-        pkg_job: Option<(String, bool)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let game = &entry.game;
         let download = &entry.download;
-        let is_job = pkg_job.is_some();
         let live = state.last_packet.as_ref().filter(|p| p.game_id == entry.id);
         let extraction = state.extraction.as_ref().filter(|(v, _)| *v == entry.id);
         let extracting = extraction.is_some();
@@ -752,8 +713,7 @@ impl DownloadsPage {
             .or_else(|| text(game, "libraryHeroImageUrl"))
             .or_else(|| text(game, "libraryImageUrl"))
             .map(str::to_string);
-        // a PKG job's chart is white, not the art's colour
-        if let Some(url) = hero_url.as_ref().filter(|_| !is_job) {
+        if let Some(url) = hero_url.as_ref() {
             self.request_color(&entry.id, url, cx);
         }
         let scale = app::scale();
@@ -766,19 +726,10 @@ impl DownloadsPage {
             .or_else(|| text(game, "logoImageUrl"))
             .map(str::to_string);
         let logo = self.image(logo_url.as_deref(), (400.0 * scale) as u32, cx);
-        let color = if is_job {
-            chart_color(None)
-        } else {
-            chart_color(self.colors.get(&entry.id).copied().flatten())
-        };
+        let color = chart_color(self.colors.get(&entry.id).copied().flatten());
 
-        let job_mode = state
-            .ps4_pkg_job
-            .as_ref()
-            .filter(|job| is_job && job.game_id() == entry.id)
-            .map(|job| job.mode);
         let status = match live {
-            _ if extracting || job_mode.is_some() => extracting_label(&entry.id, job_mode),
+            _ if extracting => tr("downloads.extracting").to_string(),
             Some(p) if p.is_checking_files => tr("downloads.checking_files").to_string(),
             Some(p) if p.is_recovering => {
                 let percent = format!("{}%", (p.recovery_progress * 100.0).round() as i64);
@@ -816,12 +767,7 @@ impl DownloadsPage {
             match Eta::from_ms(p.time_remaining) {
                 Eta::In(ms) => {
                     let now_ms = app::now_ms();
-                    hydra_i18n::date::format_distance(
-                        &app::shop_language(),
-                        now_ms + ms,
-                        now_ms,
-                        true,
-                    )
+                    hydra_i18n::date::format_distance(now_ms + ms, now_ms, true)
                 }
                 Eta::VeryLong => tr("downloads.eta_very_long").to_string(),
                 Eta::Stalled if torrent => tr("downloads.waiting_for_seeds").to_string(),
@@ -890,13 +836,8 @@ impl DownloadsPage {
             })
             .on_hover(
                 cx.listener(move |page: &mut DownloadsPage, h: &bool, _, cx| {
-                    // the job hero's tween lives in job_logo_hover between renders
-                    let tween = if is_job {
-                        &mut page.job_logo_hover
-                    } else {
-                        &mut page.logo_hover
-                    };
-                    tween.set(if *h { 1.0 } else { 0.0 }, Instant::now());
+                    page.logo_hover
+                        .set(if *h { 1.0 } else { 0.0 }, Instant::now());
                     cx.notify();
                 }),
             )
@@ -1001,23 +942,6 @@ impl DownloadsPage {
                         )
                     }),
             );
-        // the PKG job's Cancel (Button theme="outline" disabled once pressed:
-        // .5 opacity, not-allowed, the glass hover still on)
-        let job_cancel = pkg_job.filter(|_| extracting).map(|(key, cancelling)| {
-            let button = Self::glass_button("hero-cancel", "x-circle", tr("downloads.cancel"));
-            let button = if cancelling {
-                button
-                    .opacity(theme::DISABLED_OPACITY)
-                    .cursor(gpui::CursorStyle::OperationNotAllowed)
-            } else {
-                button.on_click(cx.listener(move |page: &mut DownloadsPage, _, _, cx| {
-                    page.cancelled_job = Some(key.clone());
-                    crate::services::ps4_pkg::cancel_job();
-                    cx.notify();
-                }))
-            };
-            div().flex().gap(px(8.)).flex_none().child(button)
-        });
         let buttons = (!extracting).then(|| {
             let id_pause = id.clone();
             let id_cancel = id.clone();
@@ -1061,7 +985,6 @@ impl DownloadsPage {
                     .child(eta_row)
                     .child(div().pt(px(4.)).child(bar_el)),
             )
-            .children(job_cancel)
             .children(buttons);
 
         // stats: network / peak, peers, the downloader, the speed chart
@@ -1273,83 +1196,6 @@ impl DownloadsPage {
             .into_any_element()
     }
 
-    /// The PS4 PKG being extracted or applied, shown with
-    /// the hero of a download that is extracting (plus Cancel). It is not
-    /// stored as a download; its game is the library's, else the job's title.
-    fn job_hero(
-        &mut self,
-        state: &Downloads,
-        in_megabytes: bool,
-        page_w: f32,
-        now: Instant,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let Some(job) = state.ps4_pkg_job.as_ref() else {
-            // a retry of the same game is a new job: its Cancel starts enabled
-            self.cancelled_job = None;
-            return None;
-        };
-        let id = job.game_id();
-        let library = app::library();
-        let game = library
-            .iter()
-            .find_map(|group| {
-                group
-                    .members
-                    .iter()
-                    .find(|m| m.identity_key() == id)
-                    .map(|m| Value::Object((*m.0).clone()))
-            })
-            .or_else(|| app::db().get_in::<Value>(keys::GAMES, &id))
-            .unwrap_or_else(|| {
-                serde_json::json!({
-                    "id": id,
-                    "shop": job.shop,
-                    "objectId": job.object_id,
-                    "title": job.title,
-                })
-            });
-        // the library game's download only names its downloader (for the
-        // badge, shown while it is set); the job isn't a download
-        let mut download = Download::new();
-        if let Some(downloader) = game
-            .get("download")
-            .and_then(|d| d.get("downloader"))
-            .filter(|d| !d.is_null())
-        {
-            download.insert("downloader".into(), downloader.clone());
-        }
-        let entry = Entry {
-            id: id.clone(),
-            download,
-            game,
-        };
-        let job_state = Downloads {
-            extraction: Some((id.clone(), job.progress.clamp(0.0, 1.0))),
-            ps4_pkg_job: Some(job.clone()),
-            revision: state.revision,
-            ..Downloads::default()
-        };
-        let key = format!("{id}:{}", job.mode.as_str());
-        let cancelling = self.cancelled_job.as_deref() == Some(key.as_str());
-        std::mem::swap(&mut self.hero_progress, &mut self.job_progress);
-        std::mem::swap(&mut self.slots, &mut self.job_slots);
-        std::mem::swap(&mut self.logo_hover, &mut self.job_logo_hover);
-        let hero = self.hero(
-            &entry,
-            &job_state,
-            in_megabytes,
-            page_w,
-            now,
-            Some((key, cancelling)),
-            cx,
-        );
-        std::mem::swap(&mut self.hero_progress, &mut self.job_progress);
-        std::mem::swap(&mut self.slots, &mut self.job_slots);
-        std::mem::swap(&mut self.logo_hover, &mut self.job_logo_hover);
-        Some(div().id("ps4-pkg-job").child(hero).into_any_element())
-    }
-
     fn small_button(
         id: SharedString,
         primary: bool,
@@ -1428,7 +1274,7 @@ impl DownloadsPage {
         let size = match extraction {
             Some((_, p)) => format!(
                 "{} ({}%)",
-                extracting_label(&entry.id, None),
+                tr("downloads.extracting"),
                 (p * 100.0).round() as i64
             ),
             None => final_size(download, None),
@@ -2197,18 +2043,13 @@ impl Render for DownloadsPage {
                 extraction: s.extraction.clone(),
                 revision: s.revision,
                 seeding: s.seeding.clone(),
-                ps4_pkg_job: s.ps4_pkg_job.clone(),
                 resuming: s.resuming.clone(),
             }
         };
         let in_megabytes = app::preference("showDownloadSpeedInMegabytes");
         let (downloading, queued, completed) = self.groups(&state);
         self.sync_installers(&completed, cx);
-        // a PKG job counts
-        let has_any = state.ps4_pkg_job.is_some()
-            || !downloading.is_empty()
-            || !queued.is_empty()
-            || !completed.is_empty();
+        let has_any = !downloading.is_empty() || !queued.is_empty() || !completed.is_empty();
         crate::components::binary_not_found::dev_show_once(cx);
         let base = div()
             .id("downloads")
@@ -2262,24 +2103,11 @@ impl Render for DownloadsPage {
                 .into_any_element();
         }
         let page_w = self.scroll.viewport_width();
-        let job_hero = self.job_hero(&state, in_megabytes, page_w, now, cx);
         let hero = downloading
             .first()
-            .map(|e| self.hero(e, &state, in_megabytes, page_w, now, None, cx));
-        // the groups' gap after a hero (24px between two heroes)
-        let has_hero = hero.is_some() || job_hero.is_some();
-        let hero = match (job_hero, hero) {
-            (Some(job), Some(hero)) => Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(24.))
-                    .child(job)
-                    .child(hero)
-                    .into_any_element(),
-            ),
-            (job, hero) => job.or(hero),
-        };
+            .map(|e| self.hero(e, &state, in_megabytes, page_w, now, cx));
+        // the groups' gap after the hero
+        let has_hero = hero.is_some();
         let queued_el = (!queued.is_empty()).then(|| {
             self.group(
                 tr("downloads.queued_downloads"),
@@ -2307,12 +2135,6 @@ impl Render for DownloadsPage {
         });
         let animating = self.hero_progress.running(now)
             || self.logo_hover.running(now)
-            || self.job_progress.running(now)
-            || self.job_logo_hover.running(now)
-            || self.job_slots.iter().any(|s| {
-                s.changed
-                    .is_some_and(|at| now.duration_since(at) < Duration::from_millis(650))
-            })
             || self.bars.values().any(|t| t.running(now))
             || self.slots.iter().any(|s| {
                 s.changed
@@ -2338,24 +2160,4 @@ impl Render for DownloadsPage {
         .child(body)
         .into_any_element()
     }
-}
-
-fn extracting_label(
-    game_id: &str,
-    job_mode: Option<hydra_emulators::ps4_pkg::job::Mode>,
-) -> String {
-    use hydra_emulators::ps4_pkg::job::Mode;
-    let stage = match job_mode {
-        Some(Mode::Extract) => Some("install"),
-        Some(Mode::Update) => Some("update"),
-        Some(Mode::Dlc) => Some("dlc"),
-        None => hydra_emulators::ps4_pkg::download::stage(game_id),
-    };
-    tr(match stage {
-        Some("install") => "downloads.installing",
-        Some("update") => "downloads.applying_update",
-        Some("dlc") => "downloads.applying_dlc",
-        _ => "downloads.extracting",
-    })
-    .to_string()
 }

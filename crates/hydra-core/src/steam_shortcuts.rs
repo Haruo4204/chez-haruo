@@ -320,20 +320,16 @@ fn shortcut_app_id(game: &Obj) -> Option<u32> {
         .filter(|id| *id != 0)
 }
 
-/// A shortcut for the game found without its app id: the classics by launch
-/// options, other games by executable or title.
-fn matches_game(game: &Obj, shop: &str, object_id: &str, shortcut: &Node) -> bool {
-    if shop == "launchbox" {
-        let arguments = shortcut_arguments(&run_deep_link(shop, object_id));
-        return shortcut.text("LaunchOptions").as_deref() == Some(arguments.as_str());
-    }
+/// A shortcut for the game found without its app id by executable or
+/// title.
+fn matches_game(game: &Obj, shortcut: &Node) -> bool {
     let executable = text(game, "executablePath");
     (executable.is_some() && shortcut.text("Exe") == executable)
         || shortcut.text("appname") == text(game, "title")
 }
 
-fn has_launch_target(game: &Obj, shop: &str) -> bool {
-    text(game, "executablePath").is_some() || shop == "launchbox"
+fn has_launch_target(game: &Obj) -> bool {
+    text(game, "executablePath").is_some()
 }
 
 /// Whether any Steam user has the game's shortcut. A match found by name or
@@ -343,7 +339,7 @@ pub fn check(db: &Db, steam: Option<&Path>, shop: &str, object_id: &str) -> Resu
     let Some(game) = db.get_in::<Obj>(keys::GAMES, &key) else {
         return Ok(false);
     };
-    if !has_launch_target(&game, shop) {
+    if !has_launch_target(&game) {
         return Ok(false);
     }
     let Some(steam) = steam else {
@@ -362,15 +358,11 @@ pub fn check(db: &Db, steam: Option<&Path>, shop: &str, object_id: &str) -> Resu
         Ok(None)
     };
     if let Some(stored) = shortcut_app_id(&game)
-        && find(&|item: &Node| {
-            item.int("appid") == Some(stored)
-                && (shop != "launchbox" || matches_game(&game, shop, object_id, item))
-        })?
-        .is_some()
+        && find(&|item: &Node| item.int("appid") == Some(stored))?.is_some()
     {
         return Ok(true);
     }
-    let Some(found) = find(&|item: &Node| matches_game(&game, shop, object_id, item))? else {
+    let Some(found) = find(&|item: &Node| matches_game(&game, item))? else {
         return Ok(false);
     };
     // Store the app id on the game.
@@ -538,20 +530,14 @@ fn add_for_user(
     user: &str,
     shortcut: &Node,
     title: &str,
-    shop: &str,
     assets: &Downloaded,
 ) -> Result<(), String> {
     log::info!("Adding shortcut for Steam user {user}");
     let mut shortcuts = read_shortcuts(steam, user)?;
-    let duplicate = if shop == "launchbox" {
-        let options = shortcut.text("LaunchOptions");
-        shortcuts.iter().any(|s| s.text("LaunchOptions") == options)
-    } else {
-        shortcuts
-            .iter()
-            .any(|s| s.text("appname").as_deref() == Some(title))
-    };
-    if duplicate {
+    if shortcuts
+        .iter()
+        .any(|s| s.text("appname").as_deref() == Some(title))
+    {
         return Ok(());
     }
     let app_id = shortcut.int("appid").unwrap_or_default();
@@ -598,22 +584,8 @@ pub fn create(
     let Some(game) = db.get_in::<Obj>(keys::GAMES, &key) else {
         return Ok(());
     };
-    if !has_launch_target(&game, shop) {
+    if !has_launch_target(&game) {
         return Err("No executable path found for game".into());
-    }
-    let is_classics = shop == "launchbox";
-    if is_classics {
-        let disc = text(&game, "selectedDiscPath").or_else(|| {
-            game.get("discs")
-                .and_then(Value::as_array)
-                .and_then(|d| d.first())
-                .and_then(|d| d.get("path"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-        if !disc.is_some_and(|d| Path::new(&d).exists()) {
-            return Err("Classic games need an available disc before creating a shortcut".into());
-        }
     }
     let steam = env.steam.ok_or("No Steam user ID found")?;
     let users = user_ids(steam);
@@ -628,28 +600,20 @@ pub fn create(
         env.fetch,
     );
     let title = text(&game, "title").unwrap_or_default();
-    let deep_link = is_classics.then(|| run_deep_link(shop, object_id));
-    let (executable, launch_options) = match &deep_link {
-        Some(link) => (hydra_executable_path(), shortcut_arguments(link)),
-        None => (
-            text(&game, "executablePath").unwrap_or_default(),
-            String::new(),
-        ),
-    };
     let icon = downloaded
         .icon
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned());
     let shortcut = compose(
         &title,
-        &executable,
+        &text(&game, "executablePath").unwrap_or_default(),
         icon.as_deref(),
         open_vr,
-        deep_link.as_deref(),
-        &launch_options,
+        None,
+        "",
     );
     for user in &users {
-        add_for_user(steam, user, &shortcut, &title, shop, &downloaded)?;
+        add_for_user(steam, user, &shortcut, &title, &downloaded)?;
     }
     let app_id = shortcut.int("appid").unwrap_or_default();
     let _ = library_actions::update_game_record(db, &key, |game| {
@@ -657,7 +621,6 @@ pub fn create(
     });
     // On Linux, Steam's compatdata prefix becomes the game's Wine prefix.
     if cfg!(target_os = "linux")
-        && !is_classics
         && text(&game, "winePrefixPath").is_none()
         && let Some(root) = &env.linux_steam_root
     {
@@ -686,7 +649,7 @@ pub fn delete(db: &Db, steam: Option<&Path>, shop: &str, object_id: &str) -> Res
         log::info!("[deleteSteamShortcut] No game or executable found for {shop}-{object_id}");
         return Ok(false);
     };
-    if !has_launch_target(&game, shop) {
+    if !has_launch_target(&game) {
         log::info!("[deleteSteamShortcut] No game or executable found for {shop}-{object_id}");
         return Ok(false);
     }

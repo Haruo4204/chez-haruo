@@ -102,15 +102,9 @@ fn with_open<R>(f: impl FnOnce(&mut Open) -> R) -> Option<R> {
     OPEN.with(|o| o.borrow_mut().as_mut().map(f))
 }
 
-/// An executable path, or a classics game with discs.
+/// An executable path.
 fn can_play(group: &Presentation) -> bool {
-    let game = &group.game;
-    game.executable_path().is_some_and(|p| !p.is_empty())
-        || (game.shop() == "launchbox"
-            && game
-                .get("discs")
-                .and_then(Value::as_array)
-                .is_some_and(|d| !d.is_empty()))
+    group.game.executable_path().is_some_and(|p| !p.is_empty())
 }
 
 /// Remove files' Hydra target: the member with a download folder.
@@ -283,7 +277,6 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
             if pinned { "pin-slash" } else { "pin" },
         )
         .disabled(deleting),
-        Item::new("customize", tr("game_details.customize_game"), "image").disabled(deleting),
     ];
     if game.shop() != "custom" {
         manage.push(
@@ -313,48 +306,6 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
         .keep_open()
         .disabled(deleting || open.visibility_pending || !signed_in),
     );
-    // a PS4 game with an extracted folder takes an update
-    if game.shop() == "launchbox"
-        && crate::services::ps4_pkg::has_game_folder(
-            game.shop(),
-            game.object_id(),
-            &crate::services::ps4_pkg::disc_key(&game.0),
-        ) == Some(true)
-    {
-        let picking = crate::services::ps4_pkg::is_picking(
-            game.shop(),
-            game.object_id(),
-            hydra_emulators::ps4_pkg::actions::Accept::Update,
-        );
-        manage.push(
-            Item::new(
-                "apply-ps4-update",
-                tr("game_details.apply_ps4_update"),
-                "sync",
-            )
-            .disabled(deleting || picking),
-        );
-        let picking_dlc = crate::services::ps4_pkg::is_picking(
-            game.shop(),
-            game.object_id(),
-            hydra_emulators::ps4_pkg::actions::Accept::Dlc,
-        );
-        if crate::services::ps4_pkg::has_emulator_game_folder(
-            game.shop(),
-            game.object_id(),
-            &crate::services::ps4_pkg::disc_key(&game.0),
-        ) == Some(true)
-        {
-            manage.push(
-                Item::new(
-                    "apply-ps4-dlc",
-                    tr("game_details.apply_ps4_dlc"),
-                    "package-plus",
-                )
-                .disabled(deleting || picking_dlc),
-            );
-        }
-    }
     if has_executable {
         manage.push(
             Item::new("open-folder", tr("game_details.open_folder"), "folder").disabled(deleting),
@@ -433,6 +384,9 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
         manage.retain(|item| !ONLINE_ONLY.contains(&item.id.as_str()));
     }
     list.push(
+        Item::new("customize", tr("game_details.change_picture"), "image").disabled(deleting),
+    );
+    list.push(
         Item::new("manage", tr("game_details.options"), "gear")
             .disabled(deleting)
             .submenu(manage),
@@ -482,13 +436,6 @@ pub fn show(
         selected_collection,
         group: group.clone(),
     };
-    // the PS4 game folder is asked for on every open
-    crate::services::ps4_pkg::ask_game_folder(
-        game.shop(),
-        game.object_id(),
-        &crate::services::ps4_pkg::disc_key(&game.0),
-        true,
-    );
     let list = items(&open, cx);
     let plain_danger = !game.executable_path().is_some_and(|p| !p.is_empty());
     OPEN.with(|o| *o.borrow_mut() = Some(open));
@@ -540,9 +487,17 @@ fn dev_menu(cx: &mut App) {
         dropdown::show(
             vec![
                 dropdown::Item::new("open", tr("game_details.open_folder"), "file-directory"),
-                dropdown::Item::new("update", tr("game_details.apply_ps4_update"), "sync-16"),
-                dropdown::Item::new("uninstall", tr("recompilation.uninstall"), "trash-16")
-                    .danger(),
+                dropdown::Item::new(
+                    "update",
+                    tr("game_details.edit_game_modal_button"),
+                    "pencil",
+                ),
+                dropdown::Item::new(
+                    "uninstall",
+                    tr("library.context_menu_uninstall"),
+                    "trash-16",
+                )
+                .danger(),
             ],
             anchor,
             dropdown::Align::Start,
@@ -698,7 +653,6 @@ fn activated(id: &str, window: &mut Window, cx: &mut App) {
             if games::is_running(game.id(), cx) {
                 games::close(game.shop(), game.object_id());
             } else if can_play(&group) {
-                // classics launch through their emulator
                 games::play(game.shop(), game.object_id(), cx);
             } else {
                 if !hydra_core::config::ONLINE_SERVICES {
@@ -766,22 +720,6 @@ fn activated(id: &str, window: &mut Window, cx: &mut App) {
             let value = !with_open(|o| o.concealed).unwrap_or(false);
             set_visibility(Visibility::Concealed, value, cx);
         }
-        "apply-ps4-update" => crate::services::ps4_pkg::pick(
-            game.shop(),
-            game.object_id(),
-            hydra_emulators::ps4_pkg::actions::Accept::Update,
-            |_| {},
-            None,
-            cx,
-        ),
-        "apply-ps4-dlc" => crate::services::ps4_pkg::pick(
-            game.shop(),
-            game.object_id(),
-            hydra_emulators::ps4_pkg::actions::Accept::Dlc,
-            |_| {},
-            None,
-            cx,
-        ),
         "open-folder" => {
             if let Some(exe) = game.executable_path() {
                 crate::game::options::reveal(std::path::Path::new(exe));

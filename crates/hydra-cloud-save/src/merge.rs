@@ -2,14 +2,10 @@
 //! anchor (the last agreed snapshot), file by file. Anything changed on both
 //! sides becomes a conflict for the user; a deletion only counts when the
 //! scan of its folder was complete.
-//!
-//! Emulator atomic groups (an RPCS3 slot, a RetroArch state with its
-//! picture, RetroArch's battery files) change together: when both sides
-//! changed a group, every file of it is a conflict.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::error::{fail, Result};
+use crate::error::{Result, fail};
 use crate::model::{
     ConflictResolution, Coverage, FileIdentity, SnapshotFile, SnapshotVariant, SyncAnchor,
 };
@@ -51,9 +47,6 @@ pub struct MergeInput<'a> {
     pub direction: Direction,
     pub resolutions: Option<&'a HashMap<String, ConflictResolution>>,
     pub preserve_local_missing_raw_paths: &'a HashSet<String>,
-    pub preserve_local_missing_entry_ids: &'a HashSet<String>,
-    pub preserve_cloud_only_entry_ids: &'a HashSet<String>,
-    pub restorable_emulator_entry_ids: &'a HashSet<String>,
     pub treat_local_as_new_raw_paths: &'a HashSet<String>,
 }
 
@@ -69,9 +62,6 @@ impl<'a> MergeInput<'a> {
             direction: Direction::Bidirectional,
             resolutions: None,
             preserve_local_missing_raw_paths: empty,
-            preserve_local_missing_entry_ids: empty,
-            preserve_cloud_only_entry_ids: empty,
-            restorable_emulator_entry_ids: empty,
             treat_local_as_new_raw_paths: empty,
         }
     }
@@ -102,10 +92,6 @@ fn index_unique(files: &[SnapshotFile]) -> Result<HashMap<String, &SnapshotFile>
         }
     }
     Ok(out)
-}
-
-fn is_emulator_raw_path(raw_path: &str) -> bool {
-    raw_path.starts_with("<emulator>/")
 }
 
 struct CoverageState {
@@ -216,91 +202,11 @@ pub fn merge(input: &MergeInput) -> Result<MergeResult> {
     let mut unresolved = BTreeSet::new();
     let restore_empty_local = input.local_files.is_empty() && !input.remote_files.is_empty();
 
-    // The atomic group key (and whether it is a RetroArch group), from the id.
-    let group_of = |id: &str| -> Option<(String, bool)> {
-        let (variant, raw, relative) = serde_json::from_str::<(String, String, String)>(id).ok()?;
-        let key = crate::emulator::atomic_group_key(&variant, &raw, &relative)?;
-        let retroarch = crate::emulator::retroarch_group_key(&variant, &raw, &relative).is_some();
-        Some((key, retroarch))
-    };
-    let mut slot_changes: HashMap<String, (bool, bool)> = HashMap::new();
-    for id in &ids {
-        let Some((key, _)) = group_of(id) else {
-            continue;
-        };
-        let local = local_by_id.get(*id).copied();
-        let remote = remote_by_id.get(*id).copied();
-        let base = base_by_id.get(*id).copied();
-        if same_bytes(local.map(bytes), remote.map(bytes)) {
-            continue;
-        }
-        let changes = slot_changes.entry(key).or_default();
-        changes.0 |= match local {
-            Some(local) => !same_bytes(Some(bytes(local)), base),
-            None => {
-                base.is_some()
-                    && remote.is_some_and(|r| coverage_state(input.coverage, r).proves_deletion)
-            }
-        };
-        changes.1 |= match remote {
-            Some(remote) => !same_bytes(Some(bytes(remote)), base),
-            None => base.is_some(),
-        };
-    }
-    let divergent: HashSet<String> = slot_changes
-        .into_iter()
-        .filter(|(_, (local, remote))| *local && *remote)
-        .map(|(key, _)| key)
-        .collect();
-
     for id in ids {
         let local = local_by_id.get(id).copied();
         let remote = remote_by_id.get(id).copied();
         let base = base_by_id.get(id).copied();
         let resolution = input.resolutions.and_then(|r| r.get(id)).copied();
-
-        if let Some((key, retroarch)) = group_of(id) {
-            if divergent.contains(&key)
-                && (retroarch
-                    || local.is_some()
-                    || remote.is_none_or(|r| coverage_state(input.coverage, r).proves_deletion))
-            {
-                if same_bytes(local.map(bytes), remote.map(bytes)) {
-                    if let Some(remote) = remote {
-                        files.push(remote.clone());
-                    }
-                    continue;
-                }
-                match resolution {
-                    Some(ConflictResolution::KeepLocal) => match local {
-                        Some(local) => files.push(local.clone()),
-                        None => {
-                            delete_remote.insert(id.clone());
-                        }
-                    },
-                    Some(ConflictResolution::KeepRemote) => match remote {
-                        Some(remote) => {
-                            files.push(remote.clone());
-                            restore.insert(id.clone());
-                        }
-                        None => {
-                            delete_local.insert(id.clone());
-                        }
-                    },
-                    None => {
-                        if let Some(remote) = remote {
-                            files.push(remote.clone());
-                        }
-                        conflicts.push(Conflict {
-                            entry_id: id.clone(),
-                            local: local.cloned(),
-                            remote: remote.cloned(),
-                        });
-                    }
-                }
-                continue;
-            }
-        }
 
         match (local, remote) {
             (Some(local), None) => {
@@ -326,15 +232,6 @@ pub fn merge(input: &MergeInput) -> Result<MergeResult> {
                 }
             }
             (None, Some(remote)) => {
-                if input.preserve_cloud_only_entry_ids.contains(id) {
-                    files.push(remote.clone());
-                    continue;
-                }
-                if input.preserve_local_missing_entry_ids.contains(id) {
-                    files.push(remote.clone());
-                    unresolved.insert(id.clone());
-                    continue;
-                }
                 if input
                     .preserve_local_missing_raw_paths
                     .contains(&remote.raw_path)
@@ -348,17 +245,9 @@ pub fn merge(input: &MergeInput) -> Result<MergeResult> {
                     files.push(remote.clone());
                     continue;
                 }
-                if coverage.incomplete && input.restorable_emulator_entry_ids.contains(id) {
-                    files.push(remote.clone());
-                    restore.insert(id.clone());
-                    unresolved.insert(id.clone());
-                    continue;
-                }
                 if restore_empty_local {
                     files.push(remote.clone());
-                    if !coverage.incomplete || !is_emulator_raw_path(&remote.raw_path) {
-                        restore.insert(id.clone());
-                    }
+                    restore.insert(id.clone());
                     if base.is_none() || !coverage.has_coverage || coverage.incomplete {
                         unresolved.insert(id.clone());
                     }
@@ -610,7 +499,6 @@ pub fn reconcile_remote_target_observations(
             hash: observed_hash.clone(),
             size_bytes: *observed_size,
             last_modified_at: observed_modified.clone(),
-            state_metadata: remote.state_metadata.clone(),
         };
         let rule_id = stable_id(&["remote-target-rule", &remote.raw_path]);
         let source = crate::snapshot::SourceFile {
@@ -635,7 +523,6 @@ pub fn reconcile_remote_target_observations(
             },
             confidence: "exact".into(),
             provenance: vec![format!("remote-target:{rule_id}")],
-            state_metadata: observed.state_metadata.clone(),
         };
         out.files.push(observed);
         out.source_files.push(source);

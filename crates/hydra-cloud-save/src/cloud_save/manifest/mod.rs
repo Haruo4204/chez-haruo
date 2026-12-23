@@ -11,24 +11,15 @@ use std::path::Path;
 
 use crate::cloud_save::error::Error;
 
-pub use types::{GameSaveRules, GetSaveRulesForGameInput, RecompilationSaveRule, SaveRuleHints};
+pub use types::{GameSaveRules, GetSaveRulesForGameInput, SaveRuleHints};
 
-/// The game's save rules: a recompilation port's own rules; else the per-game
+/// The game's save rules: the per-game
 /// document from the Hydra API (cached on disk); else the legacy YAML manifest
 /// (no API document cached and the API unreachable, signed out, or a shop the
 /// endpoint does not serve). A custom `source_url` always reads that YAML.
 pub async fn get_save_rules_for_game(
     input: GetSaveRulesForGameInput,
 ) -> Result<GameSaveRules, Error> {
-    if let Some(recompilation_rules) = input.recompilation_rules {
-        hints::remember(&input.shop, &input.object_id, &SaveRuleHints::default());
-        return Ok(rules::build_recompilation_save_rules(
-            input.shop,
-            input.object_id,
-            &recompilation_rules,
-        ));
-    }
-
     let user_data_path = Path::new(&input.user_data_path);
     let custom_source = input
         .source_url

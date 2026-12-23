@@ -4,8 +4,7 @@
 //! Danger zone.
 //!
 //! Customization is game/assets.rs; Hydra Cloud (cloud saves v2) shows the
-//! cloud save panel, and a classics game's Hydra Cloud its emulation saves
-//! (`emulation_saves::game_view`).
+//! cloud save panel.
 //!
 //! Compatibility (Linux) is game/compat.rs; Epic cloud is game/epic_cloud.rs.
 //!
@@ -22,9 +21,7 @@ use gpui::{
     prelude::*, px, svg,
 };
 use gpui_elements::editable_text::{EditableTextState, TextChanged};
-use hydra_core::cloud_save_visibility::{
-    self as visibility, AccessAction, CategoryAvailability, EMULATION_SAVES_CATEGORY,
-};
+use hydra_core::cloud_save_visibility::{self as visibility, AccessAction, CategoryAvailability};
 use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library_actions;
 use hydra_db::keys;
@@ -57,8 +54,6 @@ pub struct OptionsModal {
     deleting: bool,
     /// Locations: Transfer Game (transfer_ui.rs)
     pub(super) transfer: super::transfer_ui::TransferForm,
-    /// General: a classics game's discs (options_discs.rs)
-    pub(super) discs: super::options_discs::DiscField,
     prefix_text: SelectableText,
     _subs: Vec<gpui::Subscription>,
 }
@@ -84,27 +79,8 @@ fn download(key: &str) -> Option<Map<String, Value>> {
     app::db().get_in::<Map<String, Value>>(keys::DOWNLOADS, key)
 }
 
-/// The General section shown (the modal opening on General, or the General
-/// category picked): a PS4 game's folder is asked for again, the update row
-/// hidden until the answer.
-fn general_mounted(shop: &str, object_id: &str) {
-    let game = record(&key(shop, object_id));
-    let platform = game.get("platform").and_then(Value::as_str);
-    if hydra_core::emulation::platform_to_system(platform) == Some("ps4") {
-        crate::services::ps4_pkg::ask_game_folder(
-            shop,
-            object_id,
-            &crate::services::ps4_pkg::disc_key(&game),
-            false,
-        );
-    }
-}
-
 /// Which cloud categories show, and what picking one does.
-fn cloud_availability(shop: &str, object_id: &str) -> CategoryAvailability {
-    let game = record(&key(shop, object_id));
-    let platform = game.get("platform").and_then(Value::as_str);
-    let visibility = visibility::get_cloud_save_visibility(shop, platform);
+fn cloud_availability(shop: &str, _object_id: &str) -> CategoryAvailability {
     // the dev mock (HYDRA_CLOUD_SAVE_MOCK) stands in for a subscriber
     let cloud_mock = crate::cloud_save::ui::mock::state().is_some();
     // the session's active subscription (the cloud save context keeps it)
@@ -112,8 +88,7 @@ fn cloud_availability(shop: &str, object_id: &str) -> CategoryAvailability {
         cloud_mock || hydra_cloud_save::ctx::try_ctx().is_some_and(|c| c.has_active_subscription());
     CategoryAvailability {
         access: visibility::access_action(cloud_mock || app::api().is_logged_in(), subscribed),
-        show_v2: visibility.show_v2,
-        show_emulation_saves: crate::emulation_saves::game_platform(shop, object_id).is_some(),
+        show_v2: visibility::has_cloud_saves(shop),
         // Epic cloud settings for the page's Epic member
         show_epic_cloud: crate::game::epic_cloud_available(),
         show_downloads: shop != "custom",
@@ -123,16 +98,11 @@ fn cloud_availability(shop: &str, object_id: &str) -> CategoryAvailability {
 /// Picking a category: hidden cloud categories can't be picked, and Hydra
 /// Cloud needs an active subscription (else the Hydra Cloud paywall).
 fn allow_category(shop: &str, object_id: &str, category: &str) -> bool {
-    if category != "hydra_cloud" && category != EMULATION_SAVES_CATEGORY {
+    if category != "hydra_cloud" {
         return true;
     }
     let availability = cloud_availability(shop, object_id);
-    let shown = if category == "hydra_cloud" {
-        availability.show_v2
-    } else {
-        availability.show_emulation_saves
-    };
-    if !shown {
+    if !availability.show_v2 {
         return false;
     }
     match availability.access {
@@ -147,18 +117,18 @@ fn allow_category(shop: &str, object_id: &str, category: &str) -> bool {
 
 /// The categories the sidebar shows: ids, icons and labels.
 fn categories(shop: &str, object_id: &str) -> Vec<(&'static str, &'static str, SharedString)> {
-    let mut list = vec![(
-        "general",
-        "gear",
-        tr("game_details.settings_category_general"),
-    )];
-    if shop != "launchbox" {
-        list.push((
+    let mut list = vec![
+        (
+            "general",
+            "gear",
+            tr("game_details.settings_category_general"),
+        ),
+        (
             "locations",
             "file-directory",
             tr("game_details.settings_category_locations"),
-        ));
-    }
+        ),
+    ];
     list.push((
         "assets",
         "image",
@@ -294,11 +264,6 @@ impl GamePage {
             "general"
         };
         super::option_actions::opened(&shop, &object_id);
-        // the emulation saves, on their category
-        crate::emulation_saves::category_shown(&shop, &object_id, category);
-        if category == "general" {
-            general_mounted(&shop, &object_id);
-        }
         if category == "hydra_cloud" && self.options_opener.is_some() {
             self.options_cloud = crate::cloud_save::page::OptionsGame::open(&shop, &object_id);
         }
@@ -316,7 +281,6 @@ impl GamePage {
             launch_generation: 0,
             deleting: false,
             transfer: super::transfer_ui::TransferForm::new(cx),
-            discs: Default::default(),
             prefix_text: SelectableText::new(cx),
             _subs: subs,
         });
@@ -823,9 +787,7 @@ impl GamePage {
                 .any(|c| c.0 == o.category)
         {
             o.category = "general";
-            general_mounted(&o.shop, &o.object_id);
         }
-        self.prepare_option_discs(now, cx);
         let o = self.options.as_ref()?;
         if o.anim.running(now) {
             self.needs_frame = true;
@@ -896,9 +858,6 @@ impl GamePage {
                                 if let Some(o) = page.options.as_mut()
                                     && allow_category(&o.shop, &o.object_id, id)
                                 {
-                                    if id == "general" && o.category != "general" {
-                                        general_mounted(&o.shop, &o.object_id);
-                                    }
                                     if id == "hydra_cloud"
                                         && page.options_opener.is_some()
                                         && page.options_cloud.is_none()
@@ -910,11 +869,6 @@ impl GamePage {
                                             );
                                     }
                                     o.category = id;
-                                    crate::emulation_saves::category_shown(
-                                        &o.shop,
-                                        &o.object_id,
-                                        id,
-                                    );
                                 }
                                 cx.notify();
                             }))
@@ -987,15 +941,6 @@ impl GamePage {
                     || (o.shop == "epic" && flag("hasActiveEpicImport"));
                 let source = if o.shop == "epic" { "epic" } else { "steam" };
                 let has_launch = !o.launch_text.trim().is_empty();
-                let show_launch = o.shop != "launchbox"
-                    || game
-                        .get("discs")
-                        .and_then(Value::as_array)
-                        .is_some_and(|d| {
-                            d.iter().any(|disc| {
-                                disc.get("isExecutable").and_then(Value::as_bool) == Some(true)
-                            })
-                        });
                 let mut sections: Vec<AnyElement> = Vec::new();
                 sections.push(
                     div()
@@ -1028,8 +973,6 @@ impl GamePage {
                         )
                         .into_any_element(),
                 );
-                // a classics game's discs (in place of the executable)
-                sections.extend(self.option_discs(&game, general_header, window, cx));
                 if steam_import {
                     sections.push(
                             div()
@@ -1083,9 +1026,8 @@ impl GamePage {
                     general_header,
                     window,
                 ));
-                // the launch options: a classics game's only with an
-                // executable disc
-                if show_launch {
+                // the launch options
+                {
                     sections.push(
                         div()
                             .flex()
@@ -1270,17 +1212,7 @@ impl GamePage {
             }
             // Customization
             "assets" => {
-                let page = cx.entity().downgrade();
-                super::assets::panel(
-                    &o.record_identity.0,
-                    &o.record_identity.1,
-                    move |_, cx| {
-                        let _ = page.update(cx, |page, cx| page.close_options(cx));
-                        crate::shell::navigate("/settings?tab=content_gameplay", cx);
-                    },
-                    window,
-                    cx,
-                )
+                super::assets::panel(&o.record_identity.0, &o.record_identity.1, window, cx)
             }
             "compatibility" => {
                 super::compat::panel(&o.shop, &o.object_id, &o.prefix_text, window, cx)
@@ -1290,13 +1222,6 @@ impl GamePage {
                 let running = crate::services::games::is_running(&key(&o.shop, &o.object_id), cx);
                 super::epic_cloud::panel(running, window, cx)
             }
-            // a classics game's Hydra Cloud: its emulation saves
-            EMULATION_SAVES_CATEGORY => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(crate::emulation_saves::game_view::render(window, cx))
-                .into_any_element(),
             // Hydra Cloud: the title, the description, the panel (the
             // header's lines 4px apart, the description at 20px)
             "hydra_cloud" => div()

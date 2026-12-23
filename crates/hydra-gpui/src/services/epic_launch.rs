@@ -188,7 +188,7 @@ pub fn game_command(
 /// Spawn the game detached; its pid.
 fn spawn(parameters: &LaunchParameters, launch_options: Option<&str>) -> Result<u32, String> {
     if hydra_core::test_mode::block("Epic game launch") {
-        return Err("Big Picture test run: no launch".into());
+        return Err("test run: no launch".into());
     }
     let resolved = game_command(parameters, launch_options).ok_or("invalid-path")?;
     let mut command = hydra_core::process::command(&resolved.command);
