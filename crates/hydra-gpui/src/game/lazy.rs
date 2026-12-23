@@ -90,6 +90,11 @@ impl LazyParts {
         )
     }
 
+    /// Where the part `key` was last drawn, in the window.
+    pub fn bounds(&self, key: &str) -> Option<Bounds<Pixels>> {
+        self.slots.get(key).and_then(|m| m.get())
+    }
+
     /// `el`, measured as the part `key`.
     pub fn track(&mut self, key: impl Into<SharedString>, el: AnyElement) -> AnyElement {
         let key = key.into();

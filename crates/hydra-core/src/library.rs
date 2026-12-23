@@ -356,6 +356,10 @@ pub fn load_library(
         );
         if let Some(assets) = &composed {
             for (k, v) in assets {
+                // a game without a shop keeps its own picture over an empty one
+                if shop == "custom" && !truthy_value(v) {
+                    continue;
+                }
                 row.set(k, v.clone());
             }
         }

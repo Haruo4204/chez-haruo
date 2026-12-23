@@ -171,6 +171,8 @@ pub struct InstalledApp {
     pub app_id: String,
     pub name: Option<String>,
     pub install_directory: PathBuf,
+    /// Steam's number for the installed version.
+    pub build_id: Option<String>,
 }
 
 const STATE_FULLY_INSTALLED: i64 = 4;
@@ -215,6 +217,7 @@ fn read_installed_app(library: &Path, manifest: &Path, app_id: &str) -> Option<I
         app_id: app_id.to_string(),
         name: manifest_value(&content, "name"),
         install_directory: directory,
+        build_id: manifest_value(&content, "buildid").filter(|id| !id.is_empty() && id != "0"),
     })
 }
 

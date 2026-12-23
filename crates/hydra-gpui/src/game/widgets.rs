@@ -203,32 +203,3 @@ pub fn round_button_in(
                 .text_color(glyph_color),
         )
 }
-
-/// Bold white text with a `2px 2px 4px rgba(0, 0, 0, 0.8)` shadow (the
-/// logo's text): GPUI draws no text shadows, so a black copy blurred by
-/// 2px (the 4px radius) sits 2px right and down behind it.
-pub fn shadowed_text(text: SharedString, size: f32, line_height: f32, width: f32) -> Div {
-    let styled = |d: Div| {
-        d.w(px(width))
-            .text_size(px(size))
-            .line_height(gpui::relative(line_height))
-            .font_weight(gpui::FontWeight::BOLD)
-    };
-    div()
-        .relative()
-        .child(
-            styled(div())
-                .absolute()
-                .left(px(2.))
-                .top(px(2.))
-                .text_color(theme::black(0.8))
-                .blur(px(2.))
-                .child(text.clone()),
-        )
-        .child(
-            styled(div())
-                .relative()
-                .text_color(hex(0xffffff))
-                .child(text),
-        )
-}

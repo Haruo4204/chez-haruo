@@ -10,12 +10,14 @@ use gpui::{
 };
 
 use super::widgets::{paint_skeleton, round_button, round_button_in, skeleton};
-use super::{DescBlock, GamePage, Lightbox, track_bounds};
+use super::{DescBlock, GamePage, Lightbox};
 use crate::assets::icon;
 use crate::nav::{GameRoute, NavEvent};
 use crate::theme::{self, Tween, black, ease, hex, white};
 
 const DESCRIPTION_PARAGRAPH_GAP: f32 = 8.;
+/// The long description's height until it is unfolded.
+const FOLDED_HEIGHT: f32 = 300.0;
 
 pub(super) fn cover_rect(b: Bounds<gpui::Pixels>, aspect: f32) -> Bounds<gpui::Pixels> {
     let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
@@ -52,9 +54,9 @@ fn contain_rect(b: Bounds<gpui::Pixels>, aspect: f32) -> Bounds<gpui::Pixels> {
 /// `h2.game-details__description-title` (and the page's other h2 titles).
 pub fn section_title(text: SharedString) -> impl IntoElement {
     div()
-        .text_size(px(20.))
+        .text_size(px(16.))
         .font_weight(FontWeight::BOLD)
-        .text_color(hex(theme::BODY))
+        .text_color(hex(theme::MUTED))
         .map(|d| crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H2))
         .map(|d| {
             crate::custom_theme::apply::text(
@@ -66,173 +68,7 @@ pub fn section_title(text: SharedString) -> impl IntoElement {
 }
 
 impl GamePage {
-    /// The page layout's widths (container queries on the page).
-    pub(super) fn widths(&self) -> (f32, f32, f32) {
-        let page = self
-            .viewport
-            .get()
-            .map(|b| f32::from(b.size.width))
-            .unwrap_or(1200.0);
-        let container = page - 9.0 - 48.0;
-        // custom games and the simple page have no sidebar
-        if !hydra_core::config::ONLINE_SERVICES || self.route.shop == "custom" {
-            return (0.0, container, container.min(800.0));
-        }
-        let sidebar = (container * 0.28).clamp(280.0, 380.0);
-        let content = container - 24.0 - sidebar;
-        let column = content.min(800.0);
-        (sidebar, content, column)
-    }
-
-    pub(super) fn render_body(
-        &mut self,
-        now: Instant,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let (_, content_w, column) = self.widths();
-        let started = self.skeleton_started;
-        // div.description-header > section.description-header__info > p ×2
-        let header = div()
-            .relative()
-            .w_full()
-            .h(px(72.))
-            .flex_none()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(white(0.05))
-            .bg(hex(theme::BACKGROUND))
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(4.), black(0.1)).blur_radius(px(12.)),
-            ])
-            .map(|d| {
-                crate::custom_theme::apply::surface(
-                    d,
-                    crate::custom_theme::slot::DESCRIPTION_HEADER,
-                    8.,
-                )
-            })
-            .map(|d| {
-                crate::custom_theme::apply::text(
-                    d,
-                    crate::custom_theme::slot::DESCRIPTION_HEADER_TEXT,
-                )
-            })
-            .flex()
-            .flex_col()
-            .justify_center()
-            .gap(px(4.))
-            .px(px(17.))
-            // section.description-header__info: the lines' direction and
-            // alignment (a theme may run them on one row); the header and
-            // the info are one element here
-            .map(|d| {
-                let info = crate::custom_theme::slot::DESCRIPTION_HEADER_INFO;
-                let d = crate::custom_theme::apply::flex_layout(d, info);
-                crate::custom_theme::apply::boxed(
-                    d,
-                    crate::custom_theme::slot::DESCRIPTION_HEADER,
-                    crate::custom_theme::apply::BoxProps::INNER,
-                )
-            })
-            .when(
-                crate::custom_theme::apply::is_row(
-                    crate::custom_theme::slot::DESCRIPTION_HEADER_INFO,
-                ),
-                |d| d.flex_wrap().items_center().justify_start().gap_x(px(16.)),
-            )
-            .map(|d| {
-                if self.loaded {
-                    let i18n = crate::app::i18n();
-                    d.child(
-                        div()
-                            .text_size(px(theme::SMALL_SIZE))
-                            .font_weight(FontWeight::BOLD)
-                            .child(i18n.t_with(
-                                "game_details.release_date",
-                                &[("date", self.release_date.to_string().into())],
-                            )),
-                    )
-                    .child(div().text_size(px(theme::SMALL_SIZE)).child(i18n.t_with(
-                        "game_details.publisher",
-                        &[("publisher", self.publisher.to_string().into())],
-                    )))
-                } else {
-                    d.child(skeleton(Some(200.0), 16.0, 4.0, started))
-                        .child(skeleton(Some(150.0), 16.0, 4.0, started))
-                }
-            });
-
-        // parts far from the viewport are their height (lazy.rs)
-        let gallery = if self.loaded && !self.media.is_empty() {
-            self.lazy_part("gallery", |p| {
-                Some(p.render_gallery(column, now, window, cx).into_any_element())
-            })
-            .unwrap_or_else(|| div().into_any_element())
-        } else if !self.loaded {
-            div()
-                .py(px(12.))
-                .child(skeleton(Some(column), 250.0, 8.0, started))
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
-        // the description header needs shop details, similar games only
-        // take Steam games, and custom games have no reviews
-        let shop = self.route.shop.clone();
-        let show_header =
-            hydra_core::config::ONLINE_SERVICES && (!self.loaded || self.details.is_some());
-        let scale = window.scale_factor();
-        let description = self.lazy_part("description", |p| {
-            Some(p.render_description(column, scale, cx).into_any_element())
-        });
-        let similar = if hydra_core::config::ONLINE_SERVICES && shop == "steam" {
-            self.lazy_part("similar", |p| {
-                p.render_similar(column, now, scale, cx)
-                    .map(IntoElement::into_any_element)
-            })
-        } else {
-            None
-        };
-        let reviews = if hydra_core::config::ONLINE_SERVICES && shop != "custom" {
-            self.lazy_part("reviews", |p| {
-                p.render_reviews(column, window, cx)
-                    .map(IntoElement::into_any_element)
-            })
-        } else {
-            None
-        };
-        let reviews_anchor = self.reviews_anchor.clone();
-        let prompt = hydra_core::config::ONLINE_SERVICES
-            .then(|| self.render_review_prompt(column, now, cx))
-            .flatten();
-        let _ = content_w;
-
-        // .game-details__description-content: gap 12px, the 800px column, centered
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .map(|d| {
-                crate::custom_theme::apply::surface(
-                    d,
-                    crate::custom_theme::slot::GAME_DETAILS_DESCRIPTION_CONTENT,
-                    0.,
-                )
-            })
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(12.))
-            .when(show_header, |d| d.child(header))
-            .children(prompt)
-            .child(div().w(px(column)).child(gallery))
-            .child(div().w(px(column)).children(description))
-            .children(similar.map(|s| div().w(px(column)).child(s)))
-            .children(reviews.map(|r| track_bounds(div().w(px(column)).child(r), &reviews_anchor)))
-    }
-
-    fn render_gallery(
+    pub(super) fn render_gallery(
         &mut self,
         width: f32,
         now: Instant,
@@ -241,8 +77,8 @@ impl GamePage {
     ) -> impl IntoElement + use<> {
         let count = self.media.len();
         let window_h = f32::from(window.viewport_size().height);
-        // aspect-ratio 16/9, max-height 60vh
-        let height = (width * 9.0 / 16.0).min(window_h * 0.6);
+        // aspect-ratio 16/9, max-height 56vh: the thumbnails stay in view
+        let height = (width * 9.0 / 16.0).min(window_h * 0.56);
         let index = self.gallery.index;
         // dragging, the track follows the pointer (with the edge friction)
         let track = match self.gallery.drag.filter(|d| d.dragging) {
@@ -254,7 +90,7 @@ impl GamePage {
 
         // img.gallery-slider__media: the theme's corners
         let media_radii =
-            crate::custom_theme::apply::radii(crate::custom_theme::slot::GALLERY_MEDIA, 4.);
+            crate::custom_theme::apply::radii(crate::custom_theme::slot::GALLERY_MEDIA, 14.);
         // Slides near the current one: screenshots, or the trailer's frame.
         let mut slides = Vec::new();
         for i in index.saturating_sub(1)..=(index + 1).min(count - 1) {
@@ -404,13 +240,26 @@ impl GamePage {
             )
         });
 
+        // "3 / 14", on a still picture (a trailer has its controls there)
+        let counter = (count > 1 && !item_is_video).then(|| {
+            div()
+                .absolute()
+                .left(px(12.))
+                .bottom(px(12.))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded_full()
+                .bg(black(0.6))
+                .text_size(px(theme::SMALL_SIZE))
+                .text_color(white(0.92))
+                .child(format!("{} / {count}", index + 1))
+        });
         let viewport = div()
             .id("gallery-viewport")
             .relative()
             .w(px(width))
             .h(px(height))
-            .mt(px(12.))
-            .rounded(px(8.))
+            .rounded(px(14.))
             .overflow_hidden()
             // div.gallery-slider__viewport
             .map(|d| {
@@ -489,6 +338,7 @@ impl GamePage {
             .children(video_chrome)
             .children(prev)
             .children(next)
+            .children(counter)
             .children(corner)
             .children(self.gallery.drag.is_some().then(|| {
                 drag_layer(
@@ -498,10 +348,13 @@ impl GamePage {
                 )
             }));
 
-        // The preview strip: square thumbs at 12% of the width, gap 4,
-        // opacity 0.3 / hover 0.8 / current 1 (200ms).
-        let thumb = width * 0.12;
-        let strip_w = count as f32 * thumb + count.saturating_sub(1) as f32 * 4.0;
+        // The preview strip: whole 16:9 thumbs across the width, dimmed until
+        // hovered, the current one framed in the accent (200ms).
+        const THUMB_GAP: f32 = 8.0;
+        let across = ((width / 150.0).round()).max(3.0);
+        let thumb = (width - (across - 1.0) * THUMB_GAP) / across;
+        let thumb_h = thumb * 9.0 / 16.0;
+        let strip_w = count as f32 * thumb + count.saturating_sub(1) as f32 * THUMB_GAP;
         let strip_max = (strip_w - width).max(0.0);
         // the strip scrolls on its own (drag, fling, horizontal wheel); a
         // clicked thumb out of view eases to the middle
@@ -536,17 +389,18 @@ impl GamePage {
                 } else {
                     crate::custom_theme::slot::GALLERY_PREVIEW_IMAGE
                 },
-                4.,
+                8.,
             );
             thumbs.push(
                 div()
                     .id(("gallery-thumb", i))
                     .group(group.clone())
                     .absolute()
-                    .left(px(strip_x + i as f32 * (thumb + 4.0)))
+                    .left(px(strip_x + i as f32 * (thumb + THUMB_GAP)))
                     .top_0()
-                    .size(px(thumb))
-                    .rounded(px(4.))
+                    .w(px(thumb))
+                    .h(px(thumb_h))
+                    .rounded(px(8.))
                     .overflow_hidden()
                     .cursor_pointer()
                     .map(|d| crate::custom_theme::apply::surface(d, slot, 4.))
@@ -574,9 +428,13 @@ impl GamePage {
                         let now = Instant::now();
                         this.go_to(i, now);
                         let max = this.gallery.strip.max;
-                        this.gallery
-                            .strip
-                            .reveal(i as f32 * (thumb + 4.0), thumb, width, now, max);
+                        this.gallery.strip.reveal(
+                            i as f32 * (thumb + THUMB_GAP),
+                            thumb,
+                            width,
+                            now,
+                            max,
+                        );
                         cx.notify();
                     }))
                     .child(
@@ -640,18 +498,25 @@ impl GamePage {
                             .id("veil")
                             .absolute()
                             .inset_0()
-                            .rounded(px(4.))
+                            .rounded(px(8.))
                             .when(!themed_border, |d| {
-                                d.border_1().border_color(theme::border())
+                                d.border_2().border_color(if current {
+                                    crate::palette::accent()
+                                } else {
+                                    white(0.0)
+                                })
                             })
                             .bg(theme::with_alpha(
-                                hex(0x0f0f0f),
-                                if current || themed_opacity { 0.0 } else { 0.7 },
+                                hex(theme::BACKGROUND),
+                                if current || themed_opacity { 0.0 } else { 0.5 },
                             ))
-                            .transitions(|t| t.bg(millis(200).with_easing(ease)))
+                            .transitions(|t| {
+                                t.bg(millis(200).with_easing(ease))
+                                    .border_color(millis(200).with_easing(ease))
+                            })
                             .when(!current && !themed_opacity, |d| {
                                 d.group_hover(group.clone(), |s| {
-                                    s.bg(theme::with_alpha(hex(0x0f0f0f), 0.2))
+                                    s.bg(theme::with_alpha(hex(theme::BACKGROUND), 0.1))
                                 })
                             }),
                     ),
@@ -661,8 +526,8 @@ impl GamePage {
             .id("gallery-strip")
             .relative()
             .w(px(width))
-            .h(px(thumb))
-            .mt(px(8.))
+            .h(px(thumb_h))
+            .mt(px(10.))
             .mb(px(8.))
             .overflow_hidden()
             .on_mouse_down(
@@ -711,7 +576,7 @@ impl GamePage {
                     |page, now| page.gallery.strip.release(now),
                 )
             }));
-        // a 10px scrollbar with the global thumb style (0.25 on hover): the
+        // a thin scrollbar (0.25 on hover): the
         // thumb drags the strip, a press on the track beside it pages toward
         // the press
         let scrollbar = (strip_max > 0.0).then(|| {
@@ -726,7 +591,7 @@ impl GamePage {
                     .top_0()
                     .left(px(left))
                     .w(px(w.max(0.0)))
-                    .h(px(10.))
+                    .h(px(6.))
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
@@ -740,8 +605,9 @@ impl GamePage {
             div()
                 .relative()
                 .w(px(width))
-                .h(px(10.))
-                .bg(black(0.2))
+                .h(px(6.))
+                .rounded_full()
+                .bg(white(0.04))
                 .child(track("gallery-bar-before", 0.0, thumb_left, false))
                 .child(track(
                     "gallery-bar-after",
@@ -756,7 +622,7 @@ impl GamePage {
                         .top_0()
                         .left(px(thumb_left))
                         .w(px(thumb_w))
-                        .h(px(10.))
+                        .h(px(6.))
                         .rounded(px(24.))
                         .bg(white(if held { 0.25 } else { 0.15 }))
                         .hover(|s| s.bg(white(0.25)))
@@ -792,7 +658,6 @@ impl GamePage {
             .relative()
             .flex()
             .flex_col()
-            .pb(px(12.))
             .map(|d| {
                 crate::custom_theme::apply::surface(
                     d,
@@ -803,6 +668,16 @@ impl GamePage {
             .child(viewport)
             .child(strip)
             .children(scrollbar)
+    }
+
+    fn toggle_description(&mut self) {
+        self.desc_expanded = !self.desc_expanded;
+        let open = if self.desc_expanded { 1.0 } else { 0.0 };
+        if self.still {
+            self.desc_open.jump(open);
+        } else {
+            self.desc_open.set(open, Instant::now());
+        }
     }
 
     /// Opens the viewer on `index`: the video and corner buttons open the
@@ -817,9 +692,10 @@ impl GamePage {
         self.update_media_window();
     }
 
-    fn render_description(
+    pub(super) fn render_description(
         &mut self,
         width: f32,
+        now: Instant,
         scale: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -941,13 +817,15 @@ impl GamePage {
         }
         let measured = self.desc_height.clone();
         let full = measured.get();
-        let overflowing = full > 300.0;
+        let overflowing = full > FOLDED_HEIGHT;
         let expanded = self.desc_expanded;
+        let open = self.desc_open.value(now);
+        let height = FOLDED_HEIGHT + (full - FOLDED_HEIGHT) * open;
         // div.game-details__description
         let body = div()
             .relative()
             .w_full()
-            .when(overflowing && !expanded, |d| d.h(px(300.)))
+            .when(overflowing && open < 1.0, |d| d.h(px(height)))
             .overflow_hidden()
             .map(|d| {
                 crate::custom_theme::apply::surface(
@@ -986,7 +864,8 @@ impl GamePage {
                         .inset_0(),
                     ),
             )
-            .when(overflowing && !expanded, |d| {
+            .when(overflowing && open < 1.0, |d| {
+                let surface = hex(theme::DARK_BACKGROUND);
                 d.child(
                     div()
                         .absolute()
@@ -996,8 +875,8 @@ impl GamePage {
                         .h(px(60.))
                         .bg(gpui::linear_gradient(
                             180.0,
-                            gpui::linear_color_stop(theme::rgba8(18, 18, 18, 0.0), 0.0),
-                            gpui::linear_color_stop(hex(theme::BACKGROUND), 1.0),
+                            gpui::linear_color_stop(theme::with_alpha(surface, 0.0), 0.0),
+                            gpui::linear_color_stop(theme::with_alpha(surface, 1.0 - open), 1.0),
                         )
                         .color_space(gpui::ColorSpace::Srgb)),
                 )
@@ -1038,7 +917,7 @@ impl GamePage {
                         )
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.desc_expanded = !this.desc_expanded;
+                        this.toggle_description();
                         cx.notify();
                     }))
                     .child(if expanded {
@@ -1048,25 +927,16 @@ impl GamePage {
                     }),
             )
         });
-        // the title needs the details' `about_the_game` (not the
-        // no_shop_details text)
-        let titled = self
-            .details
-            .as_ref()
-            .is_some_and(|d| !d.about_the_game.is_empty());
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .when(titled, |d| {
-                d.child(section_title(self.tr("game_details.about_this_game")))
-            })
             .child(body)
             .children(toggle)
             .into_any_element()
     }
 
-    fn render_similar(
+    pub(super) fn render_similar(
         &mut self,
         width: f32,
         now: Instant,

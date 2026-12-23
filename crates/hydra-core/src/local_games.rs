@@ -896,6 +896,43 @@ mod tests {
     }
 
     #[test]
+    fn a_game_keeps_its_own_picture() {
+        let folder = Folder::new();
+        let db = Db::open(folder.0.join("db")).unwrap();
+        let game =
+            json!({ "shop": "custom", "objectId": "a", "title": "A", "iconUrl": "local:a.png" });
+        db.put_in(keys::GAMES, "custom:a", &game).unwrap();
+        db.put_in(
+            keys::GAME_SHOP_ASSETS,
+            "custom:a",
+            &json!({ "title": "A", "iconUrl": null, "coverImageUrl": "" }),
+        )
+        .unwrap();
+        let list = crate::library::load_library(&db, crate::library::Collection::All, None);
+        assert_eq!(list.unwrap()[0].str("iconUrl"), Some("local:a.png"));
+        drop(db);
+    }
+
+    #[test]
+    fn old_console_games_are_hidden_not_deleted() {
+        let folder = Folder::new();
+        let db = Db::open(folder.0.join("db")).unwrap();
+        for (key, shop, id) in [
+            ("launchbox:7", "launchbox", "7"),
+            ("steam:10", "steam", "10"),
+        ] {
+            let game = json!({ "shop": shop, "objectId": id, "title": id });
+            db.put_in(keys::GAMES, key, &game).unwrap();
+        }
+        let list = crate::library::load_library(&db, crate::library::Collection::All, None);
+        let list = list.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].shop(), "steam");
+        assert!(db.get_in::<Obj>(keys::GAMES, "launchbox:7").is_some());
+        drop(db);
+    }
+
+    #[test]
     fn a_removed_game_stays_removed() {
         let folder = Folder::new();
         let db = Db::open(folder.0.join("db")).unwrap();

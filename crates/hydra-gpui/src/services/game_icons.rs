@@ -57,7 +57,28 @@ fn icon_of(program: &Path) -> Option<RgbaImage> {
     {
         return Some(image.to_rgba8());
     }
+    if let Some(logo) = xbox_logo(program)
+        && let Ok(image) = image::open(logo)
+    {
+        return Some(image.to_rgba8());
+    }
     program.is_file().then(|| program_icon(program)).flatten()
+}
+
+/// The logo an Xbox app game names in the `MicrosoftGame.Config` beside its
+/// program (its launch helper has no icon).
+fn xbox_logo(program: &Path) -> Option<std::path::PathBuf> {
+    let folder = program.parent()?;
+    let config = std::fs::read_to_string(folder.join("MicrosoftGame.Config")).ok()?;
+    let name = config
+        .split_once("Square150x150Logo=\"")?
+        .1
+        .split_once('"')?
+        .0;
+    // a plain file name: the config must not point out of the game's folder
+    let plain = Path::new(name).components().count() == 1 && !name.contains("..");
+    let logo = folder.join(name);
+    (plain && logo.is_file()).then_some(logo)
 }
 
 /// Saves the picture and returns its `local:` address. The name follows the

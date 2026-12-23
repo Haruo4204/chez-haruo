@@ -1,432 +1,191 @@
-//! The hero: art, logo, the glass edit button and the frosted panel with the
-//! play/download actions.
-//!
-//! The panel and the glass buttons paint the matching slice of the
-//! pre-blurred hero: GPUI's `backdrop_blur` redid a blur per element on
-//! every frame, over half the page's GPU time while the trailer plays.
-//! `--native-blur` brings it back to compare.
+//! The page's header: the artwork faded into the page, the game's logo or
+//! name, who made it and when, its genres, its state on this PC, and the main
+//! buttons (which the bar over a scrolled page shows too).
 
-use std::cell::Cell;
-use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    Bounds, BoxShadow, Context, Corners, Div, FontWeight, InteractiveElement, IntoElement,
-    MotionDurationExt, PaintQuad, ParentElement, Pixels, RenderImage, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, millis, point, prelude::*, px, size,
-    svg,
+    AnyElement, Bounds, Context, Corners, FontWeight, InteractiveElement, IntoElement,
+    MotionDurationExt, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled,
+    Window, canvas, div, linear_color_stop, linear_gradient, millis, point, prelude::*, px, size,
 };
 
 use super::GamePage;
 use super::actions::LibraryAction;
-use super::widgets::{outline_button_in, paint_skeleton};
-use crate::assets::icon;
-use crate::gradients::paint_vertical;
-use crate::theme::{self, black, ease, hex, white};
+use super::widgets::{outline_button_in, paint_skeleton, skeleton};
+use crate::theme::{self, ease, hex, white};
 use hydra_core::config::ONLINE_SERVICES;
 
-const CLOUD_ACTION_HORIZONTAL_PADDING: f32 = 18.;
+/// The header's height: enough for its text and buttons, no more.
+pub(super) const HEADER_HEIGHT: f32 = 272.0;
+const LOGO: (f32, f32) = (300.0, 88.0);
+const ICON: f32 = 88.0;
 
-type HeroBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
-
-/// `position_y` places taller art: 0 shows its top, 1 its bottom.
-fn cover_rect(b: Bounds<Pixels>, aspect: f32, position_y: f32) -> Bounds<Pixels> {
+/// `position_y` places taller art: 0 shows its top, 1 its bottom. `zoom`
+/// enlarges it from the middle.
+fn cover_rect(b: Bounds<Pixels>, aspect: f32, position_y: f32, zoom: f32) -> Bounds<Pixels> {
     let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
     let (w, h) = if aspect > bw / bh {
-        (bh * aspect, bh)
+        (bh * aspect * zoom, bh * zoom)
     } else {
-        (bw, bw / aspect)
+        (bw * zoom, bw / aspect * zoom)
     };
-    let y = (bh - h) * position_y;
     Bounds {
-        origin: point(b.origin.x + px((bw - w) / 2.0), b.origin.y + px(y)),
+        origin: point(
+            b.origin.x + px((bw - w) / 2.0),
+            b.origin.y + px((bh - h) * position_y),
+        ),
         size: size(px(w), px(h)),
     }
 }
 
-/// The hero's cover mapping, for the frosted surfaces over it.
-#[derive(Clone, Copy)]
-struct FrostMap {
-    aspect: f32,
-    position_y: f32,
-}
-
-impl FrostMap {
-    fn rect(self, hero: Bounds<Pixels>) -> Bounds<Pixels> {
-        cover_rect(hero, self.aspect, self.position_y)
-    }
-}
-
-/// A frosted surface: GPUI's backdrop_blur, or the matching slice of the
-/// pre-blurred hero (`frost`), under `tint`.
-fn frosted(
-    native: bool,
-    blur: f32,
-    frost: Option<(Arc<RenderImage>, FrostMap)>,
-    hero: HeroBounds,
-    tint: gpui::Rgba,
-    radius: f32,
-) -> Div {
+/// A fact or a genre in a small rounded frame.
+fn chip(text: impl Into<SharedString>) -> impl IntoElement {
     div()
-        .relative()
-        .rounded(px(radius))
-        .when(native, |d| d.backdrop_blur(px(blur)))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    if let (Some((image, map)), Some(hero)) = (frost, hero.get()) {
-                        let rect = map.rect(hero);
-                        let _ = window.paint_image(
-                            bounds,
-                            rect,
-                            Corners::all(px(radius)),
-                            0.0,
-                            image,
-                            0,
-                            false,
-                        );
-                    }
-                    window.paint_quad(
-                        PaintQuad::new(bounds)
-                            .background(tint)
-                            .corner_radii(Corners::all(px(radius))),
-                    );
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
+        .flex_none()
+        .px(px(10.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .bg(white(0.08))
+        .text_size(px(theme::SMALL_SIZE))
+        .text_color(hex(theme::MUTED))
+        .whitespace_nowrap()
+        .child(text.into())
 }
 
 impl GamePage {
     pub(super) fn render_hero(
         &mut self,
+        inset: f32,
         now: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let loaded = self.loaded;
-        let wide = self
-            .viewport
-            .get()
-            .is_some_and(|b| f32::from(b.size.width) >= 1000.0);
-        let position_y = if wide { self.hero_position_y() } else { 0.0 };
-        let hero = self.images.get("hero").cloned();
-        let logo = self.images.get("logo").cloned();
-        let frost = (!self.native_blur && loaded)
-            .then(|| {
-                self.images.get("hero-blur").map(|i| {
-                    (
-                        i.image.still(),
-                        FrostMap {
-                            aspect: i.aspect(),
-                            position_y,
-                        },
-                    )
-                })
-            })
-            .flatten();
-        let native = self.native_blur;
-        let hero_bounds: HeroBounds = Rc::new(Cell::new(None));
         let started = self.skeleton_started;
-        let hero_h = super::HERO_HEIGHT;
-        // no artwork, or it didn't load: the title fills the hero
-        let no_art = !ONLINE_SERVICES
-            && loaded
-            && hero.is_none()
-            && self
-                .assets
-                .as_ref()
-                .is_some_and(|a| a.hero.is_none() || self.images.settled("hero"));
-        // .game-details__hero-image: cover, radius 0 0 8px 8px
-        let art = {
-            let hero_bounds = hero_bounds.clone();
-            canvas(
-                move |b, _, _| {
-                    hero_bounds.set(Some(b));
-                    b
-                },
-                move |_, bounds, window, cx| {
-                    let radii = Corners {
-                        bottom_left: px(8.),
-                        bottom_right: px(8.),
-                        ..Default::default()
-                    };
-                    if !loaded {
-                        paint_skeleton(window, bounds, 0.0, started);
-                        return;
-                    }
-                    let top = if no_art { 0x2a2a2a } else { 0x101010 };
-                    let bottom = if no_art {
-                        theme::DARK_BACKGROUND
-                    } else {
-                        0x0a0a0a
-                    };
-                    paint_vertical(
-                        window,
-                        bounds,
-                        &[(hex(top), 0.0), (hex(bottom), 1.0)],
-                        radii,
-                    );
-                    if let Some(hero) = hero {
-                        let rect = cover_rect(bounds, hero.aspect(), position_y);
-                        let shown = hero.image.frame_in(bounds, window, cx);
-                        let _ = window.paint_image(bounds, rect, radii, 0.0, shown, 0, false);
-                    }
-                },
-            )
-            .absolute()
-            .inset_0()
-        };
-
-        // The logo: 300x150, contain, bottom-left, its bottom 104px above the hero's.
-        let content_bottom = hero_h - 88.0 - 16.0;
-        let meta_bottom = content_bottom;
-        // without artwork, the title's first letter large and faint behind it
-        let initial = no_art
-            .then(|| self.title.trim().chars().next())
-            .flatten()
-            .map(|letter| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .px(px(64.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(320.))
-                            .line_height(gpui::relative(1.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(white(0.04))
-                            .child(letter.to_uppercase().to_string()),
-                    )
-            });
-        // the logo's place without a logo: the title as text
-        let title_w = if ONLINE_SERVICES {
-            300.0
-        } else {
-            let page = self
-                .viewport
-                .get()
-                .map_or(1200.0, |b| f32::from(b.size.width));
-            (page - 57.0).clamp(300.0, 720.0)
-        };
-        let logo_text = (loaded
-            && self.assets.as_ref().is_some_and(|a| {
-                a.logo.is_none()
-                    || (!ONLINE_SERVICES && logo.is_none() && self.images.settled("logo"))
-            })
-            && !self.title.is_empty())
-        .then(|| {
-            super::widgets::shadowed_text(self.title.clone(), 40.0, 1.2, title_w)
-                .absolute()
-                .left(px(24.))
-                .bottom(px(hero_h - meta_bottom))
-        });
-        let logo_el = (loaded && logo.is_some()).then(|| {
-            let logo = logo.unwrap();
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, cx| {
-                    let (bw, bh) = (300.0f32, 150.0f32);
-                    let a = logo.aspect();
-                    let (w, h) = if a > bw / bh {
-                        (bw, bw / a)
-                    } else {
-                        (bh * a, bh)
-                    };
-                    let rect = Bounds {
-                        origin: point(bounds.origin.x, bounds.origin.y + px(bh - h)),
-                        size: size(px(w), px(h)),
-                    };
-                    let shown = logo.image.frame_in(rect, window, cx);
-                    let _ =
-                        window.paint_image(rect, rect, Corners::default(), 0.0, shown, 0, false);
-                },
-            )
-            .absolute()
-            .left(px(24.))
-            .top(px(meta_bottom - 150.0))
-            .w(px(300.))
-            .h(px(150.))
-        });
-
-        // the slide-in: up from 56px below and opacity 0 -> 1, 0.3s
-        let t = self.slide_in.value(now);
-        let in_library = self.entry.is_some();
-        let cloud_widget = if ONLINE_SERVICES && in_library {
-            crate::cloud_save::hero_widget(window)
-        } else {
-            None
-        };
-        let (route_shop, route_id) = (self.route.shop.clone(), self.route.object_id.clone());
-        // (the simple page has them all in Options)
-        let edit = (ONLINE_SERVICES && loaded && in_library).then(|| {
-            // the glass button: the tint lightens to .5 on hover and a press
-            // dims it to .9 (0.2s); the frost is tinted .5 and a .2 veil
-            // over it makes the resting .6
-            // `slot`: the theme slot the button stands for; a theme's own
-            // background replaces the frost's tint and veil (the blur stays
-            // under it)
-            let glass = |id: &'static str, slot: Option<&'static str>| {
-                let themed = slot.is_some_and(crate::custom_theme::apply::has_background);
-                frosted(
-                    native,
-                    20.0,
-                    frost.clone(),
-                    hero_bounds.clone(),
-                    if themed { black(0.0) } else { black(0.5) },
-                    8.0,
-                )
-                .when(!themed, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(px(8.))
-                            .bg(black(0.2))
-                            .transitions(|t| t.bg(millis(200).with_easing(ease)))
-                            .group_hover(id, |s| s.bg(black(0.0))),
-                    )
-                })
-                .id(id)
-                .h(px(40.))
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(0.), black(0.8)).blur_radius(px(10.)),
-                ])
-                .cursor_pointer()
-                .transitions(move |t| {
-                    let t = t
-                        .opacity(millis(200).with_easing(ease))
-                        .border_color(millis(200).with_easing(ease));
-                    match slot {
-                        Some(slot) => crate::custom_theme::apply::eased(t, slot),
-                        None => t,
-                    }
-                })
-                .active(move |s| {
-                    let s = s.opacity(0.9);
-                    match slot {
-                        Some(slot) => crate::custom_theme::apply::active(s, slot),
-                        None => s,
-                    }
-                })
-                .group(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .when_some(slot, |d, slot| {
-                    crate::custom_theme::apply::with_hover(
-                        crate::custom_theme::apply::surface(d, slot, 8.),
-                        slot,
-                    )
-                })
-            };
-            // the edit button: the options on Customization
-            let (edit_shop, edit_id) = (route_shop.clone(), route_id.clone());
-            let button = glass(
-                "hero-edit",
-                Some(crate::custom_theme::slot::EDIT_CUSTOM_GAME_BUTTON),
-            )
-            .w(px(40.))
-            .on_click(move |_, _, _| {
-                crate::game::request_modal(
-                    &edit_shop,
-                    &edit_id,
-                    crate::game::PageModal::Options("assets"),
-                )
-            })
-            .child(
-                svg()
-                    .path(icon("pencil"))
-                    .size(px(16.))
-                    .text_color(hex(theme::MUTED))
-                    .transitions(|t| t.text_color(millis(200).with_easing(ease)))
-                    .group_hover("hero-edit", |s| s.text_color(hex(theme::BODY))),
-            );
-            // the cloud save widget: a neutral trigger (the hero's
-            // .game-details__cloud-sync-button look wins over the v2 tones),
-            // the sync's progress bar at the bottom
-            let now = Instant::now();
-            let bar = cloud_widget.as_ref().and_then(|w| w.2).map(|p| {
-                let p = p.clamp(0.0, 1.0);
-                if self.hero_bars[3].target() != p {
-                    self.hero_bars[3].set(p, now);
+        let hero = self.images.get("hero").cloned();
+        // without artwork: the game's icon, blurred, as a wash of its colours
+        let wash = hero
+            .is_none()
+            .then(|| self.images.get("icon-blur").cloned())
+            .flatten();
+        let position_y = self.hero_position_y();
+        // the artwork settles into place as the page opens
+        let shown = self.entrance(0, 700.0, now);
+        let zoom = 1.0 + 0.05 * (1.0 - shown);
+        let art = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                if !loaded {
+                    paint_skeleton(window, bounds, 0.0, started);
+                    return;
                 }
-                self.hero_bars[3].value(now)
-            });
-            let cloud = cloud_widget.map(|(label, status_icon, _)| {
-                // button.game-details__cloud-sync-button (glass's border
-                // color, under the theme's)
-                glass(
-                    "hero-cloud",
-                    Some(crate::custom_theme::slot::GAME_DETAILS_CLOUD_SYNC),
-                )
-                .relative()
-                .px(px(CLOUD_ACTION_HORIZONTAL_PADDING))
-                .gap(px(8.))
-                .on_click(|_, _, _| crate::cloud_save::widget_clicked())
-                .child(status_icon)
-                .child(
-                    div()
-                        .id("hero-cloud-label")
-                        .text_size(px(theme::SMALL_SIZE))
-                        .text_color(hex(theme::MUTED))
-                        .map(|d| {
-                            crate::custom_theme::apply::text(
-                                d,
-                                crate::custom_theme::slot::GAME_DETAILS_CLOUD_SYNC,
-                            )
-                        })
-                        .child(label),
-                )
-                .children(bar.map(|p| {
-                    div()
-                        .absolute()
-                        .left(px(1.))
-                        .bottom(px(1.))
-                        .h(px(3.))
-                        .w(gpui::relative(p))
-                        .bg(hex(0xffffff))
-                }))
-            });
-            let wrapper = div()
-                .absolute()
-                .right(px(24.))
-                .top(px(content_bottom - 40.0 + 56.0 * (1.0 - t)))
-                .flex()
-                .gap(px(8.))
-                .child(crate::components::tooltip::attach(
-                    button,
-                    "hero-edit",
-                    crate::app::tr("game_details.edit_game_modal_button"),
-                    crate::components::tooltip::Place::Top,
-                ))
-                .children(cloud);
-            // Element opacity is an offscreen pass in GPUI CE: only while it slides in.
-            if t < 0.999 {
-                wrapper.opacity(t).into_any_element()
-            } else {
-                wrapper.into_any_element()
-            }
-        });
+                let background = hex(theme::BACKGROUND);
+                let clear = theme::with_alpha(background, 0.0);
+                window.paint_quad(gpui::fill(bounds, hex(theme::DARK_BACKGROUND)));
+                let picture = hero.as_ref().or(wash.as_ref());
+                window.with_content_mask(
+                    Some(gpui::ContentMask {
+                        bounds,
+                        ..Default::default()
+                    }),
+                    |window| {
+                        if let Some(picture) = picture {
+                            let rect = cover_rect(bounds, picture.aspect(), position_y, zoom);
+                            let frame = picture.image.frame_in(bounds, window, cx);
+                            let corners = Corners::default();
+                            let _ = window.paint_image(rect, rect, corners, 0.0, frame, 0, false);
+                        } else {
+                            window.paint_quad(gpui::fill(
+                                bounds,
+                                linear_gradient(
+                                    90.0,
+                                    linear_color_stop(background, 0.3),
+                                    linear_color_stop(crate::palette::selected(), 1.0),
+                                ),
+                            ));
+                        }
+                        // the text side stays dark, and the artwork melts into
+                        // the page below it
+                        let dim = 0.35 + 0.65 * (1.0 - shown);
+                        window.paint_quad(gpui::fill(bounds, theme::with_alpha(background, dim)));
+                        window.paint_quad(gpui::fill(
+                            bounds,
+                            linear_gradient(
+                                90.0,
+                                linear_color_stop(theme::with_alpha(background, 0.88), 0.1),
+                                linear_color_stop(clear, 0.75),
+                            ),
+                        ));
+                        window.paint_quad(gpui::fill(
+                            bounds,
+                            linear_gradient(
+                                180.0,
+                                linear_color_stop(clear, 0.35),
+                                linear_color_stop(background, 1.0),
+                            ),
+                        ));
+                    },
+                );
+            },
+        )
+        .absolute()
+        .inset_0();
 
-        let panel = self.render_panel(frost, hero_bounds, native, cx);
-        if self.favorite_fx.animating(now) {
-            window.request_animation_frame();
-        }
+        let bars = self.progress_bars(now, cx);
+        let text = if loaded {
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(10.))
+                .child(self.render_name())
+                .children(self.render_credits())
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(skeleton(Some(280.0), 56.0, 8.0, started))
+                .child(skeleton(Some(340.0), 16.0, 4.0, started))
+                .child(skeleton(Some(200.0), 24.0, 12.0, started))
+                .into_any_element()
+        };
+        // the cloud save's state, with the servers on
+        let cloud = (ONLINE_SERVICES && self.entry.is_some())
+            .then(|| crate::cloud_save::hero_widget(window))
+            .flatten()
+            .map(|(label, status, _)| {
+                outline_button_in(
+                    crate::custom_theme::slot::GAME_DETAILS_CLOUD_SYNC,
+                    "hero-cloud",
+                    None,
+                    Some(label),
+                    hex(theme::MUTED),
+                    true,
+                )
+                .on_click(|_, _, _| crate::cloud_save::widget_clicked())
+                .child(status)
+            });
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(20.))
+            .child(self.render_actions(cx))
+            .children(cloud)
+            .child(self.render_status(cx))
+            .into_any_element();
         // div.game-details__hero
         div()
             .relative()
             .w_full()
-            .h(px(hero_h))
+            .h(px(HEADER_HEIGHT))
             .flex_none()
+            .overflow_hidden()
             .map(|d| {
                 crate::custom_theme::apply::surface(
                     d,
@@ -435,231 +194,245 @@ impl GamePage {
                 )
             })
             .child(art)
-            .children(initial)
-            .children(logo_el)
-            .children(logo_text)
-            .children(edit)
-            .child(panel)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .px(px(inset))
+                    .pb(px(20.))
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .gap(px(18.))
+                    .child(self.entering(1, now, text))
+                    .child(self.entering(2, now, actions)),
+            )
+            .children(bars)
     }
 
-    fn render_panel(
-        &mut self,
-        frost: Option<(Arc<RenderImage>, FrostMap)>,
-        hero_bounds: HeroBounds,
-        native: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let started = self.skeleton_started;
-        let i18n = crate::app::i18n();
-        let mut info: Vec<gpui::AnyElement> = Vec::new();
-        let label = |text: SharedString, bold: bool| {
+    /// The logo, else the name (beside the icon of a game without artwork).
+    fn render_name(&self) -> AnyElement {
+        if let Some(logo) = self.images.get("logo").cloned() {
+            let aspect = logo.aspect();
+            let (w, h) = if aspect > LOGO.0 / LOGO.1 {
+                (LOGO.0, LOGO.0 / aspect)
+            } else {
+                (LOGO.1 * aspect, LOGO.1)
+            };
+            return canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let frame = logo.image.frame_in(bounds, window, cx);
+                    let corners = Corners::default();
+                    let _ = window.paint_image(bounds, bounds, corners, 0.0, frame, 0, false);
+                },
+            )
+            .w(px(w))
+            .h(px(h))
+            .into_any_element();
+        }
+        let icon = self.images.get("icon").cloned().map(|icon| {
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let frame = icon.image.frame_in(bounds, window, cx);
+                    let corners = Corners::all(px(16.));
+                    let _ = window.paint_image(bounds, bounds, corners, 0.0, frame, 0, false);
+                },
+            )
+            .size(px(ICON))
+            .flex_none()
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(20.))
+            .children(icon)
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w(px(720.))
+                    .text_size(px(36.))
+                    .line_height(gpui::relative(1.15))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(hex(theme::MUTED))
+                    .line_clamp(2)
+                    .child(self.title.clone()),
+            )
+            .into_any_element()
+    }
+
+    /// "Developer · Publisher · date", then the genres; what is known of them.
+    fn render_credits(&self) -> Vec<AnyElement> {
+        let Some(details) = &self.details else {
+            return Vec::new();
+        };
+        let mut credits: Vec<SharedString> = Vec::new();
+        let developers = details.developers.join(", ");
+        for text in [
+            SharedString::from(developers),
+            self.publisher.clone(),
+            self.release_date.clone(),
+        ] {
+            if !text.is_empty() && !credits.contains(&text) {
+                credits.push(text);
+            }
+        }
+        let mut rows = Vec::new();
+        if !credits.is_empty() {
+            rows.push(
+                div()
+                    .max_w(px(720.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(theme::BODY_SIZE))
+                    .text_color(hex(theme::BODY))
+                    .child(credits.join("  \u{b7}  "))
+                    .into_any_element(),
+            );
+        }
+        if !details.genres.is_empty() {
+            let genres = details.genres.iter().take(6).cloned().map(chip);
+            rows.push(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(genres)
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    /// The game's state on this PC: a dot and a word, or the download's
+    /// progress, linked to Downloads.
+    fn render_status(&self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.loaded {
+            return div().into_any_element();
+        }
+        let download = self.hero_download_state(cx);
+        let link_row = |key: &str, percent: String| {
             div()
-                .text_size(px(theme::SMALL_SIZE))
-                .text_color(hex(theme::MUTED))
-                .when(bold, |d| d.font_weight(FontWeight::BOLD))
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .text_ellipsis()
-                .min_w_0()
-                .child(text)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .id("hero-download-link")
+                        .text_size(px(theme::SMALL_SIZE))
+                        .text_color(hex(theme::BODY))
+                        .underline()
+                        .cursor_pointer()
+                        .whitespace_nowrap()
+                        .on_click(|_, _, cx| crate::shell::navigate("/downloads", cx))
+                        .map(|d| {
+                            crate::custom_theme::apply::text(
+                                d,
+                                crate::custom_theme::slot::CONTENT_LINK,
+                            )
+                        })
+                        .map(|d| {
+                            crate::custom_theme::apply::with_hover(
+                                d,
+                                crate::custom_theme::slot::CONTENT_LINK,
+                            )
+                        })
+                        .child(crate::app::tr(key)),
+                )
+                // small
+                .child(
+                    div()
+                        .text_size(px(11.67))
+                        .text_color(hex(theme::BODY))
+                        .map(|d| {
+                            crate::custom_theme::apply::text(
+                                d,
+                                crate::custom_theme::slot::CONTENT_SMALL,
+                            )
+                        })
+                        .child(percent),
+                )
                 .into_any_element()
         };
+
+        if let Some(progress) = download.extraction {
+            return link_row(
+                "game_details.extracting",
+                crate::pages::downloads::format_progress(progress, 2),
+            );
+        }
+        if download.has_download {
+            return link_row(
+                if download.active {
+                    "game_details.download_in_progress"
+                } else {
+                    "game_details.download_paused"
+                },
+                crate::pages::downloads::format_progress(download.shown, 2),
+            );
+        }
+        let (text, color) = match &self.entry {
+            Some(entry) => {
+                let member = &entry.members[entry.operational];
+                let key = format!("{}:{}", member.shop(), member.object_id());
+                if crate::services::games::is_running(&key, cx) {
+                    (
+                        self.tr("game_details.playing_now"),
+                        crate::palette::accent(),
+                    )
+                } else if member.is_playable() {
+                    (self.tr("game_page.ready"), hex(theme::SUCCESS))
+                } else {
+                    (self.tr("game_simple.not_installed"), hex(theme::SUBTLE))
+                }
+            }
+            None => {
+                let missing = self
+                    .steam_install_target()
+                    .is_some_and(|app| !self.steam_has_game(&app));
+                let text = match self.download_summary() {
+                    Some((_, count)) if ONLINE_SERVICES => crate::app::i18n()
+                        .t_count("game_details.download_options", count as f64, &[])
+                        .into(),
+                    _ if missing => self.tr("game_simple.not_installed"),
+                    _ => self.tr("game_simple.not_in_library"),
+                };
+                (text, hex(theme::SUBTLE))
+            }
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                // the colour eases when the state changes
+                div()
+                    .id("status-dot")
+                    .size(px(8.))
+                    .rounded_full()
+                    .bg(color)
+                    .transitions(|t| t.bg(millis(400).with_easing(ease))),
+            )
+            .child(
+                div()
+                    .text_size(px(theme::HINT_SIZE))
+                    .text_color(hex(theme::MUTED))
+                    .child(text),
+            )
+            .into_any_element()
+    }
+
+    /// The main button for the game's state (Play, Close, Install...), the
+    /// favorite and Options.
+    pub(super) fn render_actions(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let started = self.skeleton_started;
         let download = self.hero_download_state(cx);
-        // the simple page's button for a game that isn't installed
+        // a game that isn't installed: Steam's own install
         let steam_app = (!ONLINE_SERVICES)
             .then(|| self.steam_install_target())
             .flatten();
-        match &self.entry {
-            Some(entry) => {
-                let game = &entry.game;
-                let ms = game.displayed_play_time();
-                let last = game
-                    .str("lastTimePlayed")
-                    .and_then(hydra_core::library::parse_iso_millis);
-                let operational = &entry.members[entry.operational];
-                let running = crate::services::games::is_running(
-                    &format!("{}:{}", operational.shop(), operational.object_id()),
-                    cx,
-                );
-                let not_played = last.is_none() && ms <= 0.0;
-                let not_installed = !ONLINE_SERVICES
-                    && !running
-                    && !operational.is_playable()
-                    && !download.has_download
-                    && download.extraction.is_none();
-                // a manually changed playtime: the warning icon and its
-                // tooltip on the play time line only
-                let manual = !running && !not_played && game.flag("hasManuallyUpdatedPlaytime");
-                let text: SharedString = if running {
-                    self.tr("game_details.playing_now")
-                } else if not_installed && not_played {
-                    self.tr("game_simple.not_installed")
-                } else if not_played {
-                    i18n.t_with(
-                        "game_details.not_played_yet",
-                        &[("title", self.title.to_string().into())],
-                    )
-                    .into()
-                } else {
-                    let minutes = ms / 60000.0;
-                    let amount = if minutes < 120.0 {
-                        i18n.t_with(
-                            "game_details.amount_minutes",
-                            &[("amount", format!("{minutes:.0}").into())],
-                        )
-                    } else {
-                        i18n.t_with(
-                            "game_details.amount_hours",
-                            &[(
-                                "amount",
-                                i18n.format_number((minutes / 60.0).round()).into(),
-                            )],
-                        )
-                    };
-                    i18n.t_with("game_details.play_time", &[("amount", amount.into())])
-                        .into()
-                };
-                if manual {
-                    // the manual playtime: flex, gap 8px, the alert icon (16, the warning
-                    // color); the tooltip on the right
-                    let row = div()
-                        .id("hero-manual-playtime")
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            svg()
-                                .path(icon("alert-fill-16"))
-                                .size(px(16.))
-                                .flex_none()
-                                .text_color(hex(theme::WARNING)),
-                        )
-                        .child(label(text, true));
-                    info.push(
-                        crate::components::tooltip::attach(
-                            row,
-                            "hero-manual-playtime",
-                            crate::app::tr("game_details.manual_playtime_tooltip"),
-                            crate::components::tooltip::Place::Right,
-                        )
-                        .into_any_element(),
-                    );
-                } else {
-                    info.push(label(text, true));
-                }
-                // an extraction or download in progress: a link to Downloads
-                // and the percentage
-                let link_row = |key: &str, percent: String| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .id("hero-download-link")
-                                .text_size(px(theme::BODY_SIZE))
-                                .text_color(hex(theme::BODY))
-                                .underline()
-                                .cursor_pointer()
-                                .whitespace_nowrap()
-                                .on_click(|_, _, cx| crate::shell::navigate("/downloads", cx))
-                                .map(|d| {
-                                    crate::custom_theme::apply::text(
-                                        d,
-                                        crate::custom_theme::slot::CONTENT_LINK,
-                                    )
-                                })
-                                .map(|d| {
-                                    crate::custom_theme::apply::with_hover(
-                                        d,
-                                        crate::custom_theme::slot::CONTENT_LINK,
-                                    )
-                                })
-                                .child(crate::app::tr(key)),
-                        )
-                        // small
-                        .child(
-                            div()
-                                .text_size(px(11.67))
-                                .text_color(hex(theme::BODY))
-                                .map(|d| {
-                                    crate::custom_theme::apply::text(
-                                        d,
-                                        crate::custom_theme::slot::CONTENT_SMALL,
-                                    )
-                                })
-                                .child(percent),
-                        )
-                        .into_any_element()
-                };
-                if let Some(progress) = download.extraction {
-                    info.push(link_row(
-                        "game_details.extracting",
-                        crate::pages::downloads::format_progress(progress, 2),
-                    ));
-                } else if download.has_download {
-                    info.push(link_row(
-                        if download.active {
-                            "game_details.download_in_progress"
-                        } else {
-                            "game_details.download_paused"
-                        },
-                        crate::pages::downloads::format_progress(download.shown, 2),
-                    ));
-                }
-                let quiet = !running && !download.has_download && download.extraction.is_none();
-                if let Some(at) = last.filter(|_| quiet) {
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis() as i64)
-                        .unwrap_or_default();
-                    let period = hydra_i18n::date::format_distance(at, now, true);
-                    let played = i18n.t_with(
-                        "game_details.last_time_played",
-                        &[("period", period.into())],
-                    );
-                    let text = if not_installed {
-                        format!("{} · {played}", self.tr("game_simple.not_installed"))
-                    } else {
-                        played
-                    };
-                    info.push(label(text.into(), false));
-                } else if not_installed && !not_played {
-                    info.push(label(self.tr("game_simple.not_installed"), false));
-                }
-            }
-            None if !ONLINE_SERVICES => {
-                info.push(label(
-                    self.tr(
-                        if steam_app
-                            .as_ref()
-                            .is_some_and(|app| !self.steam_has_game(app))
-                        {
-                            "game_simple.not_installed"
-                        } else {
-                            "game_simple.not_in_library"
-                        },
-                    ),
-                    true,
-                ));
-            }
-            None => match self.download_summary() {
-                Some((date, count)) => {
-                    info.push(label(
-                        i18n.t_with("game_details.updated_at", &[("updated_at", date.into())])
-                            .into(),
-                        true,
-                    ));
-                    info.push(label(
-                        i18n.t_count("game_details.download_options", count as f64, &[])
-                            .into(),
-                        false,
-                    ));
-                }
-                None => info.push(label(self.tr("game_details.no_downloads"), true)),
-            },
-        }
-
         let border = hex(theme::MUTED);
         // the Epic update states take Play's place
         let epic_buttons = self
@@ -689,11 +462,11 @@ impl GamePage {
             this.want_focus = true;
             this.open_repacks(cx);
         });
-        let actions = if !self.loaded {
+        if !self.loaded {
             div()
                 .flex()
                 .items_center()
-                .gap(px(16.))
+                .gap(px(8.))
                 .child(skel(36.0, 36.0, started))
                 .child(skel(36.0, 36.0, started))
                 .child(skel(100.0, 36.0, started))
@@ -732,7 +505,7 @@ impl GamePage {
             div()
                 .flex()
                 .items_center()
-                .gap(px(16.))
+                .gap(px(8.))
                 .child(if let Some(transfer) = transfer {
                     outline_button_in(
                         crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
@@ -837,21 +610,6 @@ impl GamePage {
                     .when(!downloading, |b| b.on_click(open_modal))
                     .into_any_element()
                 })
-                .child(
-                    // div.hero-panel-actions__separator
-                    div()
-                        .w(px(1.))
-                        .h(px(40.))
-                        .bg(theme::with_alpha(hex(theme::MUTED), 0.2))
-                        .map(|d| {
-                            let slot = crate::custom_theme::slot::HERO_PANEL_ACTIONS_SEPARATOR;
-                            crate::custom_theme::apply::boxed(
-                                crate::custom_theme::apply::surface(d, slot, 0.),
-                                slot,
-                                crate::custom_theme::apply::BoxProps::SIZE,
-                            )
-                        }),
-                )
                 // the heart fills, pops and bursts (like_burst.rs); the
                 // library shows the change at once (services/favorites.rs)
                 .child(
@@ -955,103 +713,39 @@ impl GamePage {
                     )
                 })
                 .into_any_element()
-        };
-        // .hero-panel__content
-        let content = |d: Div| {
-            crate::custom_theme::apply::surface(
-                d.relative(),
-                crate::custom_theme::slot::HERO_PANEL_CONTENT,
-                0.,
-            )
-        };
-        let left = if self.loaded {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .map(content)
-                .children(info)
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .map(content)
-                .child(skel(150.0, 16.0, started))
-                .child(skel(120.0, 16.0, started))
-                .into_any_element()
-        };
+        }
+    }
 
-        // .hero-panel__progress-bar(--extraction): 3px along the bottom, the
-        // width easing 0.2s, the download's dimmed while paused
-        let now = Instant::now();
-        let mut bars: Vec<gpui::AnyElement> = Vec::new();
+    /// The extraction's and the download's progress along the header's bottom
+    /// (the width eases 0.2s, the download's is dimmed while paused).
+    fn progress_bars(&mut self, now: Instant, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let download = self.hero_download_state(cx);
+        let mut bars = Vec::new();
         if let Some(progress) = download.extraction {
-            let t = &mut self.hero_bars[0];
-            if t.target() != progress as f32 {
-                t.set(progress as f32, now);
-            }
-            bars.push(bottom_bar(t.value(now), hex(0xffffff), 1.0));
+            self.hero_bars[0].set(progress as f32, now);
+            bars.push(bottom_bar(
+                self.hero_bars[0].value(now),
+                crate::palette::accent(),
+                1.0,
+            ));
         }
         if download.show_bar {
-            let want = download.shown as f32;
-            if self.hero_bars[1].target() != want {
-                self.hero_bars[1].set(want, now);
-            }
-            let dim = if download.active {
-                1.0
-            } else {
-                theme::DISABLED_OPACITY
-            };
-            if self.hero_bars[2].target() != dim {
-                self.hero_bars[2].set(dim, now);
-            }
+            self.hero_bars[1].set(download.shown as f32, now);
+            self.hero_bars[2].set(
+                if download.active {
+                    1.0
+                } else {
+                    theme::DISABLED_OPACITY
+                },
+                now,
+            );
             bars.push(bottom_bar(
                 self.hero_bars[1].value(now),
-                hex(theme::MUTED),
+                crate::palette::accent(),
                 self.hero_bars[2].value(now),
             ));
         }
-        // .game-details__hero-panel > .hero-panel: blur(10px), rgba(0,0,0,.6)
-        // (a theme's own background replaces the tint; the blur stays)
-        let tint =
-            if crate::custom_theme::apply::has_background(crate::custom_theme::slot::HERO_PANEL) {
-                black(0.0)
-            } else {
-                black(0.6)
-            };
-        frosted(native, 10.0, frost, hero_bounds, tint, 8.0)
-            .absolute()
-            .left(px(24.))
-            .right(px(24.))
-            .top(px(super::HERO_HEIGHT - 88.0 + 8.0))
-            .h(px(72.))
-            .border_1()
-            .border_color(white(0.15))
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(4.), black(0.1)).blur_radius(px(6.)),
-            ])
-            .map(|d| {
-                crate::custom_theme::apply::surface(d, crate::custom_theme::slot::HERO_PANEL, 8.)
-            })
-            .map(|d| {
-                crate::custom_theme::apply::text(d, crate::custom_theme::slot::HERO_PANEL_TEXT)
-            })
-            .flex()
-            .items_center()
-            .justify_between()
-            .px(px(24.))
-            .child(left)
-            .child(div().flex_none().child(actions))
-            // the bars over the theme's background layer
-            .children(bars)
+        bars
     }
 }
 

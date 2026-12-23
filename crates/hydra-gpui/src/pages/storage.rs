@@ -144,6 +144,18 @@ fn locate(inputs: &[Input], downloads_folder: Option<PathBuf>) -> Vec<Game> {
     storage::locate(inputs, &Environment::read(roots), &mover_root)
 }
 
+/// Looks for the files the game runs from (on a worker).
+pub(crate) fn installed_files(key: &str) -> impl FnOnce() -> Option<Game> + Send + 'static {
+    let inputs = inputs(&app::library());
+    let downloads_folder = downloads_folder();
+    let key = key.to_string();
+    move || {
+        locate(&inputs, downloads_folder)
+            .into_iter()
+            .find(|game| game.key == key && game.kind == Kind::Installed)
+    }
+}
+
 /// Looks for the folder a move of the game may take, by this page's own
 /// rules (on a worker). Its files are read again: a link may be new.
 pub(crate) fn movable_folder(key: &str) -> impl FnOnce() -> Option<PathBuf> + Send + 'static {

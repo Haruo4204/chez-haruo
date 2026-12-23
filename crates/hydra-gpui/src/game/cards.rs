@@ -1,0 +1,777 @@
+//! The game page's cards: your own play and files, the completion times, the
+//! store's facts, controllers and English, and the wide column's text and
+//! requirements. A fact that isn't known says so; none is made up.
+
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, MotionDurationExt,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, millis, prelude::*, px,
+    svg,
+};
+use gpui_elements::editable_text::EditableTextState;
+
+use super::facts::{self, SPECS, Times};
+use super::page::{card, fact};
+use super::{GamePage, rich};
+use crate::app::{i18n, tr, tr_with};
+use crate::assets::icon;
+use crate::components::text_field::{FieldTheme, text_field, text_state};
+use crate::components::{ButtonTheme, button, toast, tooltip};
+use crate::theme::{self, ease, hex, white};
+
+/// The times being typed in.
+pub(super) struct TimesEdit {
+    fields: [Entity<EditableTextState>; 3],
+    /// A field holds something that isn't hours.
+    invalid: bool,
+}
+
+const TIME_LABELS: [&str; 3] = [
+    "game_page.time_main",
+    "game_page.time_extras",
+    "game_page.time_complete",
+];
+
+fn text_button(
+    id: &'static str,
+    glyph: &'static str,
+    label: SharedString,
+) -> crate::components::button::Button {
+    let button = button(id, ButtonTheme::Outline).small(true);
+    button.glyph(glyph, 14.0).label(label)
+}
+
+impl GamePage {
+    // ---- your own play -------------------------------------------------------
+
+    pub(super) fn render_yours(
+        &mut self,
+        _: Instant,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let entry = self.entry.as_ref()?;
+        let game = &entry.game;
+        let ms = game.displayed_play_time();
+        let last = game
+            .str("lastTimePlayed")
+            .and_then(hydra_core::library::parse_iso_millis);
+        let minutes = ms / 60_000.0;
+        let (amount, unit) = if minutes < 120.0 {
+            (format!("{minutes:.0}"), "game_page.minutes")
+        } else {
+            (
+                i18n().format_number((minutes / 60.0).round()),
+                "game_page.hours",
+            )
+        };
+        let played: SharedString = match last {
+            Some(at) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as i64);
+                let period = hydra_i18n::date::format_distance(at, now, true);
+                tr_with(
+                    "game_details.last_time_played",
+                    &[("period", period.into())],
+                )
+            }
+            None if ms > 0.0 => self.tr("game_page.last_played_unknown"),
+            None => self.tr("game_page.never_played"),
+        };
+        let manual = game.flag("hasManuallyUpdatedPlaytime");
+        let total = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(34.))
+                            .line_height(gpui::relative(1.1))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(crate::palette::accent())
+                            .child(amount),
+                    )
+                    .child(
+                        div()
+                            .pb(px(4.))
+                            .text_color(hex(theme::BODY))
+                            .child(self.tr(unit)),
+                    )
+                    // a playtime set by hand says so
+                    .when(manual, |d| {
+                        d.child(tooltip::attach(
+                            div().id("manual-playtime").pb(px(6.)).child(
+                                svg()
+                                    .path(icon("pencil-14"))
+                                    .size(px(14.))
+                                    .text_color(hex(theme::SUBTLE)),
+                            ),
+                            "manual-playtime",
+                            tr("game_details.manual_playtime_tooltip"),
+                            tooltip::Place::Top,
+                        ))
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(theme::HINT_SIZE))
+                    .text_color(hex(theme::SUBTLE))
+                    .child(played),
+            );
+
+        let installed = entry.members[entry.operational].is_playable();
+        let install = self.install.clone().filter(|_| installed);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if installed {
+            let text = |text: String| SharedString::from(text).into_any_element();
+            rows.push(fact(
+                self.tr("game_page.source"),
+                install.as_ref().map(|i| {
+                    i.store
+                        .map_or_else(|| self.tr("game_page.source_pc"), SharedString::from)
+                        .into_any_element()
+                }),
+            ));
+            rows.push(fact(
+                self.tr("game_page.version"),
+                install.as_ref().and_then(|i| i.version.as_ref()).map(|v| {
+                    tr_with("game_page.build", &[("number", v.clone().into())]).into_any_element()
+                }),
+            ));
+            rows.push(fact(
+                self.tr("game_page.size"),
+                match &install {
+                    Some(i) if i.measuring => {
+                        Some(self.tr("game_page.measuring").into_any_element())
+                    }
+                    Some(i) => i
+                        .size
+                        .map(|bytes| text(crate::data::format_bytes(bytes as f64))),
+                    None => None,
+                },
+            ));
+        }
+        let location = install.map(|install| {
+            let path = install.path.clone();
+            let shown: SharedString = path.display().to_string().into();
+            // the whole path shows over the row, which opens it
+            tooltip::attach(
+                div()
+                    .id("open-folder")
+                    .w_full()
+                    .h(px(38.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(8.))
+                    .bg(white(0.04))
+                    .cursor_pointer()
+                    .transitions(|t| t.bg(millis(200).with_easing(ease)))
+                    .hover(|s| s.bg(white(0.1)))
+                    .active(|s| s.opacity(theme::ACTIVE_OPACITY))
+                    .map(crate::components::focus::keyboard_button)
+                    .on_click(move |_, _, _| super::options::reveal(&path))
+                    .child(
+                        svg()
+                            .path(icon("folder-open"))
+                            .size(px(16.))
+                            .flex_none()
+                            .text_color(crate::palette::accent()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(hex(theme::BODY))
+                            .child(shown.clone()),
+                    ),
+                "open-folder",
+                shown,
+                tooltip::Place::Top,
+            )
+        });
+        let manage = [
+            (
+                "yours-playtime",
+                "clock-16",
+                "game_page.edit_playtime",
+                "danger_zone",
+            ),
+            (
+                "yours-pictures",
+                "image",
+                "game_page.change_pictures",
+                "assets",
+            ),
+        ]
+        .map(|(id, glyph, label, category)| {
+            text_button(id, glyph, self.tr(label)).on_click(cx.listener(
+                move |page: &mut GamePage, _, window, cx| page.open_options(category, window, cx),
+            ))
+        })
+        .into_iter()
+        // a game without a store page has this button in the pictures' place
+        .take(if self.route.shop == "custom" { 1 } else { 2 });
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(total)
+            .when(!rows.is_empty(), |d| {
+                d.child(div().flex().flex_col().gap(px(8.)).children(rows))
+            })
+            .children(location)
+            .child(div().flex().flex_wrap().gap(px(8.)).children(manage))
+            .into_any_element();
+        Some(card(
+            "card-yours",
+            self.tr("game_page.your_game"),
+            None,
+            content,
+        ))
+    }
+
+    // ---- completion times ----------------------------------------------------
+
+    pub(super) fn render_times(
+        &mut self,
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.times_edit.is_some() {
+            return Some(self.render_times_edit(cx));
+        }
+        let online = self.hltb.as_ref().filter(|list| !list.is_empty());
+        let content = if let Some(list) = online {
+            let rows = list.iter().map(|time| {
+                fact(
+                    time.title.clone().into(),
+                    Some(time.duration.clone().into_any_element()),
+                )
+            });
+            div().flex().flex_col().gap(px(8.)).children(rows)
+        } else if self.times.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .text_size(px(theme::HINT_SIZE))
+                        .line_height(px(19.))
+                        .text_color(hex(theme::SUBTLE))
+                        .child(self.tr("game_page.times_empty")),
+                )
+                .child(self.look_up_times(cx))
+        } else {
+            let longest = self.times.0.iter().flatten().copied().fold(0.0, f64::max);
+            let grown = self.entrance(6, 900.0, now);
+            let rows = TIME_LABELS.iter().zip(self.times.0).map(|(label, hours)| {
+                let share = hours.map_or(0.0, |h| (h / longest) as f32) * grown;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(fact(
+                        self.tr(label),
+                        hours.map(|h| {
+                            tr_with(
+                                "game_page.hours_count",
+                                &[("hours", facts::hours_text(h).into())],
+                            )
+                            .into_any_element()
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(white(0.07))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(gpui::relative(share))
+                                    .rounded_full()
+                                    .bg(crate::palette::accent()),
+                            ),
+                    )
+            });
+            div().flex().flex_col().gap(px(12.)).children(rows).child(
+                div()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(hex(theme::SUBTLE))
+                    .child(self.tr("game_page.times_yours")),
+            )
+        };
+        let edit = (online.is_none() && !self.times.is_empty()).then(|| {
+            tooltip::attach(
+                div()
+                    .id("times-edit")
+                    .p(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .transitions(|t| t.bg(millis(200).with_easing(ease)))
+                    .hover(|s| s.bg(white(0.1)))
+                    .map(crate::components::focus::keyboard_button)
+                    .on_click(cx.listener(|page, _, _, cx| page.edit_times(cx)))
+                    .child(
+                        svg()
+                            .path(icon("pencil-14"))
+                            .size(px(14.))
+                            .text_color(hex(theme::SUBTLE)),
+                    ),
+                "times-edit",
+                self.tr("game_page.times_edit"),
+                tooltip::Place::Top,
+            )
+            .into_any_element()
+        });
+        Some(card(
+            "card-times",
+            self.tr("game_page.times"),
+            edit,
+            content.into_any_element(),
+        ))
+    }
+
+    /// The website in the browser, and typing its times in.
+    fn look_up_times(&self, cx: &mut Context<Self>) -> AnyElement {
+        let title = self.title.to_string();
+        let look_up = text_button(
+            "times-look-up",
+            "link-external",
+            self.tr("game_page.times_look_up"),
+        )
+        .on_click(move |_, _, _| {
+            let query = hydra_core::leaderboards::encode_uri_component(&title);
+            crate::services::checkout::open_external(&format!(
+                "https://howlongtobeat.com/?q={query}"
+            ));
+        });
+        // kept with the library's record of the game
+        let add = self.entry.is_some().then(|| {
+            text_button("times-add", "pencil-14", self.tr("game_page.times_add"))
+                .on_click(cx.listener(|page, _, _, cx| page.edit_times(cx)))
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(look_up)
+            .children(add)
+            .into_any_element()
+    }
+
+    fn edit_times(&mut self, cx: &mut Context<Self>) {
+        let times = self.times;
+        self.times_edit = Some(TimesEdit {
+            fields: times.0.map(|hours| {
+                let state = text_state(cx);
+                if let Some(hours) = hours {
+                    state.update(cx, |t, cx| t.emplace(&facts::hours_text(hours), cx));
+                }
+                state
+            }),
+            invalid: false,
+        });
+        self.lazy.invalidate();
+        cx.notify();
+    }
+
+    fn save_times(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.times_edit.as_mut() else {
+            return;
+        };
+        let mut times = Times::default();
+        for (field, hours) in edit.fields.iter().zip(&mut times.0) {
+            let text = field.read(cx).as_str().to_string();
+            *hours = facts::parse_hours(&text);
+            if hours.is_none() && !text.trim().is_empty() {
+                edit.invalid = true;
+                cx.notify();
+                return;
+            }
+        }
+        if times.save(&self.route.shop, &self.route.object_id) {
+            self.times = times;
+            self.times_edit = None;
+        } else {
+            toast::error(self.tr("game_page.times_not_saved"), cx);
+        }
+        self.lazy.invalidate();
+        cx.notify();
+    }
+
+    fn close_times(&mut self, cx: &mut Context<Self>) {
+        self.times_edit = None;
+        // the page takes its keys back
+        self.want_focus = true;
+        self.lazy.invalidate();
+        cx.notify();
+    }
+
+    fn render_times_edit(&self, cx: &mut Context<Self>) -> AnyElement {
+        let edit = self.times_edit.as_ref().expect("checked by the caller");
+        let rows = TIME_LABELS
+            .iter()
+            .zip(&edit.fields)
+            .enumerate()
+            .map(|(i, (label, field))| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_size(px(theme::HINT_SIZE))
+                            .text_color(hex(theme::BODY))
+                            .child(self.tr(label)),
+                    )
+                    .child(div().w(px(110.)).flex_none().child(text_field(
+                        ("times-field", i),
+                        field,
+                        self.tr("game_page.hours"),
+                        FieldTheme::Primary,
+                    )))
+            });
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .on_key_down(cx.listener(|page, event: &gpui::KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" => page.save_times(cx),
+                    "escape" => page.close_times(cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .children(rows)
+            .when(edit.invalid, |d| {
+                d.child(
+                    div()
+                        .text_size(px(theme::SMALL_SIZE))
+                        .text_color(hex(theme::ERROR))
+                        .child(self.tr("game_page.times_invalid")),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        button("times-save", ButtonTheme::Primary)
+                            .small(true)
+                            .label(self.tr("game_page.save"))
+                            .on_click(cx.listener(|page, _, _, cx| page.save_times(cx))),
+                    )
+                    .child(
+                        button("times-cancel", ButtonTheme::Outline)
+                            .small(true)
+                            .label(self.tr("game_page.cancel"))
+                            .on_click(cx.listener(|page, _, _, cx| page.close_times(cx))),
+                    ),
+            )
+            .into_any_element();
+        card("card-times", self.tr("game_page.times"), None, content)
+    }
+
+    // ---- the store's facts ---------------------------------------------------
+
+    pub(super) fn render_store_facts(
+        &mut self,
+        _: Instant,
+        _: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // without a store there is nothing to list
+        let details = self.details.as_ref()?;
+        let list = |values: &[String]| {
+            (!values.is_empty()).then(|| SharedString::from(values.join(", ")).into_any_element())
+        };
+        let released =
+            (!self.release_date.is_empty()).then(|| self.release_date.clone().into_any_element());
+        let rows = [
+            fact(self.tr("game_page.developer"), list(&details.developers)),
+            fact(self.tr("game_page.publisher"), list(&details.publishers)),
+            fact(self.tr("game_page.released"), released),
+            fact(self.tr("game_page.genres"), list(&details.genres)),
+        ];
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(rows)
+            .into_any_element();
+        Some(card(
+            "card-store",
+            self.tr("game_page.information"),
+            None,
+            content,
+        ))
+    }
+
+    /// Controllers, and the game's own English.
+    pub(super) fn render_support(
+        &mut self,
+        _: Instant,
+        _: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.details.as_ref()?;
+        // Epic's store says nothing about controllers
+        let controller = match self.controller {
+            "full" => Some(("game_details.controller_support_full_label", Some(true))),
+            "partial" => Some(("game_details.controller_support_partial_label", None)),
+            _ if self.route.shop == "steam" => Some(("game_page.controller_none", Some(false))),
+            _ => None,
+        };
+        // the store lists a language, and whether it has full audio
+        let known = !self.languages.is_empty();
+        let english = self
+            .languages
+            .iter()
+            .find(|(name, _)| name.starts_with("English"));
+        let yes_no = |yes: bool| {
+            known.then_some(if yes {
+                ("game_page.yes", Some(true))
+            } else {
+                ("game_page.no", Some(false))
+            })
+        };
+        let rows = [
+            ("gamepad-2", "game_page.controller", controller),
+            (
+                "comment",
+                "game_page.english_text",
+                yes_no(english.is_some()),
+            ),
+            (
+                "speaker-high",
+                "game_page.english_audio",
+                yes_no(english.is_some_and(|(_, audio)| *audio)),
+            ),
+        ];
+        let rows = rows.map(|(glyph, label, state)| {
+            let (text, color, mark) = match state {
+                Some((text, Some(true))) => (text, theme::SUCCESS, Some("check")),
+                Some((text, None)) => (text, theme::WARNING, None),
+                Some((text, Some(false))) => (text, theme::SUBTLE, None),
+                None => ("game_page.unknown", theme::SUBTLE, None),
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_size(px(theme::HINT_SIZE))
+                .child(
+                    svg()
+                        .path(icon(glyph))
+                        .size(px(16.))
+                        .flex_none()
+                        .text_color(hex(theme::SUBTLE)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(hex(theme::BODY))
+                        .child(self.tr(label)),
+                )
+                .children(mark.map(|mark| {
+                    svg()
+                        .path(icon(mark))
+                        .size(px(13.))
+                        .flex_none()
+                        .text_color(hex(color))
+                }))
+                .child(div().text_color(hex(color)).child(self.tr(text)))
+        });
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .children(rows)
+            .into_any_element();
+        Some(card(
+            "card-support",
+            self.tr("game_page.support"),
+            None,
+            content,
+        ))
+    }
+
+    // ---- the wide column's text ----------------------------------------------
+
+    pub(super) fn has_about(&self) -> bool {
+        !self.desc.is_empty()
+            || self
+                .details
+                .as_ref()
+                .is_some_and(|d| !d.short_description.is_empty())
+    }
+
+    /// The store's one-line summary, then its long text, folded.
+    pub(super) fn render_about(
+        &mut self,
+        width: f32,
+        now: Instant,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.has_about() {
+            return None;
+        }
+        let summary = self
+            .details
+            .as_ref()
+            .map(|d| hydra_store::html::decode_entities(&d.short_description))
+            .filter(|text| !text.is_empty());
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .children(summary.map(|text| {
+                div()
+                    .text_size(px(16.))
+                    .line_height(px(25.))
+                    .text_color(hex(theme::MUTED))
+                    .child(text)
+            }))
+            .when(!self.desc.is_empty(), |d| {
+                d.child(self.render_description(width - 42.0, now, scale, cx))
+            })
+            .into_any_element();
+        Some(card(
+            "card-about",
+            self.tr("game_details.about_this_game"),
+            None,
+            content,
+        ))
+    }
+
+    /// Minimum and recommended side by side.
+    pub(super) fn render_requirements(&mut self, width: f32) -> Option<AnyElement> {
+        self.details.as_ref()?;
+        let title = self.tr("game_details.requirements");
+        let has = [
+            !self.requirements[0].is_empty(),
+            !self.requirements[1].is_empty(),
+        ];
+        if has == [false, false] {
+            let content = div()
+                .text_color(hex(theme::SUBTLE))
+                .child(self.tr("game_page.no_requirements"))
+                .into_any_element();
+            return Some(card("card-requirements", title, None, content));
+        }
+        // text that isn't "Label: value" is shown as the store wrote it
+        let raw = |lines: &[rich::Line]| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(lines.iter().map(|line| match line {
+                    rich::Line::Paragraph(r) | rich::Line::Bullet(r) => div().child(r.element()),
+                }))
+        };
+        // a side that only repeats a note ("Requires a 64-bit processor") has
+        // nothing to compare
+        let readable = !self.specs.iter().all(facts::Specs::is_empty);
+        let shown: Vec<usize> = (0..2)
+            .filter(|i| has[*i] && !(readable && self.specs[*i].is_empty()))
+            .collect();
+        let missing = (shown.len() == 1).then(|| {
+            div()
+                .px(px(12.))
+                .pt(px(10.))
+                .text_color(hex(theme::SUBTLE))
+                .child(self.tr(if shown[0] == 0 {
+                    "game_page.no_recommended"
+                } else {
+                    "game_page.no_minimum"
+                }))
+        });
+        let label_w = if width < 560.0 { 92.0 } else { 130.0 };
+        let labels = ["game_details.minimum", "game_details.recommended"];
+        let cell = || div().flex_1().min_w_0();
+        let row = |label: Option<SharedString>, cells: Vec<AnyElement>, head: bool, odd: bool| {
+            div()
+                .w_full()
+                .flex()
+                .gap(px(16.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .when(odd, |d| d.bg(white(0.03)))
+                .when(head, |d| {
+                    d.font_weight(FontWeight::BOLD)
+                        .text_color(crate::palette::accent())
+                })
+                .child(
+                    div()
+                        .w(px(label_w))
+                        .flex_none()
+                        .text_color(hex(theme::SUBTLE))
+                        .children(label),
+                )
+                .children(cells)
+        };
+        let mut rows = vec![row(
+            None,
+            shown
+                .iter()
+                .map(|i| cell().child(self.tr(labels[*i])).into_any_element())
+                .collect(),
+            true,
+            false,
+        )];
+        if !readable {
+            let cells = shown
+                .iter()
+                .map(|i| cell().child(raw(&self.requirements[*i])).into_any_element());
+            rows.push(row(None, cells.collect(), false, true));
+        } else {
+            for (at, name) in SPECS.iter().enumerate() {
+                let cells = shown.iter().map(|i| match self.specs[*i].get(at) {
+                    Some(text) => cell().child(text.to_string()).into_any_element(),
+                    None => cell()
+                        .text_color(hex(theme::SUBTLE))
+                        .child(self.tr("game_page.not_listed"))
+                        .into_any_element(),
+                });
+                let label = self.tr(&format!("game_page.spec_{name}"));
+                rows.push(row(Some(label), cells.collect(), false, at % 2 == 0));
+            }
+            if shown.iter().any(|i| !self.specs[*i].notes.is_empty()) {
+                let cells = shown.iter().map(|i| {
+                    let notes = self.specs[*i].notes.join("\n");
+                    cell().child(notes).into_any_element()
+                });
+                let label = self.tr("game_page.spec_notes");
+                rows.push(row(Some(label), cells.collect(), false, true));
+            }
+        }
+        let content = div()
+            .flex()
+            .flex_col()
+            .text_size(px(theme::HINT_SIZE))
+            .line_height(px(20.))
+            .text_color(hex(theme::MUTED))
+            .children(rows)
+            .children(missing)
+            .into_any_element();
+        Some(card("card-requirements", title, None, content))
+    }
+}

@@ -380,7 +380,8 @@ fn escape(text: &str) -> String {
     out
 }
 
-fn decode_entities(text: &str) -> String {
+/// `text` with its HTML entities as characters.
+pub fn decode_entities(text: &str) -> String {
     text.replace("&nbsp;", " ")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")

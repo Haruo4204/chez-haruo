@@ -2,6 +2,7 @@
 
 mod actions;
 mod assets;
+mod cards;
 mod content;
 pub(crate) mod data;
 pub(crate) mod desc_clip;
@@ -17,6 +18,7 @@ pub use download_flow::{BoundsCell, default_downloads_path, track_bounds};
 pub(crate) use epic_update::update_interrupted as epic_update_interrupted;
 pub use options::reveal;
 pub(crate) mod compat;
+mod facts;
 mod hero;
 mod lazy;
 mod lb;
@@ -26,6 +28,7 @@ pub(crate) mod my_screenshots;
 pub(crate) mod option_actions;
 pub(crate) mod options;
 mod overlay;
+mod page;
 pub(crate) mod player_ui;
 mod playtime;
 pub(crate) mod prefetch;
@@ -108,7 +111,6 @@ use hydra_store::{html, steam};
 
 use crate::Args;
 use crate::data::Shared;
-use crate::gradients::paint_vertical;
 use crate::nav::{GameRoute, NavEvent};
 use crate::scroll::SmoothScroll;
 use crate::shell;
@@ -121,14 +123,9 @@ const MAX_SKELETON: Duration = Duration::from_secs(4);
 /// brought it back (the activation and the press are one input, a few
 /// milliseconds apart).
 const ACTIVATING_PRESS: Duration = Duration::from_millis(250);
-/// The description fade's height is rounded up to this many pixels, so the
-/// fractional wobble of its container's height while the page scrolls doesn't
-/// change the painted band (see the fade's canvas).
-const FADE_HEIGHT_STEP: f32 = 64.0;
-pub const HERO_HEIGHT: f32 = 350.0;
-/// The blur of the hero copy the panel and the glass buttons paint in place
-/// of a live backdrop blur, in the copy's own pixels.
-pub(crate) const HERO_BLUR_SIGMA: f32 = 2.5;
+/// The blur of the icon behind the header of a game without artwork, in the
+/// copy's own pixels.
+pub(crate) const ICON_BLUR_SIGMA: f32 = 2.5;
 /// The visible strip's place in taller hero art, from 0 (top) to 1 (bottom).
 const HERO_MIDDLE: f32 = 0.5;
 
@@ -492,13 +489,23 @@ pub struct GamePage {
     publisher: SharedString,
     desc: Vec<DescBlock>,
     desc_clips: desc_clip::DescClips,
+    /// The store's requirements as written, and read into the table's rows
+    /// (minimum, recommended).
     requirements: [Vec<rich::Line>; 2],
+    specs: [facts::Specs; 2],
     languages: Vec<(String, bool)>,
     controller: &'static str,
     media: Vec<MediaItem>,
     assets: Option<steam::Assets>,
     stats: Option<data::Stats>,
     hltb: Option<Vec<data::Hltb>>,
+    /// The completion times the user entered, and the ones being typed.
+    times: facts::Times,
+    times_edit: Option<cards::TimesEdit>,
+    /// The game's files on this PC, and the member and program they were
+    /// looked up for.
+    install: Option<facts::Install>,
+    install_of: Option<(String, Option<String>)>,
     /// The viewer is fullscreen, and whether it made the window fullscreen.
     os_fullscreen: bool,
     os_fullscreen_ours: bool,
@@ -519,12 +526,17 @@ pub struct GamePage {
     scroll: SmoothScroll,
     content_height: Rc<Cell<f32>>,
     viewport: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
-    slide_in: Tween,
+    /// When the loaded page started to come in (page.rs).
+    entered: Option<Instant>,
+    /// Reduced motion: nothing moves in, folds or glides.
+    still: bool,
+    /// The bar over a scrolled page, sliding down.
+    bar: Tween,
     desc_expanded: bool,
+    desc_open: Tween,
     sections: Vec<(&'static str, bool, Tween)>,
     /// Each sidebar section's chevron, turning 0.2s with its open state.
     section_chevrons: std::collections::HashMap<&'static str, Tween>,
-    requirements_recommended: bool,
     gallery: Gallery,
     player: Option<media::Player>,
     /// A trailer that just stopped; its frames leave the atlas next frame.
@@ -573,7 +585,6 @@ pub struct GamePage {
     /// The hero's bars: extraction width, download width, download dim
     /// while paused, the cloud widget's sync width (0.2s each).
     hero_bars: [Tween; 4],
-    native_blur: bool,
     needs_frame: bool,
     /// Slow decorative motion is on screen: a frame at most at 60 fps
     /// (pace.rs), unless something else animates.
@@ -782,12 +793,17 @@ impl GamePage {
             desc: Vec::new(),
             desc_clips: desc_clip::DescClips::default(),
             requirements: [Vec::new(), Vec::new()],
+            specs: Default::default(),
             languages: Vec::new(),
             controller: "none",
             media: Vec::new(),
             assets: None,
             stats: None,
             hltb: None,
+            times: facts::Times::load(&route.shop, &route.object_id),
+            times_edit: None,
+            install: None,
+            install_of: None,
             os_fullscreen: false,
             os_fullscreen_ours: false,
             protondb: None,
@@ -814,8 +830,11 @@ impl GamePage {
             scroll: SmoothScroll::default(),
             content_height: Rc::new(Cell::new(0.0)),
             viewport: Rc::new(Cell::new(None)),
-            slide_in: Tween::new(0.0, 300.0, |t| theme::cubic_bezier(0.33, 1.0, 0.68, 1.0, t)),
+            entered: None,
+            still: crate::components::gamification::reduced_motion(),
+            bar: Tween::new(0.0, 220.0, |t| theme::cubic_bezier(0.33, 1.0, 0.68, 1.0, t)),
             desc_expanded: false,
+            desc_open: Tween::new(0.0, 320.0, |t| theme::cubic_bezier(0.22, 1.0, 0.36, 1.0, t)),
             section_chevrons: Default::default(),
             sections: [
                 "pcversions",
@@ -823,10 +842,6 @@ impl GamePage {
                 "leaderboard",
                 "stats",
                 "screenshots",
-                "hltb",
-                "controller",
-                "requirements",
-                "language",
             ]
             .into_iter()
             .map(|k| {
@@ -838,7 +853,6 @@ impl GamePage {
                 )
             })
             .collect(),
-            requirements_recommended: false,
             gallery: Gallery {
                 index: 0,
                 track: Tween::new(0.0, 450.0, |t| theme::cubic_bezier(0.25, 1.0, 0.5, 1.0, t)),
@@ -888,7 +902,6 @@ impl GamePage {
                 Tween::new(1.0, 200.0, ease),
                 Tween::new(0.0, 200.0, ease),
             ],
-            native_blur: args.native_blur,
             held_while_inactive: false,
             resumed_on_activation: None,
             activating_press: false,
@@ -981,7 +994,6 @@ impl GamePage {
         let logo = custom("customLogoImageUrl").or_else(|| self.store_art.1.clone());
         if assets.hero != hero {
             self.images.forget("hero");
-            self.images.forget("hero-blur");
             assets.hero = hero.clone();
         }
         if assets.logo != logo {
@@ -991,15 +1003,14 @@ impl GamePage {
         // the skeleton waits on these: ahead of the thumbnails already queued
         if let Some(hero) = &hero {
             self.images.request_first("hero", hero, Recipe::Full);
-            if !self.native_blur {
-                self.images.request_first(
-                    "hero-blur",
-                    hero,
-                    Recipe::Blur {
-                        sigma: HERO_BLUR_SIGMA,
-                    },
-                );
-            }
+        } else if let Some(icon) = custom("customIconUrl").or_else(|| custom("iconUrl")) {
+            // no artwork: the game's icon beside its name, and blurred behind
+            let blur = Recipe::Blur {
+                sigma: ICON_BLUR_SIGMA,
+            };
+            self.images
+                .request_first("icon", &icon, Recipe::MaxWidth(256));
+            self.images.request_first("icon-blur", &icon, blur);
         }
         if let Some(logo) = &logo {
             self.images.request_first("logo", logo, prefetch::LOGO);
@@ -1063,6 +1074,7 @@ impl GamePage {
             );
             self.refetch_achievements();
         }
+        self.look_up_install();
         self.lazy.invalidate();
         self.apply_custom_art();
         cx.notify();
@@ -1116,7 +1128,34 @@ impl GamePage {
             && play_time >= 60.0 * 60.0 * 1000.0;
     }
 
+    /// Looks up the game's files again when its program changed.
+    fn look_up_install(&mut self) {
+        let of = self.entry.as_ref().map(|entry| {
+            let member = &entry.members[entry.operational];
+            let program = member.executable_path().map(str::to_string);
+            (member.identity_key(), program)
+        });
+        if of == self.install_of {
+            return;
+        }
+        self.install = None;
+        if let Some((key, Some(_))) = &of {
+            facts::fetch_install(key.clone(), self.tx.clone());
+        }
+        self.install_of = of;
+    }
+
+    /// Asks the store again after it couldn't be reached.
+    fn retry_details(&mut self, cx: &mut Context<Self>) {
+        self.loaded = false;
+        self.details_done = false;
+        self.skeleton_started = Instant::now();
+        self.start_fetching();
+        cx.notify();
+    }
+
     fn start_fetching(&mut self) {
+        self.look_up_install();
         let (shop, id) = (self.route.shop.clone(), self.route.object_id.clone());
         let db = self.shared.db.clone();
         let locale = crate::app::i18n().language().to_string();
@@ -1227,7 +1266,7 @@ impl GamePage {
 
     fn set_loaded(&mut self) {
         self.loaded = true;
-        self.slide_in.set(1.0, Instant::now());
+        self.entered = Some(Instant::now());
     }
 
     fn on_msg(&mut self, msg: data::Msg, cx: &mut Context<Self>) {
@@ -1267,6 +1306,11 @@ impl GamePage {
             }
             data::Msg::Stats(stats) => self.stats = Some(stats),
             data::Msg::Hltb(list) => self.hltb = Some(list),
+            data::Msg::Install(key, install) => {
+                if self.install_of.as_ref().is_some_and(|(of, _)| *of == key) {
+                    self.install = install;
+                }
+            }
             data::Msg::ProtonDb(answer) => self.protondb = Some(answer),
             data::Msg::Similar(list) => self.similar = Some(list),
             data::Msg::Achievements {
@@ -1366,27 +1410,18 @@ impl GamePage {
             steam::ControllerSupport::Partial => "partial",
             steam::ControllerSupport::None => "none",
         };
-        let requirements = |html: Option<&str>, kind: &str| {
-            let md = html
-                .filter(|h| !h.is_empty())
-                .map(html::requirements_markdown)
-                .unwrap_or_else(|| {
-                    crate::app::i18n().t_with(
-                        &format!("game_details.no_{kind}_requirements"),
-                        &[("gameTitle", details.name.clone().into())],
-                    )
-                });
-            rich::lines(&md)
+        let requirements = |html: &Option<String>| {
+            html.as_deref()
+                .map(|html| rich::lines(&html::requirements_markdown(html)))
+                .unwrap_or_default()
         };
         self.requirements = [
-            requirements(details.pc_requirements.minimum.as_deref(), "minimum"),
-            requirements(
-                details.pc_requirements.recommended.as_deref(),
-                "recommended",
-            ),
+            requirements(&details.pc_requirements.minimum),
+            requirements(&details.pc_requirements.recommended),
         ];
+        self.specs = [0, 1].map(|i| facts::specs(&self.requirements[i]));
         self.languages = html::languages(&details.supported_languages);
-        // the gallery: trailers first, then screenshots
+        // the gallery: a screenshot first, then the trailers and the others
         self.media = details
             .movies
             .iter()
@@ -1424,6 +1459,9 @@ impl GamePage {
                     }),
             )
             .collect();
+        if let Some(first) = self.media.iter().position(|m| !m.is_video) {
+            self.media[..=first].rotate_right(1);
+        }
         let mut image_index = 0;
         self.desc = html::about_to_blocks(&details.about_the_game)
             .into_iter()
@@ -1700,7 +1738,13 @@ impl GamePage {
             .map(|b| f32::from(b.size.height))
             .unwrap_or(1000.0);
         let offset = self.scroll.offset(now);
-        let gallery_in_view = offset < 1000.0 && offset + viewport > 450.0;
+        let view = self.viewport.get();
+        let gallery_in_view = !self.media.is_empty()
+            && self
+                .lazy
+                .bounds("gallery")
+                .zip(view)
+                .is_some_and(|(g, v)| g.bottom() > v.top() && g.top() < v.bottom());
         if self.loaded && gallery_in_view {
             let index = self.gallery.index;
             if key == "f" {
@@ -1922,7 +1966,10 @@ impl Render for GamePage {
         let offset = self.scroll.offset(now);
         crate::frames::FRAMES.with(|f| f.borrow_mut().offset = offset);
         let mut animating = self.scroll.animating(now)
-            || self.slide_in.running(now)
+            || self.is_entering(now)
+            || self.bar.running(now)
+            || self.favorite_fx.animating(now)
+            || self.desc_open.running(now)
             || self.gallery.track.running(now)
             || self.gallery.hover.running(now)
             || self.gallery.drag_hide.running(now)
@@ -1953,16 +2000,23 @@ impl Render for GamePage {
         // parts far from the viewport are their height (lazy.rs); all of
         // them are built while the page loads or its heights animate
         let build_all = !self.loaded
-            || self.slide_in.running(now)
+            || self.is_entering(now)
+            || self.desc_open.running(now)
             || self.sections.iter().any(|s| s.2.running(now));
         self.lazy.begin(offset, self.viewport.get(), build_all);
+        let width = self
+            .viewport
+            .get()
+            .map_or(1200.0, |b| f32::from(b.size.width));
+        let columns = page::columns(width - page::SCROLLBAR);
         let hero = self.lazy_part("hero", |p| {
-            Some(p.render_hero(now, window, cx).into_any_element())
+            Some(
+                p.render_hero(columns.inset, now, window, cx)
+                    .into_any_element(),
+            )
         });
-        let body = self.render_body(now, window, cx);
-        // custom games and the simple page have no sidebar
-        let sidebar = (ONLINE_SERVICES && self.route.shop != "custom")
-            .then(|| self.render_sidebar(now, window, cx));
+        let body = self.render_body(columns, now, window, cx);
+        let bar = self.render_bar(columns, offset, now, cx);
         let overlays = self.render_overlays(now, window, cx);
         let randomizer = self.render_randomizer(now, window, cx);
         animating |= std::mem::take(&mut self.needs_frame);
@@ -1983,7 +2037,7 @@ impl Render for GamePage {
             .get()
             .map(|b| f32::from(b.size.width))
             .unwrap_or(1200.0);
-        let content_w = page_w - 9.0;
+        let content_w = page_w - page::SCROLLBAR;
         let viewport_h = viewport
             .get()
             .map(|b| f32::from(b.size.height))
@@ -2011,75 +2065,7 @@ impl Render for GamePage {
                 .inset_0(),
             )
             .children(hero)
-            // .game-details__description-container
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .flex()
-                    .p(px(24.))
-                    .gap(px(24.))
-                    .map(|d| {
-                        crate::custom_theme::apply::surface(
-                            d,
-                            crate::custom_theme::slot::GAME_DETAILS_DESCRIPTION_CONTAINER,
-                            0.,
-                        )
-                    })
-                    .when(
-                        !crate::custom_theme::apply::has_background(
-                            crate::custom_theme::slot::GAME_DETAILS_DESCRIPTION_CONTAINER,
-                        ),
-                        |d| {
-                            d.child(
-                                canvas(
-                                    |_, _, _| (),
-                                    |bounds, _, window, _| {
-                                        // the dark background at the top fading to the background by
-                                        // the middle, on a box 64px-rounded up and clipped to the
-                                        // container: the container's height wobbles by a fraction of a
-                                        // pixel as parts of the page are built and dropped while it
-                                        // scrolls, and a band a pixel taller is a changed primitive,
-                                        // which redraws the whole page instead of shifting it (the
-                                        // midpoint moves by at most 32px of a fade from #0d0d0d to
-                                        // #121212: no visible change).
-                                        let h = f32::from(bounds.size.height);
-                                        let tall = gpui::Bounds {
-                                            origin: bounds.origin,
-                                            size: gpui::size(
-                                                bounds.size.width,
-                                                px((h / FADE_HEIGHT_STEP).ceil()
-                                                    * FADE_HEIGHT_STEP),
-                                            ),
-                                        };
-                                        window.with_content_mask(
-                                            Some(gpui::ContentMask {
-                                                bounds,
-                                                ..Default::default()
-                                            }),
-                                            |window| {
-                                                paint_vertical(
-                                                    window,
-                                                    tall,
-                                                    &[
-                                                        (hex(theme::DARK_BACKGROUND), 0.0),
-                                                        (hex(theme::BACKGROUND), 0.5),
-                                                        (hex(theme::BACKGROUND), 1.0),
-                                                    ],
-                                                    gpui::Corners::default(),
-                                                );
-                                            },
-                                        );
-                                    },
-                                )
-                                .absolute()
-                                .inset_0(),
-                            )
-                        },
-                    )
-                    .child(body)
-                    .children(sidebar),
-            )
+            .child(body)
             // the page blur: only under the NSFW warning, to hide the content
             // (blur(20px), 0.3s); other modals keep the shared backdrop alone
             .when(blur > 0.001, |d| d.blur(px(20.0 * blur)));
@@ -2116,6 +2102,7 @@ impl Render for GamePage {
                     .inset_0(),
             )
             .child(page)
+            .children(bar)
             .children(scrollbar)
             .children(randomizer)
             .children(overlays)
