@@ -8,6 +8,7 @@ mod debrid;
 mod developer;
 pub(crate) mod integrations;
 mod logic;
+mod play_times;
 mod pr_builds;
 pub(crate) mod replacement;
 pub(crate) mod screenshots;
@@ -37,7 +38,7 @@ use crate::components::{ButtonTheme, ScrollArea, button};
 use crate::nav::NavEvent;
 use crate::palette;
 use crate::services::prefs;
-use crate::theme::{self, black, ease, hex, white};
+use crate::theme::{self, ease, hex, white};
 use crate::ui_thread;
 use logic::pref_bool;
 
@@ -148,6 +149,7 @@ pub struct SettingsPage {
     pr_builds: pr_builds::State,
     blocked: Vec<account::Blocked>,
     debrid: debrid::Forms,
+    igdb: Option<play_times::Form>,
     compat: compat::State,
     shots: screenshots::State,
     account_busy: bool,
@@ -229,6 +231,7 @@ impl SettingsPage {
             pr_builds: Default::default(),
             blocked: Vec::new(),
             debrid: Default::default(),
+            igdb: None,
             compat: Default::default(),
             shots: Default::default(),
             account_busy: false,
@@ -1764,6 +1767,7 @@ impl SettingsPage {
     /// how the game pages behave.
     fn library_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs::get();
+        let play_times = self.play_times_group(&p, cx);
         let check = |page: &Self, key, label: &str, cx: &mut Context<Self>| {
             page.check(
                 key,
@@ -1814,6 +1818,7 @@ impl SettingsPage {
                     ))
                     .child(self.show_check("warn_adult_games", &["disableNsfwAlert"], &p, cx)),
             )
+            .child(play_times)
             .into_any_element()
     }
 

@@ -3,10 +3,7 @@
 //! 0.65 to 1 (0.2s ease). The label sits 8px to the right, 20px lines.
 //!
 //! The keyboard: the field is a tab stop (its hidden `<input>`) and Space
-//! toggles it; Enter doesn't, as on a checkbox. No ring shows: the box's
-//! `:focus-visible` outline uses `var(--color-primary)`, which Hydra never
-//! defines, so the declaration drops to no outline (the input itself is
-//! transparent).
+//! toggles it; Enter doesn't, as on a checkbox.
 
 use gpui::{
     Div, ElementId, InteractiveElement, MotionDurationExt, ParentElement, SharedString, Stateful,
@@ -73,8 +70,8 @@ fn checkbox_field(
                 .cursor(gpui::CursorStyle::OperationNotAllowed)
         })
         .when(!disabled, |d| {
-            d.cursor_pointer()
-                .tab_index(0)
+            super::focus::reveals(d.cursor_pointer().tab_index(0))
+                .focus_visible(super::focus::focus_ring)
                 // Enter on a checkbox doesn't toggle it (GPUI's keyboard
                 // click takes Enter and Space)
                 .capture_key_down(|ev, window, _| {
@@ -111,7 +108,7 @@ pub fn check_box_indeterminate() -> Stateful<Div> {
         .id("box")
         .size(px(20.))
         .flex_none()
-        .rounded(px(4.))
+        .rounded(px(2.))
         .border_1()
         .border_color(palette::accent())
         .bg(palette::accent())
@@ -166,12 +163,12 @@ pub fn check_box_in(
         .id("box")
         .size(px(20.))
         .flex_none()
-        .rounded(px(4.))
+        .rounded(px(2.))
         .border_1()
         .border_color(if checked {
             palette::accent()
         } else {
-            theme::border()
+            white(0.35)
         })
         .bg(if checked {
             palette::accent()
@@ -180,7 +177,7 @@ pub fn check_box_in(
         })
         // div.checkbox-field__checkbox {.checked}
         .relative()
-        .map(|d| crate::custom_theme::apply::surface(d, box_slot, 4.))
+        .map(|d| crate::custom_theme::apply::surface(d, box_slot, 2.))
         .map(|d| {
             crate::custom_theme::apply::boxed(
                 d,

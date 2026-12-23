@@ -461,12 +461,12 @@ pub fn on_enter(window: &mut Window, cx: &mut App) {
 }
 
 /// Enter on a row: a game that can be played starts, when it was `picked`
-/// with the arrows or its name holds the text; the others open.
+/// with the arrows or its whole name was typed; the others open.
 fn enter(row: &Row, picked: bool, text: &str, window: &mut Window, cx: &mut App) {
     if let Row::Game(game) = row
         && let Some(group) = owned(game)
         && can_start(&group, cx)
-        && (picked || holds(&game.title, text))
+        && (picked || is_name(&game.title, text))
     {
         play(&group, window, cx);
         return;
@@ -474,8 +474,8 @@ fn enter(row: &Row, picked: bool, text: &str, window: &mut Window, cx: &mut App)
     activate(row, window, cx);
 }
 
-fn holds(title: &str, text: &str) -> bool {
-    title.to_lowercase().contains(&text.trim().to_lowercase())
+fn is_name(title: &str, text: &str) -> bool {
+    title.to_lowercase() == text.trim().to_lowercase()
 }
 
 /// The library's game behind a result.
@@ -574,10 +574,27 @@ fn library_suggestions(query: &str, limit: usize) -> Vec<Suggestion> {
             });
         }
     }
-    // the names holding the text before the ones with its letters
-    matches.sort_by_key(|game| !game.title.to_lowercase().contains(&normalized));
+    matches.sort_by_key(|game| rank(&game.title, &normalized));
     matches.truncate(limit);
     matches
+}
+
+/// The better a name fits the text, the lower: the whole name, its start, the
+/// start of a word in it, anywhere, only its letters.
+fn rank(title: &str, text: &str) -> u8 {
+    let title = title.to_lowercase();
+    let word_start = || {
+        title
+            .match_indices(text)
+            .any(|(at, _)| !title[..at].ends_with(char::is_alphanumeric))
+    };
+    match title.find(text) {
+        _ if title == text => 0,
+        Some(0) => 1,
+        Some(_) if word_start() => 2,
+        Some(_) => 3,
+        None => 4,
+    }
 }
 
 /// The downloads of the user's sources that match, a title once. Reads the
@@ -731,7 +748,11 @@ fn highlight(text: &str, query: &str) -> Vec<(String, bool)> {
             }
         }
     }
-    if ranges.is_empty() {
+    // one letter grown and another shrunk keep the length but not the offsets
+    let fits = |(start, end): &(usize, usize)| {
+        text.is_char_boundary(*start) && text.is_char_boundary(*end)
+    };
+    if ranges.is_empty() || !ranges.iter().all(fits) {
         return vec![(text.to_string(), false)];
     }
     ranges.sort();
@@ -1547,5 +1568,24 @@ mod tests {
             1
         );
         assert_eq!(url.fragment(), None);
+    }
+
+    #[test]
+    fn letters_that_change_length_do_not_cut_a_letter() {
+        for query in ["étoile", "e", "ß"] {
+            let parts = highlight("İ Étoile ẞ", query);
+            let text: String = parts.into_iter().map(|(text, _)| text).collect();
+            assert_eq!(text, "İ Étoile ẞ");
+        }
+    }
+
+    #[test]
+    fn names_that_start_with_the_text_come_first() {
+        let mut names = ["Balatro", "Euro Truck", "The Rock", "Rocket League", "Ro"];
+        names.sort_by_key(|name| rank(name, "ro"));
+        assert_eq!(
+            names,
+            ["Ro", "Rocket League", "The Rock", "Balatro", "Euro Truck"]
+        );
     }
 }

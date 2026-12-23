@@ -30,6 +30,10 @@ pub fn article_url(key: &str) -> Option<String> {
 /// A guide link's click: the article in the browser. Unknown keys do
 /// nothing.
 pub fn open_article(key: &str) {
+    // the articles are on Hydra's site
+    if !hydra_core::config::ONLINE_SERVICES {
+        return;
+    }
     match article_url(key) {
         Some(url) => crate::services::checkout::open_external(&url),
         None => log::warn!("No help article for {key}"),

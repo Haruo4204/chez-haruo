@@ -57,6 +57,7 @@ pub mod network_watch;
 pub mod notifications;
 pub mod notify;
 pub mod package_probe;
+pub mod play_times;
 pub mod power_save;
 pub mod pr_builds;
 pub mod prefs;

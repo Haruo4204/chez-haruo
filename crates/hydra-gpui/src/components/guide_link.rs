@@ -24,6 +24,9 @@ pub fn guide_link(
     icon_size: f32,
     title: Option<SharedString>,
 ) -> AnyElement {
+    if !hydra_core::config::ONLINE_SERVICES {
+        return div().child(text.into()).into_any_element();
+    }
     let id: ElementId = id.into();
     let group = SharedString::from(format!("guide-link-{article}"));
     let link = div()

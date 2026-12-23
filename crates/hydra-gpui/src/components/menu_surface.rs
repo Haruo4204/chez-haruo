@@ -2,8 +2,8 @@
 //! `context_menu` and the pages' own menus draw the same box, rows and
 //! motion from here, so every list menu in the app looks and moves alike.
 //!
-//! - The box: radius 10, a 4px inset, #121214 at 86% over a 10px backdrop
-//!   blur, a 1px white 10% border and a `0 8px 24px` black 45% shadow.
+//! - The box: radius 8, a 4px inset, the solid dark background, a 1px white
+//!   18% border and a `0 8px 24px` black 45% shadow.
 //! - Rows: 32px, 10px sides, radius 6 (the box's radius minus its inset, so
 //!   the corners nest), a 16px leading slot, 13px text. The highlight (the
 //!   pointer's or the keys') is white 7%, with the text and icon going
@@ -41,7 +41,7 @@ use gpui::{
 use crate::assets::icon;
 use crate::theme::{self, Tween, hex, rgba8, white};
 
-pub const RADIUS: f32 = 10.0;
+pub const RADIUS: f32 = 8.0;
 pub const INSET: f32 = 4.0;
 
 const SCROLL_OVERFLOW_EPSILON: f32 = 0.5;
@@ -150,10 +150,9 @@ const ICON_RETURN_DELAY_MS: u64 = 40;
 const SWAP_SIZE: f32 = ICON_SIZE / 2.0;
 const RISE: f32 = 4.0;
 const SCALE: f32 = 0.98;
-const BLUR: f32 = 10.0;
 
 pub fn fill() -> Rgba {
-    rgba8(18, 18, 20, 0.86)
+    hex(theme::DARK_BACKGROUND)
 }
 
 pub fn highlight() -> Rgba {
@@ -404,9 +403,8 @@ pub fn surface_in(
         .p(px(INSET))
         .rounded(px(RADIUS))
         .bg(fill())
-        .backdrop_blur(px(BLUR))
         .border_1()
-        .border_color(white(0.10))
+        .border_color(white(0.18))
         .shadow(vec![
             BoxShadow::new(px(0.), px(8.), theme::black(0.45)).blur_radius(px(24.)),
         ])

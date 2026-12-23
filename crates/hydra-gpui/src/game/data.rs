@@ -18,12 +18,6 @@ pub struct Stats {
     pub rating: Option<f64>,
 }
 
-pub struct Hltb {
-    pub title: String,
-    pub duration: String,
-    pub accuracy: String,
-}
-
 #[derive(Clone)]
 pub struct Similar {
     pub shop: String,
@@ -38,7 +32,8 @@ pub enum Msg {
     Details(Option<steam::AppDetails>, u128),
     Assets(steam::Assets),
     Stats(Stats),
-    Hltb(Vec<Hltb>),
+    /// How long the game takes, looked up online.
+    PlayTimes(crate::services::play_times::Answer),
     /// The game's files on this PC, for the member `key`.
     Install(super::facts::InstallOf, Option<super::facts::Install>),
     /// GET /games/:shop/:id/protondb (Linux only); `None` when there is none.
@@ -72,13 +67,13 @@ pub fn fetch_details(db: Arc<Db>, app_id: u64, locale: String, tx: Tx) {
         let started = std::time::Instant::now();
         let details = load_details(&db, app_id, &locale);
         let _ = tx.unbounded_send(Msg::Details(details, started.elapsed().as_millis()));
+        refresh_details(&db, app_id, &locale);
     });
 }
 
 /// The shop details from gameShopCache, else Steam's answer (kept in
 /// gameShopCache for the next visit). Blocking: call from a worker.
 pub fn load_details(db: &Db, app_id: u64, locale: &str) -> Option<steam::AppDetails> {
-    let client = hydra_store::http_client();
     let language = steam::steam_language(locale);
     let cache_key = keys::game_shop_cache_item("steam", &app_id.to_string(), language);
     let wrap = |data: &Value| json!({ app_id.to_string(): { "success": true, "data": data } });
@@ -88,24 +83,52 @@ pub fn load_details(db: &Db, app_id: u64, locale: &str) -> Option<steam::AppDeta
         .and_then(|data| steam::parse_app_details(&wrap(data), app_id))
     {
         Some(details) => Some(details),
-        // Steam's answer, kept in gameShopCache for the next visit
-        None => {
-            let url = format!(
-                "https://store.steampowered.com/api/appdetails?appids={app_id}&l={language}&cc=us"
-            );
-            let body: Option<Value> = client
-                .get(&url)
-                .send()
-                .and_then(|r| r.error_for_status())
-                .and_then(|r| r.json())
-                .ok();
-            body.and_then(|body| {
-                if let Some(data) = body.get(app_id.to_string()).and_then(|e| e.get("data")) {
-                    let _ = db.put_in(keys::GAME_SHOP_CACHE, &cache_key, data);
-                }
-                steam::parse_app_details(&body, app_id)
-            })
+        None => ask_steam(db, app_id, language, &cache_key),
+    }
+}
+
+/// Steam's answer, kept in gameShopCache for the next visit.
+fn ask_steam(db: &Db, app_id: u64, language: &str, cache_key: &str) -> Option<steam::AppDetails> {
+    let url =
+        format!("https://store.steampowered.com/api/appdetails?appids={app_id}&l={language}&cc=us");
+    let body: Value = hydra_store::http_client()
+        .get(&url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.json())
+        .ok()?;
+    let details = steam::parse_app_details(&body, app_id)?;
+    if let Some(data) = body.get(app_id.to_string()).and_then(|e| e.get("data")) {
+        let mut kept = data.clone();
+        if let Some(kept) = kept.as_object_mut() {
+            kept.insert(KEPT_AT.into(), json!(now_ms()));
         }
+        let _ = db.put_in(keys::GAME_SHOP_CACHE, cache_key, &kept);
+    }
+    Some(details)
+}
+
+/// When a kept answer came, in ms.
+const KEPT_AT: &str = "keptAt";
+/// After this the store is asked again, behind the page: requirements and
+/// languages change after a release.
+const KEPT_FOR: i64 = 14 * 86_400_000;
+
+/// Whether the kept answer is old. One from before ages were kept is.
+fn is_old(kept: Option<&Value>, now: i64) -> bool {
+    kept.is_some_and(|kept| {
+        let at = kept.get(KEPT_AT).and_then(Value::as_i64).unwrap_or(0);
+        !(0..KEPT_FOR).contains(&(now - at))
+    })
+}
+
+fn refresh_details(db: &Db, app_id: u64, locale: &str) {
+    let language = steam::steam_language(locale);
+    let key = keys::game_shop_cache_item("steam", &app_id.to_string(), language);
+    let kept: Option<Value> = db.get_in(keys::GAME_SHOP_CACHE, &key);
+    if is_old(kept.as_ref(), now_ms()) {
+        // shown at the next visit; without a network the old one stays
+        ask_steam(db, app_id, language, &key);
     }
 }
 
@@ -266,7 +289,6 @@ pub fn fetch_stats(api: Arc<HydraApi>, db: Arc<Db>, shop: String, object_id: Str
     });
 }
 
-/// GET /games/:shop/:objectId/how-long-to-beat
 /// ProtonDB's tier, the Steam Deck verdict and the score.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProtonDb {
@@ -306,58 +328,6 @@ pub fn fetch_protondb(api: Arc<HydraApi>, shop: String, object_id: String, tx: T
             });
         PROTONDB_CACHE.lock().unwrap().insert(key, data.clone());
         let _ = tx.unbounded_send(Msg::ProtonDb(data));
-    });
-}
-
-pub fn fetch_hltb(
-    api: Arc<HydraApi>,
-    shop: String,
-    object_id: String,
-    hours: String,
-    minutes: String,
-    tx: Tx,
-) {
-    std::thread::spawn(move || {
-        let list = api
-            .get(
-                &format!("/games/{shop}/{object_id}/how-long-to-beat"),
-                &[],
-                Options::public(),
-            )
-            .ok()
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default();
-        let field = |c: &Value, k: &str| {
-            c.get(k)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string()
-        };
-        let categories = list
-            .iter()
-            .map(|c| {
-                // the duration: "27 Hours" -> "27 hours"
-                let raw = field(c, "duration");
-                let mut parts = raw.split(' ');
-                let value = parts.next().unwrap_or_default().to_string();
-                let unit = match parts.next().unwrap_or_default() {
-                    "Hours" => hours.clone(),
-                    "Mins" => minutes.clone(),
-                    other => other.to_string(),
-                };
-                let accuracy = field(c, "accuracy");
-                Hltb {
-                    title: field(c, "title"),
-                    duration: format!("{value} {unit}"),
-                    accuracy: if accuracy == "00" {
-                        String::new()
-                    } else {
-                        accuracy
-                    },
-                }
-            })
-            .collect();
-        let _ = tx.unbounded_send(Msg::Hltb(categories));
     });
 }
 
@@ -593,4 +563,20 @@ fn public_achievements(
         (false, false) => a.hidden.cmp(&b.hidden),
     });
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_details_grow_old() {
+        let day = 86_400_000;
+        let now = 100 * day;
+        assert!(!is_old(None, now));
+        assert!(is_old(Some(&json!({})), now));
+        assert!(!is_old(Some(&json!({ KEPT_AT: now - day })), now));
+        assert!(is_old(Some(&json!({ KEPT_AT: now - 15 * day })), now));
+        assert!(is_old(Some(&json!({ KEPT_AT: now + day })), now));
+    }
 }

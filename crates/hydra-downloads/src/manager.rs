@@ -14,7 +14,7 @@ mod epic;
 mod network;
 mod orchestrate;
 mod resolve;
-mod torrent;
+pub mod torrent;
 
 pub use disk::{
     DiskSpace, DiskUsage, MINIMUM_FREE_DISK_SPACE_BYTES, disk_usage, download_disk_space,
@@ -426,6 +426,13 @@ impl Manager {
         .as_object()
         .cloned()
         .unwrap_or_default();
+        if payload.downloader == Downloader::Torrent {
+            let key = layout::id(&download);
+            let earlier = self.db.get_in::<Download>(keys::DOWNLOADS, &key);
+            let folder = torrent::own_folder(payload, earlier.as_ref());
+            download.insert("downloadPath".into(), json!(folder));
+            download.insert(torrent::OWN_FOLDER.into(), json!(true));
+        }
         if let Some(parts) = payload.parts.as_ref() {
             download.insert("parts".into(), json!(parts));
         }
@@ -541,7 +548,7 @@ impl Manager {
                 return Ok(());
             };
             // without a network each start would fail in turn
-            if hold && (!self.is_online() || self.should_hold_queued(&next)) {
+            if (!stop_on_error && !self.is_online()) || (hold && self.should_hold_queued(&next)) {
                 return Ok(());
             }
             self.release_disk_hold();

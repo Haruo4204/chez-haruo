@@ -17,6 +17,7 @@ pub fn pref_bool(p: &Map<String, Value>, key: &str) -> bool {
             | "achievementNotificationsEnabled"
             | "achievementCustomNotificationsEnabled"
             | "autoplayGameTrailers"
+            | "lookUpPlayTimes"
             | "enableNewDownloadOptionsBadges"
             | "usageAnalytics"
             | "enableSteamAchievements"

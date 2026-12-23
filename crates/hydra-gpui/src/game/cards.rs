@@ -24,6 +24,9 @@ use crate::theme::{self, ease, hex, white};
 
 gpui::actions!(game_page, [CloseTimes]);
 
+/// The requirements are a table from this width on.
+const REQUIREMENTS_TABLE: f32 = 560.0;
+
 /// Escape in the times form, over the field's own.
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
@@ -52,6 +55,13 @@ fn text_button(
 ) -> crate::components::button::Button {
     let button = button(id, ButtonTheme::Outline).small(true);
     button.glyph(glyph, 14.0).label(label)
+}
+
+fn hours_label(hours: f64) -> SharedString {
+    tr_with(
+        "game_page.hours_count",
+        &[("hours", facts::hours_text(hours).into())],
+    )
 }
 
 impl GamePage {
@@ -226,30 +236,24 @@ impl GamePage {
             )
         });
         let manage = [
-            (
+            text_button(
                 "yours-playtime",
                 "clock-16",
-                "game_page.edit_playtime",
-                "danger_zone",
-            ),
-            (
+                self.tr("game_page.edit_playtime"),
+            )
+            .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
+                let (shop, object_id) = page.achievement_identity();
+                page.open_playtime_of(super::playtime::Kind::Update, shop, object_id, cx)
+            })),
+            text_button(
                 "yours-pictures",
                 "image",
-                "game_page.change_pictures",
-                "assets",
-            ),
-        ]
-        .map(|(id, glyph, label, category)| {
-            text_button(id, glyph, self.tr(label)).on_click(cx.listener(
-                move |page: &mut GamePage, _, window, cx| page.open_options(category, window, cx),
-            ))
-        })
-        .into_iter()
-        // the completion times have a card of their own once there are any
-        .chain((self.times.is_empty() && self.hltb.is_none()).then(|| {
-            text_button("yours-times", "graph", self.tr("game_page.times_add"))
-                .on_click(cx.listener(|page, _, window, cx| page.edit_times(window, cx)))
-        }));
+                self.tr("game_page.change_pictures"),
+            )
+            .on_click(cx.listener(|page: &mut GamePage, _, window, cx| {
+                page.open_options("assets", window, cx)
+            })),
+        ];
         let content = div()
             .flex()
             .flex_col()
@@ -302,63 +306,102 @@ impl GamePage {
         if self.times_edit.is_some() {
             return Some(self.render_times_edit(cx));
         }
-        let online = self.hltb.as_ref().filter(|list| !list.is_empty());
-        let content = if let Some(list) = online {
-            let rows = list.iter().map(|time| {
-                fact(
-                    time.title.clone().into(),
-                    Some(time.duration.clone().into_any_element()),
-                )
-            });
-            div().flex().flex_col().gap(px(8.)).children(rows)
-        } else if self.times.is_empty() {
-            // a game of the library adds them from its own card
-            if self.entry.is_some() {
-                return None;
-            }
-            div().child(self.look_up_times())
-        } else {
-            let longest = self.times.0.iter().flatten().copied().fold(0.0, f64::max);
-            let grown = self.entrance(6, 900.0, now);
-            let rows = TIME_LABELS.iter().zip(self.times.0).map(|(label, hours)| {
-                let share = hours.map_or(0.0, |h| (h / longest) as f32) * grown;
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(fact(
-                        self.tr(label),
-                        hours.map(|h| {
-                            tr_with(
-                                "game_page.hours_count",
-                                &[("hours", facts::hours_text(h).into())],
-                            )
-                            .into_any_element()
-                        }),
-                    ))
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(4.))
-                            .rounded(px(4.))
-                            .bg(white(0.07))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(gpui::relative(share))
-                                    .rounded(px(4.))
-                                    .bg(crate::palette::accent()),
-                            ),
-                    )
-            });
-            div().flex().flex_col().gap(px(12.)).children(rows).child(
-                div()
-                    .text_size(px(theme::SMALL_SIZE))
-                    .text_color(hex(theme::SUBTLE))
-                    .child(self.tr("game_page.times_yours")),
-            )
+        use crate::services::play_times::Answer;
+        let note = |text: SharedString| {
+            div()
+                .text_size(px(theme::SMALL_SIZE))
+                .text_color(hex(theme::SUBTLE))
+                .child(text)
         };
-        let edit = (online.is_none() && !self.times.is_empty()).then(|| {
+        let own = !self.times.is_empty();
+        let in_library = self.entry.is_some();
+        let found = match &self.play_times {
+            Some(Answer::Found(found)) => Some(found),
+            _ => None,
+        };
+        let completion = found.and_then(|found| found.completion.as_ref());
+        let mut actions: Vec<AnyElement> = Vec::new();
+        let content = if own {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .children(self.time_rows(self.times.0, now))
+                .child(note(self.tr("game_page.times_yours")))
+        } else if let Some(completion) = completion {
+            let source = if completion.reports > 0 {
+                tr_with(
+                    "game_page.times_igdb_count",
+                    &[("count", completion.reports.to_string().as_str().into())],
+                )
+            } else {
+                self.tr("game_page.times_igdb")
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .children(self.time_rows(completion.hours, now))
+                .child(note(source))
+        } else {
+            let body = div().flex().flex_col().gap(px(10.));
+            let body = match &self.play_times {
+                None => body.child(note(self.tr("game_page.times_looking"))),
+                Some(Answer::Found(found)) if found.median.is_some() => body
+                    .child(fact(
+                        self.tr("game_page.times_played"),
+                        found
+                            .median
+                            .map(|hours| hours_label(hours).into_any_element()),
+                    ))
+                    .child(note(self.tr("game_page.times_played_note"))),
+                Some(Answer::Unreachable) => {
+                    actions.push(
+                        text_button("times-again", "sync-16", self.tr("game_page.times_again"))
+                            .on_click(cx.listener(|page, _, _, cx| {
+                                page.look_up_times_online();
+                                page.lazy.invalidate();
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    );
+                    body.child(note(self.tr("game_page.times_unreachable")))
+                }
+                Some(Answer::KeyRefused) => {
+                    body.child(note(self.tr("game_page.times_key_refused")))
+                }
+                Some(Answer::Off) => body.child(note(self.tr("game_page.times_off"))),
+                Some(Answer::Found(_)) => body.child(note(self.tr("game_page.times_none"))),
+            };
+            if self.play_times.is_some() {
+                let prefs = crate::services::prefs::get();
+                if crate::services::play_times::key(&prefs).is_none()
+                    || matches!(self.play_times, Some(Answer::KeyRefused | Answer::Off))
+                {
+                    actions.push(
+                        text_button("times-setup", "gear", self.tr("game_page.times_setup"))
+                            .on_click(|_, _, cx| {
+                                crate::shell::navigate("/settings?tab=content_gameplay", cx)
+                            })
+                            .into_any_element(),
+                    );
+                }
+                if in_library {
+                    actions.push(
+                        text_button("times-add", "pencil-14", self.tr("game_page.times_add"))
+                            .on_click(
+                                cx.listener(|page, _, window, cx| page.edit_times(window, cx)),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                actions.push(self.look_up_times());
+            }
+            body.when(!actions.is_empty(), |d| {
+                d.child(div().flex().flex_wrap().gap(px(8.)).children(actions))
+            })
+        };
+        let edit = (in_library && (own || completion.is_some())).then(|| {
             tooltip::attach(
                 div()
                     .id("times-edit")
@@ -387,6 +430,39 @@ impl GamePage {
             edit,
             content.into_any_element(),
         ))
+    }
+
+    /// The three times, each with a bar as long as its share of the longest.
+    fn time_rows(&self, times: [Option<f64>; 3], now: Instant) -> Vec<AnyElement> {
+        let longest = times.iter().flatten().copied().fold(0.0, f64::max);
+        let grown = self.entrance(6, 900.0, now);
+        let row = |(label, hours): (&&'static str, Option<f64>)| {
+            let share = hours.map_or(0.0, |h| (h / longest) as f32) * grown;
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(fact(
+                    self.tr(label),
+                    hours.map(|hours| hours_label(hours).into_any_element()),
+                ))
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(4.))
+                        .rounded(px(2.))
+                        .bg(white(0.07))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(share))
+                                .rounded(px(2.))
+                                .bg(crate::palette::accent()),
+                        ),
+                )
+                .into_any_element()
+        };
+        TIME_LABELS.iter().zip(times).map(row).collect()
     }
 
     /// The website with these times, in the browser.
@@ -698,7 +774,67 @@ impl GamePage {
         ))
     }
 
-    /// Minimum and recommended side by side.
+    /// Minimum, then recommended, each a list of its own: what fits beside
+    /// the page's text.
+    fn requirements_lists(&self, shown: &[usize], missing: Option<gpui::Div>) -> AnyElement {
+        let labels = ["game_details.minimum", "game_details.recommended"];
+        let lists = shown.iter().enumerate().map(|(place, side)| {
+            let specs = &self.specs[*side];
+            let line = |label: SharedString, text: AnyElement| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(hex(theme::SUBTLE))
+                            .child(label),
+                    )
+                    .child(div().w_full().child(text))
+            };
+            // what a side doesn't list is left out: the other one has it
+            let lines = SPECS.iter().enumerate().filter_map(|(at, name)| {
+                let text = specs.get(at)?.to_string();
+                let label = self.tr(&format!("game_page.spec_{name}"));
+                Some(line(label, text.into_any_element()))
+            });
+            // notes both sides share are written once, under the first
+            let repeated = place > 0 && self.specs[shown[0]].notes == specs.notes;
+            let notes = (!specs.notes.is_empty() && !repeated).then(|| {
+                let notes = specs.notes.iter().map(|note| div().child(note.clone()));
+                let notes = div().flex().flex_col().gap(px(4.)).children(notes);
+                line(self.tr("game_page.spec_notes"), notes.into_any_element())
+            });
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .when(place > 0, |d| {
+                    d.pt(px(16.)).border_t_1().border_color(theme::border())
+                })
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(crate::palette::accent())
+                        .child(self.tr(labels[*side])),
+                )
+                .children(lines)
+                .children(notes)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .text_size(px(theme::HINT_SIZE))
+            .line_height(px(20.))
+            .text_color(hex(theme::MUTED))
+            .children(lists)
+            .children(missing)
+            .into_any_element()
+    }
+
+    /// Minimum and recommended side by side where there is room.
     pub(super) fn render_requirements(&mut self, width: f32) -> Option<AnyElement> {
         self.details.as_ref()?;
         let title = self.tr("game_details.requirements");
@@ -740,7 +876,11 @@ impl GamePage {
                     "game_page.no_minimum"
                 }))
         });
-        let label_w = if width < 560.0 { 92.0 } else { 130.0 };
+        if readable && width < REQUIREMENTS_TABLE {
+            let content = self.requirements_lists(&shown, missing.map(|m| m.px_0()));
+            return Some(card("card-requirements", title, None, content));
+        }
+        let label_w = 130.0;
         let labels = ["game_details.minimum", "game_details.recommended"];
         let cell = || div().flex_1().min_w_0();
         let row = |label: Option<SharedString>, cells: Vec<AnyElement>, head: bool, odd: bool| {

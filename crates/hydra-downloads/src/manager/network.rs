@@ -220,7 +220,9 @@ impl Manager {
         let _ = std::thread::Builder::new()
             .name("download-back-online".into())
             .spawn(move || {
-                log::info!("[DownloadOrchestrator] Connection available; resuming {shop}:{object_id}");
+                log::info!(
+                    "[DownloadOrchestrator] Connection available; resuming {shop}:{object_id}"
+                );
                 this.resume(&shop, &object_id, "queueIfActive", None);
                 this.emit(super::Event::Updated);
             });
@@ -249,7 +251,10 @@ mod tests {
         assert!(network.on_grace_end(1, true));
         network.stopped = Some("steam:1".into());
         assert_eq!(network.take_stopped(false, false), None);
-        assert_eq!(network.take_stopped(true, false).as_deref(), Some("steam:1"));
+        assert_eq!(
+            network.take_stopped(true, false).as_deref(),
+            Some("steam:1")
+        );
         assert_eq!(network.take_stopped(true, false), None);
     }
 

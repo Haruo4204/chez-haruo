@@ -184,6 +184,19 @@ fn is_removable(download: &Map<String, Value>, folder: &Path) -> bool {
         || hydra_core::storage::Environment::read(vec![root]).is_game_folder(folder)
 }
 
+/// The folder made for a torrent alone, once nothing is left in it.
+pub fn remove_own_folder(download: &Map<String, Value>) {
+    if download
+        .get(crate::manager::torrent::OWN_FOLDER)
+        .and_then(Value::as_bool)
+        == Some(true)
+        && let Some(folder) = text(download, "downloadPath")
+    {
+        // fails, and changes nothing, while it holds anything
+        let _ = std::fs::remove_dir(folder);
+    }
+}
+
 /// Removes a Hydra download's files (Epic installs are a TODO).
 pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Result<(), String> {
     let Some(download) = db.get_in::<Map<String, Value>>(keys::DOWNLOADS, id) else {
@@ -214,6 +227,7 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
             log::error!("[deleteGameFolder] Failed to delete source archive {error}");
         }
     }
+    remove_own_folder(&download);
     let _ = db.delete_in(keys::DOWNLOADS, id);
     // the layout forgets it
     let downloads = layout::all(db);

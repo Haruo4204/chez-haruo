@@ -8,6 +8,7 @@
 pub mod epic;
 pub mod html;
 pub mod steam;
+pub mod times;
 
 /// Install the TLS crypto provider (ring).
 /// Call once at startup before making HTTP requests.

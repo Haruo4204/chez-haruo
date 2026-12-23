@@ -16,8 +16,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Bounds, BoxShadow, Corners, Div, FontWeight, IntoElement, PaintQuad, ParentElement, Pixels,
-    RenderImage, SharedString, Styled, canvas, div, point, prelude::*, px, size, svg,
+    Bounds, BoxShadow, Corners, Div, IntoElement, PaintQuad, ParentElement, Pixels, RenderImage,
+    SharedString, Styled, canvas, div, point, prelude::*, px, size, svg,
 };
 
 use crate::assets::icon;

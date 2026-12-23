@@ -240,10 +240,6 @@ impl GamePage {
         {
             below.push(self.entering(next(), now, about));
         }
-        if let Some(requirements) = self.lazy_part("requirements", |p| p.render_requirements(main))
-        {
-            below.push(self.entering(next(), now, requirements));
-        }
         self.push_online_parts(&mut below, &mut narrow, columns, now, window, cx);
 
         let column = |children: Vec<AnyElement>, width: f32| {
@@ -263,6 +259,10 @@ impl GamePage {
             .pt(px(8.))
             .pb(px(48.))
             .gap(px(GAP));
+        // the last of the cards: at the right, beside the page's text
+        let requirements = self
+            .lazy_part("requirements", |p| p.render_requirements(columns.side))
+            .map(|part| self.entering(next(), now, part));
         if columns.pairs && narrow.len() > 1 {
             // the tallest (your own play) beside the others
             let half = (columns.side - GAP) / 2.0;
@@ -279,9 +279,11 @@ impl GamePage {
         if columns.stacked {
             wide.extend(narrow);
             wide.extend(below);
+            wide.extend(requirements);
             row.child(column(wide, main))
         } else {
             wide.extend(below);
+            narrow.extend(requirements);
             row.child(column(wide, main))
                 .child(column(narrow, columns.side))
         }

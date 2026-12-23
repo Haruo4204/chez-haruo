@@ -13,7 +13,7 @@ use gpui::{
 use crate::assets::icon;
 use crate::components::key;
 use crate::custom_theme::{apply, slot};
-use crate::theme::{self, ease, hex, rgba8, white};
+use crate::theme::{self, ease, hex, rgba8};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonTheme {

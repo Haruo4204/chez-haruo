@@ -87,6 +87,12 @@ pub fn start(
     cx: &mut App,
     done: impl FnOnce(Result<String, Failure>, &mut App) + 'static,
 ) {
+    // one at a time: two moves could write to the same folder, and each
+    // removes its original at the end
+    if ACTIVE.with(|a| !a.borrow().is_empty()) {
+        done(Err(Failure::Busy), cx);
+        return;
+    }
     let key = id(shop, object_id);
     let cancel = Arc::new(AtomicBool::new(false));
     ACTIVE.with(|a| {
@@ -249,6 +255,8 @@ fn run(
     .map_err(|_| Failure::DatabaseUpdate)?;
     let download: Option<Map<String, Value>> = db.get_in(keys::DOWNLOADS, game_key);
     if let Some(mut download) = download {
+        hydra_downloads::removal::remove_own_folder(&download);
+        download.remove(hydra_downloads::manager::torrent::OWN_FOLDER);
         download.insert("downloadPath".into(), json!(dest_parent.to_string_lossy()));
         download.insert("folderName".into(), json!(folder.to_string_lossy()));
         let _ = db.put_in(keys::DOWNLOADS, game_key, &download);

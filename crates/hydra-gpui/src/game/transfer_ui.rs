@@ -78,6 +78,7 @@ fn failure_toast(failure: &Failure) -> (SharedString, Option<SharedString>) {
     let t = |key: &str| tr(&format!("game_details.{key}"));
     match failure {
         Failure::Cancelled => (t("transfer_cancelled"), None),
+        Failure::Busy => (t("transfer_busy"), None),
         Failure::NotEnoughSpace { needed, available } => (
             t("transfer_not_enough_space"),
             Some(tr_with(

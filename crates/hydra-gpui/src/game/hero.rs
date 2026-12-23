@@ -5,9 +5,9 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Bounds, Context, Corners, FontWeight, InteractiveElement, IntoElement,
-    MotionDurationExt, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled,
-    Window, canvas, div, linear_color_stop, linear_gradient, millis, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, Corners, InteractiveElement, IntoElement, MotionDurationExt,
+    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    linear_color_stop, linear_gradient, millis, point, prelude::*, px, size,
 };
 
 use super::GamePage;

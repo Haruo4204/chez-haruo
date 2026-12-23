@@ -27,6 +27,7 @@ hydra-anim = { path = "../hydra-anim" }
 hydra-i18n = { path = "../hydra-i18n" }
 hydra-media = { path = "../hydra-media" }
 hydra-store = { path = "../hydra-store" }
+hydra-safe-storage = { path = "../hydra-safe-storage" }
 hydra-archive = { path = "../hydra-archive" }
 chrono.workspace = true
 pulldown-cmark.workspace = true

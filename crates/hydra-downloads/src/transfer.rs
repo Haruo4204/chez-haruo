@@ -26,7 +26,12 @@ pub struct Progress {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Failure {
     Cancelled,
-    NotEnoughSpace { needed: u64, available: u64 },
+    /// Another game is being moved.
+    Busy,
+    NotEnoughSpace {
+        needed: u64,
+        available: u64,
+    },
     SameFolder,
     InsideSource,
     DestinationExists,
@@ -42,6 +47,7 @@ impl Failure {
     pub fn message(&self) -> String {
         match self {
             Failure::Cancelled => "Transfer cancelled".into(),
+            Failure::Busy => "Another game is being moved".into(),
             Failure::NotEnoughSpace { .. } => "not_enough_space".into(),
             Failure::SameFolder => "Game is already in this location".into(),
             Failure::InsideSource => "Destination is inside source folder".into(),
@@ -255,6 +261,7 @@ impl<'a> Mover<'a> {
             .and_then(|()| std::fs::create_dir_all(&partial))
             .map_err(|e| e.to_string())
             .and_then(|()| self.copy_directory(src, &partial))
+            .and_then(|()| same_contents(src, &partial))
             .and_then(|()| std::fs::rename(&partial, dest).map_err(|e| e.to_string()));
         if let Err(error) = copied {
             let _ = std::fs::remove_dir_all(&partial);
@@ -396,6 +403,36 @@ pub fn progress_at(copied: u64, total: u64, elapsed: Duration) -> Progress {
 /// What a game's folder is called while it is being copied.
 const PARTIAL: &str = ".chezharuo-moving";
 
+/// The files below a folder and their bytes.
+fn contents(folder: &Path) -> std::io::Result<(u64, u64)> {
+    let mut sum = (0, 0);
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        let (files, bytes) = if meta.is_dir() {
+            contents(&entry.path())?
+        } else {
+            (1, meta.len())
+        };
+        sum = (sum.0 + files, sum.1 + bytes);
+    }
+    Ok(sum)
+}
+
+/// The last look before the original is removed: an incomplete copy never
+/// replaces it.
+fn same_contents(src: &Path, copy: &Path) -> Result<(), String> {
+    let (from, to) = (contents(src), contents(copy));
+    match (from, to) {
+        (Ok(from), Ok(to)) if from == to => Ok(()),
+        (Ok(from), Ok(to)) => Err(format!(
+            "the copy has {} files and {} bytes instead of {} and {}",
+            to.0, to.1, from.0, from.1
+        )),
+        (Err(error), _) | (_, Err(error)) => Err(error.to_string()),
+    }
+}
+
 /// Removes what an earlier move left.
 fn clear(partial: &Path) -> std::io::Result<()> {
     if partial.exists() {
@@ -478,6 +515,24 @@ mod tests {
         assert_eq!(std::fs::read(to.join("game.exe")).unwrap(), b"program");
         assert_eq!(std::fs::read(to.join("data/level.bin")).unwrap(), b"level");
         assert!(!to.join("old").exists() && !left.exists() && !from.exists());
+    }
+
+    #[test]
+    fn an_incomplete_copy_is_noticed() {
+        let folder = Folder::new();
+        let (from, to) = (folder.0.join("from"), folder.0.join("to"));
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(from.join("game.exe"), to.join("game.exe")).unwrap();
+        std::fs::remove_file(from.join("data/level.bin")).unwrap();
+        for side in [&from, &to] {
+            std::fs::create_dir_all(side.join("data")).unwrap();
+            std::fs::write(side.join("data").join("a"), "1234").unwrap();
+        }
+        assert!(same_contents(&from, &to).is_ok());
+        std::fs::write(to.join("data").join("a"), "12").unwrap();
+        assert!(same_contents(&from, &to).is_err());
+        std::fs::remove_file(to.join("data").join("a")).unwrap();
+        assert!(same_contents(&from, &to).is_err());
     }
 
     #[test]

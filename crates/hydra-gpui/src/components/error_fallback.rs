@@ -18,10 +18,10 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, FontWeight, Global,
-    InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, WindowControlArea, div, linear_color_stop,
-    linear_gradient, prelude::*, px, svg,
+    AnyElement, App, AppContext, ClipboardItem, Context, Entity, Global, InteractiveElement,
+    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, Window, WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
+    svg,
 };
 
 use crate::app::tr;

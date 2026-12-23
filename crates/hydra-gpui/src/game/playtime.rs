@@ -132,7 +132,7 @@ impl PlaytimeModal {
         let list = vec![
             column(
                 "hydra",
-                tr("library.library_hydra"),
+                tr("game_details.playtime_outside"),
                 self.group_hydra,
                 next_group,
             ),
@@ -154,8 +154,18 @@ impl PlaytimeModal {
 
 impl GamePage {
     pub(crate) fn open_playtime(&mut self, kind: Kind, cx: &mut Context<Self>) {
-        let Some(o) = self.options_game() else { return };
-        let (shop, object_id) = o;
+        if let Some((shop, object_id)) = self.options_game() {
+            self.open_playtime_of(kind, shop, object_id, cx);
+        }
+    }
+
+    pub(crate) fn open_playtime_of(
+        &mut self,
+        kind: Kind,
+        shop: String,
+        object_id: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(game) =
             app::db().get_in::<Map<String, Value>>(keys::GAMES, &keys::game(&shop, &object_id))
         else {
@@ -494,7 +504,7 @@ impl GamePage {
                         div().flex().justify_end().gap(px(8.)).child(cancel).child(
                             crate::components::tooltip::attach(
                                 div().id("playtime-update-tip").child(
-                                    button("playtime-update", ButtonTheme::Danger)
+                                    button("playtime-update", ButtonTheme::Primary)
                                         .disabled(!can_update)
                                         .label(tr("game_details.update_playtime"))
                                         .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
@@ -515,7 +525,11 @@ impl GamePage {
                 (
                     tr("game_details.update_playtime_title"),
                     tr_with(
-                        "game_details.update_playtime_description",
+                        if m.steam > 0 || m.epic > 0 {
+                            "game_details.update_playtime_store_description"
+                        } else {
+                            "game_details.update_playtime_description"
+                        },
                         &[("game", m.title.as_str().into())],
                     ),
                     body,

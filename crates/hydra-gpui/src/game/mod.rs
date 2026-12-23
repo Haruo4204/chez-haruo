@@ -497,7 +497,8 @@ pub struct GamePage {
     media: Vec<MediaItem>,
     assets: Option<steam::Assets>,
     stats: Option<data::Stats>,
-    hltb: Option<Vec<data::Hltb>>,
+    /// The times found online; `None` while they are looked up.
+    play_times: Option<crate::services::play_times::Answer>,
     /// The completion times the user entered, and the ones being typed.
     times: facts::Times,
     times_edit: Option<cards::TimesEdit>,
@@ -809,7 +810,7 @@ impl GamePage {
             media: Vec::new(),
             assets: None,
             stats: None,
-            hltb: None,
+            play_times: None,
             times: Default::default(),
             times_edit: None,
             install: None,
@@ -1170,8 +1171,38 @@ impl GamePage {
         cx.notify();
     }
 
+    /// The game on Steam this page is about: its own, or the one a game of
+    /// the library is linked to.
+    fn steam_number(&self) -> Option<u64> {
+        if self.route.shop == "steam" {
+            return self.route.object_id.parse().ok();
+        }
+        self.entry
+            .as_ref()?
+            .members
+            .iter()
+            .find(|member| member.shop() == "steam")?
+            .object_id()
+            .parse()
+            .ok()
+    }
+
+    pub(super) fn look_up_times_online(&mut self) {
+        self.play_times = None;
+        let game = crate::services::play_times::Game {
+            record: hydra_db::keys::game(&self.route.shop, &self.route.object_id),
+            steam: self.steam_number(),
+            title: self.title.to_string(),
+        };
+        let tx = self.tx.clone();
+        crate::services::play_times::fetch(self.shared.db.clone(), game, move |answer| {
+            let _ = tx.unbounded_send(data::Msg::PlayTimes(answer));
+        });
+    }
+
     fn start_fetching(&mut self) {
         self.look_up_install();
+        self.look_up_times_online();
         let (shop, id) = (self.route.shop.clone(), self.route.object_id.clone());
         let db = self.shared.db.clone();
         let locale = crate::app::i18n().language().to_string();
@@ -1228,14 +1259,6 @@ impl GamePage {
         if crate::pages::catalogue::show_proton() {
             data::fetch_protondb(self.api.clone(), shop.clone(), id.clone(), self.tx.clone());
         }
-        data::fetch_hltb(
-            self.api.clone(),
-            shop.clone(),
-            id.clone(),
-            crate::app::i18n().t("game_details.hours"),
-            crate::app::i18n().t("game_details.minutes"),
-            self.tx.clone(),
-        );
         data::fetch_similar(
             self.api.clone(),
             db.clone(),
@@ -1321,7 +1344,7 @@ impl GamePage {
                 self.apply_custom_art();
             }
             data::Msg::Stats(stats) => self.stats = Some(stats),
-            data::Msg::Hltb(list) => self.hltb = Some(list),
+            data::Msg::PlayTimes(answer) => self.play_times = Some(answer),
             data::Msg::Install(of, install) => {
                 if self.install_of.as_ref() == Some(&of) {
                     self.install = install;
@@ -1744,6 +1767,27 @@ impl GamePage {
         }
     }
 
+    /// Tab reached something outside the view.
+    fn reveal_focused(
+        &mut self,
+        _: &crate::components::focus::RevealFocused,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let by = self
+            .viewport
+            .get()
+            .and_then(crate::components::focus::reveal_by);
+        if let Some(by) = by {
+            let now = Instant::now();
+            let max = self.max_scroll();
+            let to = (self.scroll.offset(now) + by).clamp(0.0, max);
+            self.scroll.glide_out(to, max, now, 200.0);
+            self.lazy.invalidate();
+            cx.notify();
+        }
+    }
+
     /// The page's keys: the gallery shortcuts while it is on screen (F
     /// fullscreen; on a playing trailer M, Space and the arrows), then the
     /// scroll keys (arrows 40px, Space / Page Down ~ a viewport, Home / End)
@@ -1870,10 +1914,7 @@ impl GamePage {
             && self.details_done
             && (!ONLINE_SERVICES
                 || self.route.shop == "custom"
-                || (!self.reviews.loading
-                    && self.similar.is_some()
-                    && self.stats.is_some()
-                    && self.hltb.is_some()))
+                || (!self.reviews.loading && self.similar.is_some() && self.stats.is_some()))
             && self.desc.iter().all(|b| match b.uncentered() {
                 DescBlock::Image(key, _) => self.images.settled(key),
                 DescBlock::Video { key, poster, .. } => {
@@ -2136,6 +2177,7 @@ impl Render for GamePage {
             .capture_any_mouse_up(cx.listener(|p, _, _, _| p.lazy.invalidate()))
             .capture_key_down(cx.listener(|p, _, _, _| p.lazy.invalidate()))
             .on_scroll_wheel(cx.listener(Self::on_wheel))
+            .on_action(cx.listener(Self::reveal_focused))
             .on_mouse_move(cx.listener(player_ui::on_move))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(player_ui::on_up))
             .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(player_ui::on_up))

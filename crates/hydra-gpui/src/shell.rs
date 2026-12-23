@@ -50,6 +50,8 @@ pub struct Shell {
     loader: Loader,
     title_bar: Entity<TitleBar>,
     page: Entity<LibraryPage>,
+    /// The page on screen, and when it came.
+    shown: (Option<RouteName>, std::time::Instant),
     game: Option<Entity<GamePage>>,
     context_game_options: Option<Entity<GamePage>>,
     home: Option<Entity<crate::pages::home::HomePage>>,
@@ -499,6 +501,7 @@ impl Shell {
             loader,
             title_bar,
             page,
+            shown: (None, std::time::Instant::now()),
             game: None,
             context_game_options: None,
             home: None,
@@ -1327,6 +1330,7 @@ impl Render for Shell {
             }
             (route, _) => not_ported(route).into_any_element(),
         };
+        let content = self.arriving(route, content, window);
         crate::components::focus::handle_tab(div().id("shell"))
             .track_focus(&self.root_focus)
             .size_full()
@@ -1666,4 +1670,43 @@ pub fn set_page_focus(handle: Option<&gpui::FocusHandle>) {
 
 fn page_focus() -> Option<gpui::FocusHandle> {
     PAGE_FOCUS.with(|p| p.borrow().as_ref().and_then(|h| h.upgrade()))
+}
+
+/// How long another page takes to settle, and from how far below.
+const ARRIVE_MS: f32 = 160.0;
+const ARRIVE_SHIFT: f32 = 6.0;
+
+impl Shell {
+    /// Another page fades in and rises a little; the first one of a run is
+    /// there at once, as is every one with reduced motion. The game page has
+    /// an entrance of its own.
+    fn arriving(
+        &mut self,
+        route: RouteName,
+        content: gpui::AnyElement,
+        window: &mut Window,
+    ) -> gpui::AnyElement {
+        let now = std::time::Instant::now();
+        if self.shown.0 != Some(route) {
+            let first = self.shown.0.is_none();
+            self.shown = (Some(route), now);
+            if first || route == RouteName::Game || theme::reduced_motion() {
+                self.shown.1 = now - std::time::Duration::from_secs(1);
+            }
+        }
+        let t = now.duration_since(self.shown.1).as_secs_f32() * 1000.0 / ARRIVE_MS;
+        if t >= 1.0 {
+            return content;
+        }
+        window.request_animation_frame();
+        animating();
+        let left = (1.0 - t).powi(3);
+        div()
+            .relative()
+            .size_full()
+            .top(px(ARRIVE_SHIFT * left))
+            .opacity(1.0 - left)
+            .child(content)
+            .into_any_element()
+    }
 }

@@ -5,17 +5,73 @@
 //! few buttons and the menu triggers keep the focus where it was
 //! (`keep_focus`, `menu_trigger`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{
-    App, Div, EntityId, FocusHandle, InteractiveElement, KeyBinding, MouseButton, Stateful,
-    WeakFocusHandle, Window,
+    App, Bounds, Div, EntityId, FocusHandle, InteractiveElement, KeyBinding, MouseButton,
+    ParentElement, Pixels, Stateful, Styled, WeakFocusHandle, Window,
 };
 
 use crate::theme::{self, hex};
 
-gpui::actions!(hydra_focus, [FocusNext, FocusPrevious]);
+gpui::actions!(hydra_focus, [FocusNext, FocusPrevious, RevealFocused]);
+
+thread_local! {
+    /// Where the element that just got the keyboard's focus is, in the window.
+    static FOCUSED: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+}
+
+/// Room left between a revealed element and the edge of its scroller.
+const REVEAL_MARGIN: f32 = 24.0;
+
+/// The element says where it is when Tab reaches it, and the scroller around
+/// it (`revealed_by`) brings it into view.
+pub fn reveals<E: InteractiveElement + ParentElement>(el: E) -> E {
+    let place = Rc::new(Cell::new(None));
+    let seen = place.clone();
+    el.on_action(move |_: &RevealFocused, _, cx| {
+        // the innermost element is the focused one
+        if FOCUSED.get().is_none() {
+            FOCUSED.set(place.get());
+        }
+        cx.propagate();
+    })
+    .child(
+        gpui::canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+    )
+}
+
+/// How far a scroller showing `view` moves to show the focused element whole;
+/// `None` when it already does.
+pub fn reveal_by(view: Bounds<Pixels>) -> Option<f32> {
+    let item = FOCUSED.get()?;
+    distance(
+        (f32::from(view.top()), f32::from(view.bottom())),
+        (f32::from(item.top()), f32::from(item.bottom())),
+    )
+}
+
+fn distance(view: (f32, f32), item: (f32, f32)) -> Option<f32> {
+    let above = item.0 - REVEAL_MARGIN - view.0;
+    let below = item.1 + REVEAL_MARGIN - view.1;
+    match (above < 0.0, below > 0.0) {
+        (true, false) => Some(above),
+        // never past its own start, for one taller than the view
+        (false, true) => Some(below.min(above)).filter(|by| *by > 0.0),
+        _ => None,
+    }
+}
+
+fn reveal(window: &mut Window, cx: &mut App) {
+    FOCUSED.set(None);
+    window.dispatch_action(Box::new(RevealFocused), cx);
+}
 
 pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
@@ -27,22 +83,31 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 /// The window root's handlers: the bindings above, and a single-line field's
 /// Tab, which it passes on to the surrounding view.
 pub fn handle_tab<E: InteractiveElement>(el: E) -> E {
-    el.on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
-        .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
-        .on_action(
-            |_: &gpui_elements::editable_text::actions::Tab, window, cx| window.focus_next(cx),
-        )
+    el.on_action(|_: &FocusNext, window, cx| {
+        window.focus_next(cx);
+        reveal(window, cx);
+    })
+    .on_action(|_: &FocusPrevious, window, cx| {
+        window.focus_prev(cx);
+        reveal(window, cx);
+    })
+    .on_action(
+        |_: &gpui_elements::editable_text::actions::Tab, window, cx| {
+            window.focus_next(cx);
+            reveal(window, cx);
+        },
+    )
 }
 
 /// A button's keyboard side: a tab stop (Enter / Space click it, GPUI's own
 /// keyboard click), the ring on keyboard focus; a press focuses it.
 pub fn keyboard_button(el: Stateful<Div>) -> Stateful<Div> {
-    el.tab_index(0).focus_visible(focus_ring)
+    reveals(el.tab_index(0).focus_visible(focus_ring))
 }
 
 /// A button without the ring: a tab stop that Enter / Space press.
 pub fn keyboard_button_plain(el: Stateful<Div>) -> Stateful<Div> {
-    el.tab_index(0)
+    reveals(el.tab_index(0))
 }
 
 /// A link: `keyboard_button`, but only Enter follows it; Space is left to
@@ -80,10 +145,10 @@ pub fn keyboard_button_outline(
         width: gpui::px(width),
         offset: gpui::px(offset),
     };
-    el.tab_index(0).focus_visible(move |mut s| {
+    reveals(el.tab_index(0).focus_visible(move |mut s| {
         s.outline = Some(outline);
         s
-    })
+    }))
 }
 
 /// `keyboard_button_outline` in the muted color, 2px: the usual one.
@@ -195,4 +260,19 @@ pub fn register_field(state: EntityId, handle: FocusHandle) {
 
 pub fn field_handle(state: EntityId) -> Option<FocusHandle> {
     FIELDS.with(|f| f.borrow().get(&state).and_then(|h| h.upgrade()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scroller_moves_only_as_far_as_needed() {
+        let view = (100.0, 600.0);
+        assert_eq!(distance(view, (300.0, 340.0)), None);
+        assert_eq!(distance(view, (700.0, 740.0)), Some(164.0));
+        assert_eq!(distance(view, (40.0, 80.0)), Some(-84.0));
+        // taller than the view: its start stays in sight
+        assert_eq!(distance(view, (200.0, 1200.0)), Some(76.0));
+    }
 }

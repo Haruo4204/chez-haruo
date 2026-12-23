@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use gpui::{
-    Bounds, Context, CursorStyle, FontWeight, InteractiveElement, IntoElement, MotionDurationExt,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, RenderImage,
+    Bounds, Context, CursorStyle, InteractiveElement, IntoElement, MotionDurationExt, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, RenderImage,
     ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, Transformation, Window,
     canvas, div, millis, prelude::*, px, radians, svg,
 };
@@ -1020,6 +1020,29 @@ impl LibraryPage {
         Some(image)
     }
 
+    /// Tab reached something outside the view.
+    fn reveal_focused(
+        &mut self,
+        _: &crate::components::focus::RevealFocused,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.page_bounds.get() else {
+            return;
+        };
+        let grid = self.grid(window);
+        let view = gpui::Bounds::new(
+            page.origin + gpui::point(px(0.), px(grid.scroll_y)),
+            gpui::size(page.size.width, px(grid.scroll_h)),
+        );
+        if let Some(by) = crate::components::focus::reveal_by(view) {
+            let now = Instant::now();
+            let to = (self.scroll.offset(now) + by).clamp(0.0, grid.max_scroll);
+            self.scroll.set(to);
+            cx.notify();
+        }
+    }
+
     fn drive_auto_scroll(&mut self, grid: &Grid, now: Instant, window: &mut Window) {
         let Some(mut auto) = self.auto.take() else {
             return;
@@ -1069,7 +1092,7 @@ impl LibraryPage {
         let trigger = |id: &'static str,
                        glyph: &'static str,
                        label: SharedString,
-                       open: bool,
+                       _open: bool,
                        chevron: Option<f32>| {
             div()
                 .id(id)
@@ -2085,6 +2108,7 @@ impl Render for LibraryPage {
                     })
                     .when(cursor, |d| d.cursor(CursorStyle::PointingHand))
                     .on_scroll_wheel(cx.listener(Self::on_wheel))
+                    .on_action(cx.listener(Self::reveal_focused))
                     .children(lead)
                     .children(skeleton.into_iter().flatten())
                     .children((!loading).then_some(cards).into_iter().flatten())

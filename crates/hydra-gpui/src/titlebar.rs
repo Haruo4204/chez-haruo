@@ -266,6 +266,14 @@ impl TitleBar {
         cx.notify();
     }
 
+    /// The open game page is about a game of the library.
+    fn owned_game(&self, location: &crate::nav::Location) -> bool {
+        location.game().is_some_and(|game| {
+            crate::app::library_keys().contains(&format!("{}:{}", game.shop, game.object_id))
+                || crate::app::find_library_game(&game.shop, &game.object_id).is_some()
+        })
+    }
+
     /// The menu's entries: a page each, the open one on the accent's wash.
     fn menu(
         &mut self,
@@ -277,6 +285,7 @@ impl TitleBar {
         let location = crate::nav::Location::parse(&self.route);
         let route = location.route();
         let home = route == RouteName::Library && location.param("view") != Some("all");
+        let owned = route == RouteName::Game && self.owned_game(&location);
         let now = std::time::Instant::now();
         let (shown, landed_at) = crate::services::download_indicator::entity(cx)
             .map(|i| {
@@ -300,13 +309,13 @@ impl TitleBar {
                 crate::library::lead::ALL_PATH,
                 "book",
                 "sidebar.library",
-                !home && matches!(route, RouteName::Library | RouteName::Game),
+                (!home && route == RouteName::Library) || (route == RouteName::Game && owned),
             ),
             (
                 "/discover",
                 "globe",
                 "discover.title",
-                route == RouteName::Discover,
+                route == RouteName::Discover || (route == RouteName::Game && !owned),
             ),
             (
                 "/downloads",

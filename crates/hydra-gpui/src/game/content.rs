@@ -4,9 +4,9 @@
 use std::time::Instant;
 
 use gpui::{
-    Bounds, BoxShadow, Context, Corners, FontWeight, InteractiveElement, IntoElement,
-    MotionDurationExt, PaintQuad, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Window, canvas, div, img, millis, point, prelude::*, px, size, svg,
+    Bounds, BoxShadow, Context, Corners, InteractiveElement, IntoElement, MotionDurationExt,
+    PaintQuad, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
+    div, img, millis, point, prelude::*, px, size, svg,
 };
 
 use super::widgets::{paint_skeleton, round_button, round_button_in, skeleton};
@@ -883,43 +883,20 @@ impl GamePage {
             });
         let toggle = overflowing.then(|| {
             div().flex().justify_center().child(
-                div()
-                    .id("description-toggle")
-                    .px(px(18.))
-                    .py(px(8.))
-                    .rounded(px(4.))
-                    .bg(white(0.08))
-                    .transitions(|t| t.bg(millis(200).with_easing(ease)))
-                    .cursor_pointer()
-                    .text_size(px(theme::BODY_SIZE))
-                    .text_color(hex(theme::BODY))
-                    // button.game-details__description-toggle
-                    .map(|d| {
-                        let slot = crate::custom_theme::slot::DESCRIPTION_TOGGLE;
-                        crate::custom_theme::apply::boxed(
-                            crate::custom_theme::apply::text(
-                                crate::custom_theme::apply::surface(d, slot, 20.),
-                                slot,
-                            ),
-                            slot,
-                            crate::custom_theme::apply::BoxProps::INNER,
-                        )
-                    })
-                    .hover(|s| {
-                        crate::custom_theme::apply::hover(
-                            s.bg(white(0.14)),
-                            crate::custom_theme::slot::DESCRIPTION_TOGGLE,
-                        )
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_description();
-                        cx.notify();
-                    }))
-                    .child(if expanded {
-                        self.tr("game_details.show_less")
-                    } else {
-                        self.tr("game_details.show_more")
-                    }),
+                crate::components::button(
+                    "description-toggle",
+                    crate::components::ButtonTheme::Outline,
+                )
+                .small(true)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_description();
+                    cx.notify();
+                }))
+                .child(if expanded {
+                    self.tr("game_details.show_less")
+                } else {
+                    self.tr("game_details.show_more")
+                }),
             )
         });
         div()

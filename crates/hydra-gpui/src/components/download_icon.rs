@@ -1,6 +1,6 @@
 //! The Downloads entry's icon, on 8 by 8 squares of 2px. Idle, the download
 //! arrow. While a game downloads, a box whose 36 squares fill from the
-//! bottom with the real progress; paused, the same box half as strong;
+//! bottom with the real progress; paused, two bars half as strong;
 //! preparing, a square runs around the box. When a download lands, the icon
 //! hops (560ms) and its row flashes (1s).
 
@@ -108,6 +108,13 @@ fn the_box(state: IndicatorState, steps: usize) -> Vec<(usize, usize)> {
         return (edge.iter().enumerate())
             .filter(|(i, _)| (i + edge.len() - gap) % edge.len() >= 6)
             .map(|(_, square)| *square)
+            .collect();
+    }
+    if state.phase == Phase::Paused {
+        // two bars: an empty box looked like something to tick
+        return [1, 2, 5, 6]
+            .into_iter()
+            .flat_map(|x| (1..last).map(move |y| (x, y)))
             .collect();
     }
     let all = INSIDE * INSIDE;

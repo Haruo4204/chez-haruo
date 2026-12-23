@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
+use gpui::InteractiveElement as _;
 use gpui::{
     AnyElement, Bounds, IntoElement, ParentElement, Pixels, ScrollWheelEvent, Styled, Window,
     canvas, div, prelude::FluentBuilder, px,
@@ -232,9 +233,19 @@ impl ScrollArea {
         // scrollbar is drawn in them, against the window's edge (the content
         // keeps its width when the scrollbar appears).
         let gutter = self.gutter();
+        let (seen, reveal) = (self.viewport.clone(), self.thumb.clone());
         div()
             .relative()
             .size_full()
+            .on_action(
+                move |_: &super::focus::RevealFocused, window, cx: &mut gpui::App| {
+                    let by = seen.get().and_then(super::focus::reveal_by);
+                    if let Some(by) = by {
+                        reveal.pending.set(Some((offset + by).clamp(0.0, max)));
+                        reveal.redraw(window, cx);
+                    }
+                },
+            )
             .child(
                 div()
                     .absolute()

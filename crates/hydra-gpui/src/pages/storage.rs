@@ -79,6 +79,8 @@ pub struct StoragePage {
     icons: HashMap<String, String>,
     /// Each cover's colour (`None`: being read, or unreadable).
     colors: HashMap<String, Option<Rgba>>,
+    /// The colour of each game with a piece of its own on a drive's line.
+    pieces: HashMap<String, Rgba>,
     /// The row whose destinations are shown.
     picking: Option<String>,
     /// The library the page last looked at, and what storage needs of it.
@@ -421,6 +423,7 @@ fn failure_text(failure: &Failure) -> (SharedString, Option<SharedString>) {
     let t = |key: &str| tr(&format!("game_details.{key}"));
     match failure {
         Failure::Cancelled => (t("transfer_cancelled"), None),
+        Failure::Busy => (t("transfer_busy"), None),
         Failure::NotEnoughSpace { needed, available } => (
             t("transfer_not_enough_space"),
             Some(tr_with(
@@ -593,6 +596,7 @@ impl StoragePage {
             played: HashMap::new(),
             icons: HashMap::new(),
             colors: HashMap::new(),
+            pieces: HashMap::new(),
             picking: None,
             library: None,
             inputs: Vec::new(),
@@ -878,6 +882,7 @@ impl StoragePage {
         let mut pieces = Vec::new();
         for (id, title, image, bytes) in games[..own].iter().cloned() {
             let color = self.color(image, cx);
+            self.pieces.insert(id.clone(), color);
             let page = cx.entity().downgrade();
             pieces.push(Piece {
                 tip: format!("{title}: {}", format_bytes(bytes as f64)).into(),
@@ -1113,6 +1118,8 @@ impl StoragePage {
             .map(|(from, bytes)| self.destinations(game, from, bytes, position, cx));
         let progress = transfer.map(|state| moving(game, state.progress, position));
         let lit = self.lit.as_deref() == Some(game.id.as_str());
+        // the same colour as its piece of the drive's line
+        let mark = self.pieces.get(&game.id).copied();
         let letter = (self.drives.len() > 1).then(|| {
             div()
                 .w(px(28.))
@@ -1135,6 +1142,13 @@ impl StoragePage {
                     .flex()
                     .items_center()
                     .gap(px(16.))
+                    .child(
+                        div()
+                            .w(px(4.))
+                            .h(px(THUMB.1))
+                            .flex_none()
+                            .when_some(mark, |d, color| d.bg(color)),
+                    )
                     .child(
                         div()
                             .relative()

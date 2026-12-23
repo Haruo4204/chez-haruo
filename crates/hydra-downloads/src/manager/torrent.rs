@@ -16,7 +16,7 @@ use hydra_core::repacks::Downloader;
 use hydra_db::keys;
 use serde_json::{Value, json};
 
-use super::{Event, Manager, Progress, downloader_of};
+use super::{Event, Manager, Progress, StartPayload, downloader_of};
 use crate::errors::DlError;
 use crate::layout::{self, Download};
 
@@ -93,6 +93,37 @@ fn selected_indices(download: &Download) -> Option<Vec<Value>> {
         .and_then(Value::as_array)
         .filter(|indices| !indices.is_empty())
         .cloned()
+}
+
+/// The download's folder was made for it alone.
+pub const OWN_FOLDER: &str = "ownFolder";
+
+/// A folder of its own for a torrent. A torrent brings its own name, known
+/// only once it runs, and would write into a folder of the user's that has
+/// that name. The same torrent started again goes on in its folder.
+pub fn own_folder(payload: &StartPayload, earlier: Option<&Download>) -> String {
+    let text = |key| earlier.and_then(|d| d.get(key)).and_then(Value::as_str);
+    let parent = Path::new(&payload.download_path);
+    if let Some(folder) = text("downloadPath")
+        && text("uri") == Some(payload.uri.as_str())
+        && earlier
+            .and_then(|d| d.get(OWN_FOLDER))
+            .and_then(Value::as_bool)
+            == Some(true)
+        && Path::new(folder).parent() == Some(parent)
+    {
+        return folder.to_string();
+    }
+    let name = crate::filename::sanitize_filename(&payload.title);
+    let name = if name.trim().is_empty() {
+        "Download"
+    } else {
+        name.trim()
+    };
+    parent
+        .join(crate::filename::unused(parent, name))
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The engine's start payload for a torrent download, and its start
@@ -791,4 +822,44 @@ fn parse_torrent_files(value: &Value) -> Option<super::TorrentFiles> {
             .unwrap_or(false),
         files,
     })
+}
+
+#[cfg(test)]
+mod own_folder_tests {
+    use super::*;
+
+    fn payload(folder: &Path, uri: &str) -> StartPayload {
+        StartPayload {
+            object_id: "1".into(),
+            title: "Photos".into(),
+            shop: "steam".into(),
+            download_path: folder.to_string_lossy().into_owned(),
+            downloader: Downloader::Torrent,
+            uri: uri.into(),
+            parts: None,
+            automatically_extract: true,
+            automatically_delete_archive_files: true,
+            file_size: None,
+            file_indices: None,
+            selected_files_size: None,
+        }
+    }
+
+    #[test]
+    fn a_torrent_stays_out_of_the_users_folders() {
+        let root = std::env::temp_dir().join(format!("own-folder-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Photos")).unwrap();
+        let first = own_folder(&payload(&root, "magnet:a"), None);
+        assert_eq!(Path::new(&first), root.join("Photos (2)"));
+        // once more: the same torrent goes on, another one doesn't
+        std::fs::create_dir_all(&first).unwrap();
+        let earlier = json!({ "downloadPath": first, "uri": "magnet:a", OWN_FOLDER: true });
+        let earlier = earlier.as_object();
+        assert_eq!(own_folder(&payload(&root, "magnet:a"), earlier), first);
+        assert_eq!(
+            Path::new(&own_folder(&payload(&root, "magnet:b"), earlier)),
+            root.join("Photos (3)")
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

@@ -35,10 +35,7 @@ pub fn switch(id: impl Into<ElementId>, on: bool, disabled: bool) -> Stateful<Di
                 .border_color(millis(TRANSITION_MS).with_easing(ease))
         })
         .when(!disabled, |d| {
-            d.cursor_pointer()
-                .tab_index(0)
-                .focus_visible(super::focus::focus_ring)
-                .hover(|s| s.border_color(white(0.5)))
+            super::focus::keyboard_button(d.cursor_pointer()).hover(|s| s.border_color(white(0.5)))
         })
         .when(disabled, |d| {
             d.opacity(theme::DISABLED_OPACITY)
@@ -57,7 +54,6 @@ pub fn switch(id: impl Into<ElementId>, on: bool, disabled: bool) -> Stateful<Di
                 .id("thumb")
                 .size(px(THUMB))
                 .flex_none()
-                .rounded(px(2.))
                 .bg(if on {
                     hex(theme::DARK_BACKGROUND)
                 } else {

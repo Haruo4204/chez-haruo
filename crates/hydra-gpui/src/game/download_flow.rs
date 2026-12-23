@@ -1648,7 +1648,7 @@ impl GamePage {
                             // the path error: the write permission error opens
                             // the cannot-write-directory article
                             .child(div().id("download-path-error").child(e).when(
-                                no_write_permission,
+                                no_write_permission && hydra_core::config::ONLINE_SERVICES,
                                 |d| {
                                     d.cursor_pointer().hover(|s| s.underline()).on_click(
                                         |_, _, _| {
