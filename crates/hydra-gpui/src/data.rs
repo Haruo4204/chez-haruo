@@ -394,6 +394,13 @@ fn art_candidates<'a>(
         .collect()
 }
 
+/// A game's cover, for its colour (its icon without one).
+pub fn cover_url(group: &Presentation) -> Option<String> {
+    art_candidates(group, false, &|_| false)
+        .first()
+        .map(|(url, _)| resolve_source(url))
+}
+
 /// The original artwork a card's plan came from, to mark a broken resized copy.
 pub fn has_variants(group: &Presentation, level: usize, large: bool) -> Option<String> {
     let game = &group.game;
@@ -455,13 +462,13 @@ pub struct CardInfo {
     pub title: SharedString,
     pub show_playtime: bool,
     pub playtime_long: SharedString,
-    pub playtime_short: SharedString,
+    /// The line under the cover: the hours, then the size on the disk.
+    pub meta: SharedString,
     pub manual_playtime: bool,
     pub hidden_from_others: bool,
     pub concealed: bool,
     pub steam_badge: bool,
     pub epic_badge: bool,
-    pub ready: bool,
     pub show_achievements: bool,
     pub achievements: i32,
     pub unlocked: i32,
@@ -506,7 +513,13 @@ pub fn format_play_time(i18n: &I18n, ms: f64, short: bool) -> String {
     }
 }
 
-pub fn card_info(group: &Presentation, prefs: &Value, i18n: &I18n) -> CardInfo {
+/// `size`: what the game's files were measured at.
+pub fn card_info(
+    group: &Presentation,
+    size: Option<u64>,
+    prefs: &Value,
+    i18n: &I18n,
+) -> CardInfo {
     let game = &group.game;
     let active: Vec<&library::LibraryGame> = group
         .members
@@ -527,7 +540,6 @@ pub fn card_info(group: &Presentation, prefs: &Value, i18n: &I18n) -> CardInfo {
     .iter()
     .map(|k| game.number(k).unwrap_or(0.0).max(0.0))
     .sum::<f64>();
-    let ready = game.is_playable();
     let achievements = game.number("achievementCount").unwrap_or(0.0).max(0.0) as i32;
     let unlocked = game
         .number("unlockedAchievementCount")
@@ -557,20 +569,35 @@ pub fn card_info(group: &Presentation, prefs: &Value, i18n: &I18n) -> CardInfo {
             })
             .collect()
     };
+    let mut meta = Vec::new();
+    if !pref(prefs, "hideLibraryGameBadges") {
+        meta.push(if play_ms >= 60_000.0 {
+            format_play_time(i18n, play_ms, false)
+        } else {
+            i18n.t("library.no_hours")
+        });
+    }
+    if !pref(prefs, "hideLibraryReadySizeBadges")
+        && let Some(bytes) = size
+            .map(|bytes| bytes as f64)
+            .or_else(|| game.number("installedSizeInBytes"))
+            .filter(|bytes| *bytes > 0.0)
+    {
+        meta.push(format_bytes(bytes));
+    }
     CardInfo {
         size_bars,
+        meta: meta.join(" \u{b7} ").into(),
         id: game.id().to_string().into(),
         title: game.title().to_string().into(),
         // a game never played says nothing
         show_playtime: play_ms >= 60_000.0 && !pref(prefs, "hideLibraryGameBadges"),
         playtime_long: format_play_time(i18n, play_ms, false).into(),
-        playtime_short: format_play_time(i18n, play_ms, true).into(),
         manual_playtime: game.flag("hasManuallyUpdatedPlaytime"),
         hidden_from_others: game.flag("isHiddenFromOthers"),
         concealed: game.flag("isConcealed"),
         steam_badge: steam_import && !pref(prefs, "hideSteamLibraryBadges"),
         epic_badge: epic_import && !pref(prefs, "hideEpicLibraryBadges"),
-        ready: ready && !pref(prefs, "hideLibraryReadySizeBadges"),
         show_achievements: !pref(prefs, "hideLibraryAchievementProgress"),
         achievements: achievements.max(unlocked),
         unlocked,

@@ -1,7 +1,7 @@
 //! The 40px title bar: the Hydra mark and the navigation arrows over the
 //! sidebar, the library search, and the Windows caption buttons (hit-tested
 //! by Windows itself, so snap layouts work).
-//! No wordmark or version badge: the mark is the plain white logo, or the
+//! No version badge: the 8-bit name (its H in a narrow window), or the
 //! moving cloud one (cloud_mark.rs) for Hydra Cloud subscribers.
 //! On Linux the window has client-side decorations: the bar moves the window
 //! (double-click maximizes) and the buttons call GPUI's window actions.
@@ -90,6 +90,42 @@ const TRAFFIC_LIGHT_GUTTER: f32 = 80.0;
 const NAV_ARROW_SIZE: f32 = 28.0;
 /// Between the back and forward arrows.
 const NAV_ARROW_GAP: f32 = 2.0;
+/// The window's width from which the name stands in full.
+const WORD_FROM: f32 = 1280.0;
+/// The logo's rising sun.
+const SUN: u32 = 0xf39bb0;
+
+/// The 8-bit logo, two pixels to a cell: the whole name, or its H.
+fn logo(word: bool) -> gpui::AnyElement {
+    let (letters, sun, w, h) = if word {
+        ("brand-word", "brand-word-sun", 152., 16.)
+    } else {
+        (
+            "brand-mark",
+            "brand-mark-sun",
+            cloud_mark::MARK_W,
+            cloud_mark::MARK_H,
+        )
+    };
+    let ink = apply::text_color(slot::TITLE_BAR_TITLE).unwrap_or(white(1.0));
+    let layer = |name, color| {
+        svg()
+            .path(icon(name))
+            .absolute()
+            .inset_0()
+            .w(px(w))
+            .h(px(h))
+            .text_color(color)
+    };
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(layer(letters, ink))
+        .child(layer(sun, hex(SUN)))
+        .into_any_element()
+}
+
 /// What the update indicator may take beside the mark.
 const UPDATE_ROOM: f32 = 120.0;
 
@@ -138,9 +174,10 @@ impl TitleBar {
         let mut subs =
             vec![
                 cx.subscribe(&search, |this: &mut Self, state, _: &TextChanged, cx| {
-                    // The library search applies after 180ms (library_page.rs);
-                    // elsewhere the search runs on Enter.
-                    if this.on_library {
+                    // Offline the dropdown answers, and the covers stay: only
+                    // an emptied field brings back what Enter filtered.
+                    let emptied = state.read(cx).as_str().is_empty();
+                    if this.on_library && (emptied || hydra_core::config::ONLINE_SERVICES) {
                         let text: String = state.read(cx).as_str().chars().take(255).collect();
                         let page = this.page.clone();
                         this.debounce = Some(cx.spawn(async move |_, cx| {
@@ -332,23 +369,10 @@ impl TitleBar {
             .into_any_element()
     }
 
-    /// "Install a game": filled with the accent, quieter on a game's page,
-    /// where Play is the main button.
-    fn install_button(&self, compact: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let quiet = self.route.starts_with("/game");
-        let (fill, over, ink) = if quiet {
-            (
-                crate::palette::selected(),
-                theme::mix(crate::palette::selected(), white(1.0), 0.12),
-                crate::palette::accent(),
-            )
-        } else {
-            (
-                crate::palette::accent(),
-                crate::palette::accent_hover(),
-                crate::palette::on_accent(),
-            )
-        };
+    /// "Install a game": every way to add one. Quiet: Play is the filled
+    /// button.
+    fn install_button(&self, compact: bool) -> gpui::AnyElement {
+        let ink = hex(theme::MUTED);
         div()
             .id("install-a-game")
             .occlude()
@@ -359,13 +383,13 @@ impl TitleBar {
             .items_center()
             .gap(px(8.))
             .rounded_full()
-            .bg(fill)
+            .bg(white(0.08))
             .transitions(|t| t.bg(millis(200).with_easing(ease)))
-            .hover(move |s| s.bg(over))
+            .hover(|s| s.bg(white(0.14)))
             .active(|s| s.opacity(theme::ACTIVE_OPACITY))
             .cursor_pointer()
             .map(crate::components::focus::keyboard_button)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Navigate("/discover".into()))))
+            .on_click(|_, _, cx| crate::library_modals::open_add(cx))
             .child(
                 svg()
                     .path(icon("plus"))
@@ -377,7 +401,6 @@ impl TitleBar {
                 div()
                     .whitespace_nowrap()
                     .text_size(px(theme::BUTTON_SIZE))
-                    .font_weight(gpui::FontWeight::BOLD)
                     .text_color(ink)
                     .child(crate::app::tr(if compact {
                         "discover.install"
@@ -637,7 +660,7 @@ impl Render for TitleBar {
         let mac = cfg!(target_os = "macos");
         let wide = window.viewport_size().width > px(1180.);
         let menu = self.menu(!wide, window, cx);
-        let install = self.install_button(!wide, cx);
+        let install = self.install_button(!wide);
 
         let nav = div()
             .flex()
@@ -724,16 +747,9 @@ impl Render for TitleBar {
                                             .when(title_hidden, |d| d.hidden())
                                             .child(match &self.cloud_mark {
                                                 Some(mark) => mark.clone().into_any_element(),
-                                                None => svg()
-                                                    .path(icon("hydra-logo"))
-                                                    .flex_none()
-                                                    .w(px(cloud_mark::MARK_W))
-                                                    .h(px(cloud_mark::MARK_H))
-                                                    .text_color(
-                                                        apply::text_color(slot::TITLE_BAR_TITLE)
-                                                            .unwrap_or(white(1.0)),
-                                                    )
-                                                    .into_any_element(),
+                                                None => logo(
+                                                    window.viewport_size().width >= px(WORD_FROM),
+                                                ),
                                             }),
                                     )
                                 })
@@ -858,6 +874,15 @@ impl Render for TitleBar {
                     )
                     .map(|input| crate::components::input_viewport::input_viewport(input, &search)),
             )
+            .when(!has_text && !focused && wide, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(theme::SMALL_SIZE))
+                        .text_color(hex(theme::SUBTLE))
+                        .child("Ctrl K"),
+                )
+            })
             .when(has_text, |d| {
                 d.child(
                     div()

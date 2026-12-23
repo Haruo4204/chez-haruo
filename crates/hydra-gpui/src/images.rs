@@ -164,6 +164,19 @@ pub struct ImageCache {
     generation: u64,
 }
 
+/// Where a key's image is read from: a web address or a file.
+pub(crate) fn source_of(key: &str) -> Source {
+    let path = ["wide:", "anim:", "disc:"]
+        .iter()
+        .find_map(|prefix| key.strip_prefix(prefix))
+        .unwrap_or(key);
+    match path.strip_prefix("local:") {
+        Some(path) => std::path::PathBuf::from(path).into(),
+        None if path.starts_with("http") => path.to_string().into(),
+        None => std::path::PathBuf::from(path).into(),
+    }
+}
+
 impl ImageCache {
     pub fn new(loader: Loader, tx: UnboundedSender<Done>) -> Self {
         Self {
@@ -224,16 +237,7 @@ impl ImageCache {
                 });
                 return;
             }
-            let path = key
-                .strip_prefix("wide:")
-                .or_else(|| key.strip_prefix("anim:"))
-                .or_else(|| key.strip_prefix("disc:"))
-                .unwrap_or(&key);
-            let source: Source = match path.strip_prefix("local:") {
-                Some(path) => std::path::PathBuf::from(path).into(),
-                None if path.starts_with("http") => path.to_string().into(),
-                None => std::path::PathBuf::from(path).into(),
-            };
+            let source = source_of(&key);
             let art = media::fetch(http, &source).and_then(|bytes| match recipe {
                 Recipe::Animated { w, h, fill } => animated_art(&bytes, w, h, fill),
                 _ => media::open_bytes(&bytes)

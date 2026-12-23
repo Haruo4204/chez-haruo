@@ -174,6 +174,24 @@ pub(crate) fn movable_folder(key: &str) -> impl FnOnce() -> Option<PathBuf> + Se
     }
 }
 
+/// The installed games' sizes by key, as this page measures them (on a
+/// worker; what was measured this session isn't read again).
+pub(crate) fn installed_sizes() -> impl FnOnce() -> HashMap<String, u64> + Send + 'static {
+    let inputs = inputs(&app::library());
+    let downloads_folder = downloads_folder();
+    move || {
+        let never = AtomicBool::new(false);
+        locate(&inputs, downloads_folder)
+            .into_iter()
+            .filter(|game| game.kind == Kind::Installed)
+            .filter_map(|game| {
+                let size = storage::measure(game.measured.as_deref()?, &never)?;
+                Some((game.key, size.bytes))
+            })
+            .collect()
+    }
+}
+
 /// The folder downloads go to by default, if one was chosen.
 fn downloads_folder() -> Option<PathBuf> {
     app::preferences()

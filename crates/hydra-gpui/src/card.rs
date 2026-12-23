@@ -69,7 +69,8 @@ pub struct CardCtx<'a> {
     /// the bars' easing widths
     pub bars: &'a BarTweens,
     pub sheen: Arc<RenderImage>,
-    pub installed_label: &'a SharedString,
+    /// Not installed, downloading, running: said on the cover.
+    pub sticker: Option<SharedString>,
     pub scale_factor: f32,
     /// `--native-backdrop`: GPUI CE's own backdrop_blur(8px) on every badge.
     pub native_backdrop: bool,
@@ -121,38 +122,6 @@ pub(crate) fn frost_badge(
             // inset 0: the padding box (size_full would be the content box).
             .inset_0(),
         )
-}
-
-/// div.library-game-card__playtime: the frosted badge, or a theme's own look
-/// when it restyles the badge's background or border (the frost and the
-/// painted border give way to it).
-fn playtime_badge(frost: Option<Arc<RenderImage>>, cover: CoverBounds, native: bool) -> Div {
-    use crate::custom_theme::{apply, slot};
-    let s = slot::LIBRARY_CARD_PLAYTIME;
-    if !apply::has_background(s) && !apply::has_border(s) {
-        return apply::surface(frost_badge(frost, cover, native), s, 4.);
-    }
-    div()
-        .relative()
-        .flex_none()
-        .rounded(px(4.))
-        .shadow(vec![
-            BoxShadow::new(px(0.), px(2.), black(0.2)).blur_radius(px(4.)),
-        ])
-        .when(native, |d| d.backdrop_blur(px(8.)))
-        .bg(black(0.4))
-        .map(|d| apply::surface(d, s, 4.))
-        // the native 1px border, outside the layout as the painted one is
-        .when(!apply::has_border(s), |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(white(0.15)),
-            )
-        })
 }
 
 /// What a card's media canvas paints, and again in gray over it for a
@@ -281,6 +250,114 @@ impl MediaPaint {
     }
 }
 
+/// A cover standing still, filling its box: the art as a card frames it.
+pub(crate) fn still(mode: ArtMode, art: Option<&Art>) -> impl IntoElement + use<> {
+    let paint = MediaPaint {
+        mode,
+        image: art.map(|a| a.image.clone()),
+        frame: 0,
+        backdrop: art.and_then(|a| a.backdrop.clone()),
+        placeholder: None,
+    };
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| paint.paint(window, bounds, radii(4.), false),
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Under a cover `w` wide: the title, then the hours and the size. Apart
+/// from the card, so that the hover's growth leaves the words sharp.
+pub(crate) fn caption(info: &CardInfo, w: f32) -> Div {
+    div()
+        .w(px(w))
+        .child(one_line(
+            info.title.clone(),
+            theme::BODY_SIZE,
+            20.0,
+            hex(theme::MUTED),
+        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    one_line(
+                        info.meta.clone(),
+                        theme::SMALL_SIZE,
+                        18.0,
+                        hex(theme::SUBTLE),
+                    )
+                    .flex_1()
+                    .min_w_0(),
+                )
+                .children(store_marks(info)),
+        )
+}
+
+/// A line of text, cut with an ellipsis.
+pub(crate) fn one_line(text: SharedString, size: f32, line: f32, color: gpui::Rgba) -> Div {
+    div()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(px(size))
+        .line_height(px(line))
+        .text_color(color)
+        .child(text)
+}
+
+/// The word over a cover: readable on any art.
+pub(crate) fn sticker_badge(text: SharedString, size: f32, height: f32) -> Div {
+    div()
+        .h(px(height))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(4.))
+        .bg(black(0.8))
+        .whitespace_nowrap()
+        .text_size(px(size))
+        .text_color(white(0.95))
+        .child(text)
+}
+
+/// The stores a game was imported from, small, at the end of its line.
+fn store_marks(info: &CardInfo) -> Vec<gpui::AnyElement> {
+    [
+        (
+            info.steam_badge,
+            "steam",
+            "bi-steam",
+            "library.imported_from_steam",
+        ),
+        (
+            info.epic_badge,
+            "epic",
+            "epic-integration-logo",
+            "library.imported_from_epic",
+        ),
+    ]
+    .into_iter()
+    .filter(|(show, ..)| *show)
+    .map(|(_, store, glyph, tip)| {
+        badge_tip(
+            format!("card-{store}-{}", info.id),
+            tip,
+            div().flex_none().child(
+                svg()
+                    .path(icon(glyph))
+                    .size(px(12.))
+                    .text_color(hex(theme::SUBTLE)),
+            ),
+        )
+        .into_any_element()
+    })
+    .collect()
+}
+
 /// A card at `slot` (left, top, width, height) inside the scroll area, scaled
 /// by `s` (1 -> 1.02 on hover) with the sheen at `sheen_t` (0 -> 1).
 pub fn card(
@@ -295,9 +372,6 @@ pub fn card(
     let (x, y, w, h) = slot;
     let (bx, by, bw, bh) = (x, y, w, h);
     let cover_bounds: CoverBounds = Rc::new(Cell::new(None));
-    let narrow_140 = w <= 140.0;
-    let narrow_200 = w <= 200.0;
-    let narrow_260 = w <= 260.0;
     let native = ctx.native_backdrop;
     let mode = art.mode;
     let frost = if mode == ArtMode::Cover {
@@ -455,149 +529,14 @@ pub fn card(
                 ),
         ));
     }
-    if info.show_playtime {
-        let playtime_fg = crate::custom_theme::apply::text_color(
-            crate::custom_theme::slot::LIBRARY_CARD_PLAYTIME,
-        )
-        .unwrap_or(white(0.8));
-        top_left = top_left.child(
-            playtime_badge(frost.clone(), cover_bounds.clone(), native)
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .px(px(9.))
-                .gap(px(4.))
-                .child(
-                    svg()
-                        .path(icon(if info.manual_playtime {
-                            "alert-fill-11"
-                        } else {
-                            "clock-11"
-                        }))
-                        .size(px(11.))
-                        .flex_none()
-                        .text_color(if info.manual_playtime {
-                            hex(theme::WARNING)
-                        } else {
-                            playtime_fg
-                        }),
-                )
-                .child(
-                    div()
-                        .whitespace_nowrap()
-                        .text_size(px(theme::SMALL_SIZE))
-                        .line_height(px(12.))
-                        .text_color(playtime_fg)
-                        .map(|d| {
-                            crate::custom_theme::apply::text(
-                                d,
-                                crate::custom_theme::slot::LIBRARY_CARD_PLAYTIME,
-                            )
-                        })
-                        .child(if narrow_200 {
-                            info.playtime_short.clone()
-                        } else {
-                            info.playtime_long.clone()
-                        }),
-                ),
-        );
-    }
-
-    // ---- __top-right: imports, platform, installed (a column at <= 260px)
-    let mut right_items: Vec<gpui::AnyElement> = Vec::new();
-    if info.steam_badge || info.epic_badge {
-        let mut imports = div().flex().items_center().gap(px(4.));
-        if info.steam_badge {
-            imports = imports.child(badge_tip(
-                format!("card-steam-{}", info.id),
-                "library.imported_from_steam",
-                frost_badge(frost.clone(), cover_bounds.clone(), native)
-                    .size(px(24.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        svg()
-                            .path(icon("bi-steam"))
-                            .size(px(12.))
-                            .text_color(white(0.8)),
-                    ),
-            ));
-        }
-        if info.epic_badge {
-            imports = imports.child(badge_tip(
-                format!("card-epic-{}", info.id),
-                "library.imported_from_epic",
-                frost_badge(frost.clone(), cover_bounds.clone(), native)
-                    .size(px(24.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        svg()
-                            .path(icon("epic-integration-logo"))
-                            .size(px(13.))
-                            .text_color(white(0.8)),
-                    ),
-            ));
-        }
-        right_items.push(imports.into_any_element());
-    }
-    if info.ready {
-        // the installed badge's `title` (installed_tooltip)
-        right_items.push(
-            installed_title(
-                &info.id,
-                frost_badge(frost.clone(), cover_bounds.clone(), native)
-                    .flex()
-                    .items_center()
-                    .h(px(24.))
-                    .px(px(6.))
-                    .gap(px(4.))
-                    .child(
-                        svg()
-                            .path(icon("check-circle-fill-11"))
-                            .size(px(11.))
-                            .flex_none()
-                            .text_color(hex(0xffffff)),
-                    )
-                    .when(!narrow_140, |d| {
-                        d.child(
-                            div()
-                                .whitespace_nowrap()
-                                .text_size(px(theme::SMALL_SIZE))
-                                .line_height(px(12.))
-                                .text_color(white(0.8))
-                                .child(ctx.installed_label.clone()),
-                        )
-                    }),
-            )
-            .into_any_element(),
-        );
-    }
-    let top_right = if narrow_260 {
-        // column-reverse, aligned to the end
-        right_items.reverse();
+    // ---- a word at the top right, only when something is unusual
+    let sticker = ctx.sticker.clone().map(|text| {
         div()
             .absolute()
             .right(px(8.))
             .top(px(8.))
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap(px(4.))
-            .children(right_items)
-    } else {
-        div()
-            .absolute()
-            .right(px(8.))
-            .top(px(8.))
-            .h(px(24.))
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .children(right_items)
-    };
+            .child(sticker_badge(text, theme::SMALL_SIZE, 24.0))
+    });
 
     // ---- achievement progress: an 18px header, 8px gap, a 4px bar
     let achievements = info.has_achievements().then(|| {
@@ -732,7 +671,7 @@ pub fn card(
         .children(no_art_icon)
         .child(sheen)
         .child(top_left)
-        .child(top_right)
+        .children(sticker)
         .children(achievements)
 }
 
@@ -757,16 +696,7 @@ pub(crate) fn is_inert() -> bool {
     INERT.with(Cell::get)
 }
 
-/// The badge names itself in a tooltip above it: the installed badge with
-/// its tooltip (library.installed_tooltip).
-pub(crate) fn installed_title(id: &str, badge: gpui::Div) -> gpui::Stateful<gpui::Div> {
-    badge_tip(
-        format!("installed-{id}"),
-        "library.installed_tooltip",
-        badge,
-    )
-}
-
+/// The badge names itself in a tooltip above it.
 pub(crate) fn badge_tip(owner: String, key: &str, badge: gpui::Div) -> gpui::Stateful<gpui::Div> {
     let badge = badge.id(SharedString::from(owner.clone()));
     if is_inert() {

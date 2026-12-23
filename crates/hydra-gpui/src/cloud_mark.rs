@@ -22,11 +22,12 @@ use image::RgbaImage;
 use crate::assets::icon;
 use crate::theme::white;
 
-/// The mark's box in the title bar (hydra-logo.svg is 55x49 units).
-pub const MARK_W: f32 = 24.0;
-pub const MARK_H: f32 = MARK_W * 49.0 / 55.0;
+/// The mark's box in the title bar (hydra-logo.svg is 56x52 units).
+/// Two pixels to each of the logo's cells, so it stays crisp.
+pub const MARK_W: f32 = 28.0;
+pub const MARK_H: f32 = 26.0;
 const LOGO: &[u8] = include_bytes!("../assets/icons/hydra-logo.svg");
-const LOGO_W: f32 = 55.0;
+const LOGO_W: f32 = 56.0;
 /// The glow's blur radius is 12% of the mark's width; its sigma is half that.
 const GLOW_SIGMA: f32 = MARK_W * 0.12 / 2.0;
 /// Room for the glow on every side of the mark (3 sigma, rounded up).

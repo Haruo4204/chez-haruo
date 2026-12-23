@@ -8,13 +8,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Entity, FontWeight, Global, InteractiveElement,
+    AnyElement, App, AppContext, Bounds, Context, Entity, Focusable, FontWeight, Global, InteractiveElement,
     IntoElement, MotionDurationExt, MouseButton, ParentElement, Pixels, Render, RenderImage,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, div,
     millis, prelude::*, px, svg,
 };
-use gpui_elements::editable_text::EditableTextState;
+use gpui_elements::editable_text::{EditableTextState, actions::SelectAll};
 use hydra_core::installers::Installer;
+use hydra_core::library::Presentation;
 use hydra_media::images::{self as media, Op};
 use serde_json::{Value, json};
 
@@ -33,6 +34,8 @@ gpui::actions!(
         SearchDown,
         /// Escape: the dropdown closes, the field lets go.
         SearchEscape,
+        /// Ctrl+K or Ctrl+F anywhere: the field.
+        FocusSearch,
     ]
 );
 
@@ -43,6 +46,8 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
         gpui::KeyBinding::new("up", SearchUp, context),
         gpui::KeyBinding::new("down", SearchDown, context),
         gpui::KeyBinding::new("escape", SearchEscape, context),
+        gpui::KeyBinding::new("ctrl-k", FocusSearch, None),
+        gpui::KeyBinding::new("ctrl-f", FocusSearch, None),
     ]
 }
 
@@ -51,7 +56,7 @@ const MAX_HISTORY_ENTRIES: usize = 15;
 const MAX_QUERY_LENGTH: usize = 255;
 /// Shorter texts show the recent searches instead of results.
 const MIN_QUERY_LENGTH: usize = 2;
-const LIBRARY_LIMIT: usize = 3;
+const LIBRARY_LIMIT: usize = 5;
 const INSTALLERS_LIMIT: usize = 3;
 const STEAM_LIMIT: usize = 5;
 const SOURCES_LIMIT: usize = 4;
@@ -195,6 +200,24 @@ pub fn install(cx: &mut App) {
         apply_task: None,
     });
     cx.set_global(SearchGlobal(entity));
+    cx.on_action(|_: &FocusSearch, cx| {
+        // the window is busy with the key: after it
+        cx.defer(|cx| {
+            let field = with(cx, |s, _| s.field.clone()).flatten();
+            let (Some(field), Some(window)) =
+                (field.and_then(|f| f.upgrade()), crate::shell::main_window(cx))
+            else {
+                return;
+            };
+            let _ = window.update(cx, |_, window, cx| {
+                field.read(cx).focus_handle(cx).focus(window, cx);
+                // what was typed before is replaced, once the field has the keys
+                window.on_next_frame(|window, cx| {
+                    window.dispatch_action(Box::new(SelectAll), cx);
+                });
+            });
+        });
+    });
 }
 
 pub fn entity(cx: &App) -> Option<Entity<Search>> {
@@ -290,6 +313,12 @@ pub fn on_edited(cx: &mut App) {
         }
         s.refresh(typed, cx);
         let on_library = s.route == "library";
+        // offline the dropdown answers and the covers stay; an emptied field
+        // brings back what Enter filtered
+        if !hydra_core::config::ONLINE_SERVICES && !query.is_empty() {
+            s.apply_task = None;
+            return;
+        }
         let delay = if on_library { 180 } else { 250 };
         s.apply_task = Some(cx.spawn(async move |_, cx| {
             cx.background_executor()
@@ -342,8 +371,15 @@ pub fn on_enter(window: &mut Window, cx: &mut App) {
         return;
     };
     match active {
-        Some(row) => activate(&row, window, cx),
+        Some(row) => enter(&row, true, &text, window, cx),
         None if !text.trim().is_empty() => {
+            // the first of the user's own games, marked in the dropdown
+            if !hydra_core::config::ONLINE_SERVICES
+                && let Some(game) = with(cx, |s, _| s.results.library.first().cloned()).flatten()
+            {
+                enter(&Row::Game(game), false, &text, window, cx);
+                return;
+            }
             // nothing of the user's own matches: Enter takes the first result
             let first = with(cx, |s, _| {
                 s.results
@@ -360,6 +396,48 @@ pub fn on_enter(window: &mut Window, cx: &mut App) {
         }
         None => {}
     }
+}
+
+/// Enter on a row: a game that can be played starts, when it was `picked`
+/// with the arrows or its name holds the text; the others open.
+fn enter(row: &Row, picked: bool, text: &str, window: &mut Window, cx: &mut App) {
+    if let Row::Game(game) = row
+        && let Some(group) = owned(game)
+        && can_start(&group, cx)
+        && (picked || holds(&game.title, text))
+    {
+        play(&group, window, cx);
+        return;
+    }
+    activate(row, window, cx);
+}
+
+fn holds(title: &str, text: &str) -> bool {
+    title.to_lowercase().contains(&text.trim().to_lowercase())
+}
+
+/// The library's game behind a result.
+fn owned(item: &Suggestion) -> Option<Presentation> {
+    app::library()
+        .iter()
+        .find(|g| {
+            g.catalogue_shop == item.shop && g.catalogue_object_id == item.object_id
+        })
+        .cloned()
+}
+
+fn can_start(group: &Presentation, cx: &App) -> bool {
+    group.game.is_playable() && !crate::services::games::is_running(group.game.id(), cx)
+}
+
+fn play(group: &Presentation, window: &mut Window, cx: &mut App) {
+    with(cx, |s, cx| {
+        s.close(cx);
+        // done with: the next search starts empty
+        s.set_field_text("", cx);
+    });
+    window.blur(cx);
+    crate::services::games::play(group.game.shop(), group.game.object_id(), cx);
 }
 
 /// A row's click, or Enter on it.
@@ -415,9 +493,6 @@ fn library_suggestions(query: &str, limit: usize) -> Vec<Suggestion> {
     }
     let mut matches = Vec::new();
     for group in app::library().iter() {
-        if matches.len() >= limit {
-            break;
-        }
         let title = group.game.title().to_string();
         let lower = title.to_lowercase();
         let found = lower.contains(&normalized) || {
@@ -431,18 +506,16 @@ fn library_suggestions(query: &str, limit: usize) -> Vec<Suggestion> {
         };
         if found {
             matches.push(Suggestion {
-                icon_url: group
-                    .game
-                    .get("iconUrl")
-                    .and_then(Value::as_str)
-                    .filter(|u| !u.is_empty())
-                    .map(str::to_string),
+                icon_url: crate::data::cover_url(group),
                 title,
                 object_id: group.catalogue_object_id.clone(),
                 shop: group.catalogue_shop.clone(),
             });
         }
     }
+    // the names holding the text before the ones with its letters
+    matches.sort_by_key(|game| !game.title.to_lowercase().contains(&normalized));
+    matches.truncate(limit);
     matches
 }
 
@@ -942,6 +1015,87 @@ impl Search {
             .into_any_element()
     }
 
+    /// One of the user's own games: its cover, its hours and Play.
+    fn library_row(
+        &mut self,
+        i: usize,
+        item: &Suggestion,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const COVER: (f32, f32) = (32., 48.);
+        let picture = item
+            .icon_url
+            .as_deref()
+            .and_then(|url| self.icon(url, COVER.0, cx));
+        let group = owned(item);
+        let startable = group.clone().filter(|g| can_start(g, cx));
+        let hours = group
+            .as_ref()
+            .map(|g| g.game.displayed_play_time())
+            .filter(|ms| *ms >= 60_000.0)
+            .map_or_else(
+                || tr("library.no_hours"),
+                |ms| crate::data::format_play_time(&app::i18n(), ms, false).into(),
+            );
+        row(format!("search-library-{i}").into(), active)
+            .h(px(64.))
+            .on_click(click(Row::Game(item.clone())))
+            .child(
+                div()
+                    .w(px(COVER.0))
+                    .h(px(COVER.1))
+                    .flex_none()
+                    .rounded(px(4.))
+                    .bg(white(0.06))
+                    .overflow_hidden()
+                    .children(picture.map(|p| crate::components::cover::cover_rounded(p, 4.0))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(highlighted(&item.title, &self.results_query))
+                    .child(crate::card::one_line(
+                        hours,
+                        theme::SMALL_SIZE,
+                        18.0,
+                        hex(theme::SUBTLE),
+                    )),
+            )
+            .children(startable.map(|group| {
+                let accent = crate::palette::accent();
+                div()
+                    .id(SharedString::from(format!("search-play-{i}")))
+                    .h(px(30.))
+                    .px(px(14.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .rounded_full()
+                    .bg(if active { accent } else { white(0.1) })
+                    .hover(move |s| s.bg(crate::palette::accent_hover()))
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| {
+                        // not the row's own click under it
+                        cx.stop_propagation();
+                        play(&group, window, cx);
+                    })
+                    .child(
+                        div()
+                            .text_size(px(theme::BUTTON_SIZE))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if active {
+                                crate::palette::on_accent()
+                            } else {
+                                hex(theme::MUTED)
+                            })
+                            .child(tr("library.play")),
+                    )
+            }))
+            .into_any_element()
+    }
+
     fn installer_row(&self, i: usize, installer: &Installer, active: bool) -> AnyElement {
         let file = installer
             .path
@@ -1131,10 +1285,10 @@ impl Render for Search {
                 group_header(&mut children, tr("search.in_library"));
             }
             for (i, item) in library.iter().enumerate() {
-                let active = active == Some(places.len());
+                // without a pick, Enter takes the first
+                let active = active.unwrap_or(0) == places.len();
                 places.push(children.len());
-                let id = format!("search-library-{i}").into();
-                children.push(self.game_row(id, item, ICON_WIDTH, "gamepad-2", active, cx));
+                children.push(self.library_row(i, item, active, cx));
             }
             if !installers.is_empty() {
                 group_header(&mut children, tr("search.your_installers"));

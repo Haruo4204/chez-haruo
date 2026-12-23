@@ -28,6 +28,7 @@ use hydra_media::images::Loader;
 use crate::Args;
 use crate::assets::icon;
 use crate::card::{CardArt, CardCtx, card};
+use crate::components::button::{ButtonTheme, button};
 use crate::components::menu_surface::{self, Lead, Row, Trail};
 use crate::data::{self, ArtMode, CardInfo, PageFilters, Shared, ViewMode};
 use crate::frames;
@@ -39,6 +40,7 @@ use crate::theme::{self, Tween, black, ease, hex, white};
 
 mod custom_order;
 mod drag;
+pub(crate) mod lead;
 mod menu_keys;
 mod order_saves;
 
@@ -50,6 +52,9 @@ const IMAGE_OVERSCAN: i64 = 3;
 /// Decoded covers kept after they scroll out of the overscan, on software
 /// rendering only (48 MB: about 180 covers at 100% scale).
 const RETAINED_COVER_BYTES: usize = 48 << 20;
+
+/// Where the measured sizes are kept.
+const SIZES_KEY: &str = "library-game-sizes";
 
 /// How long a toolbar change waits before the cards follow: past the
 /// menu's check (140ms) and the Show installed only switch (150ms).
@@ -82,6 +87,10 @@ struct Grid {
     card_w: f32,
     card_h: f32,
     row_step: f32,
+    /// Where the covers start in the scrolled content.
+    lead: f32,
+    /// The main page's parts, in place of the covers.
+    home: Option<lead::Home>,
     rows: usize,
     total: f32,
     viewport: f32,
@@ -119,6 +128,7 @@ fn columns_for(view: ViewMode, width: f32) -> usize {
             w if w >= 3000.0 => 14,
             w if w >= 2600.0 => 12,
             w if w >= 2000.0 => 9,
+            w if w >= 1700.0 => 8,
             w if w >= 1300.0 => 7,
             w if w >= 900.0 => 5,
             _ => 3,
@@ -140,9 +150,8 @@ fn cell_for(view: ViewMode, width: f32, columns: usize) -> (f32, f32) {
     (w, h)
 }
 
-/// Scanning for installed games works on Windows and Linux.
-const SCAN_SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
-
+/// Under a cover: the title, and the line with the hours and the size.
+const CAPTION_HEIGHT: f32 = 48.0;
 /// .library-game-card-large: height 300px.
 const LARGE_CARD_HEIGHT: f32 = 300.0;
 const SWITCH_ROW_PADDING_Y: f32 = 6.0;
@@ -203,13 +212,8 @@ pub struct LibraryPage {
     thumb_order: VecDeque<String>,
     variant_failed: HashSet<String>,
     grads: Rc<RefCell<GradientCache>>,
-    installed_label: SharedString,
 
     scroll: SmoothScroll,
-    header_hidden: bool,
-    pad_top: Tween,
-    header: Tween,
-    header_opacity: Tween,
     scroll_shadow: Tween,
 
     hovers: HashMap<SharedString, Hover>,
@@ -239,6 +243,15 @@ pub struct LibraryPage {
     auto: Option<AutoScroll>,
     /// A toolbar or menu transition wants another frame.
     needs_frame: bool,
+    /// The games' sizes by key: the last ones measured, then today's.
+    sizes: HashMap<String, u64>,
+    /// The games they were measured for.
+    sized: Vec<String>,
+    /// What stands above the covers.
+    lead: lead::Lead,
+    /// The address is the main page's.
+    home: bool,
+    _games: Vec<gpui::Subscription>,
     /// The loading skeleton's shimmer clock.
     skeleton_started: Instant,
     /// The cards' bars easing their widths.
@@ -278,7 +291,17 @@ impl LibraryPage {
         })
         .detach();
         let _scale = window.scale_factor();
-        let installed_label = shared.tr("library.installed");
+        let sizes = data::local_storage(&shared.db, SIZES_KEY)
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        // the covers say what runs and what downloads
+        let mut watched = Vec::new();
+        if let Some(games) = crate::services::games::entity(cx) {
+            watched.push(cx.observe(&games, |_, _, cx| cx.notify()));
+        }
+        if let Some(downloads) = crate::services::downloads::state(cx) {
+            watched.push(cx.observe(&downloads, |_, _, cx| cx.notify()));
+        }
         LibraryPage {
             shared,
             auto: args.auto_scroll.then(|| AutoScroll {
@@ -320,12 +343,7 @@ impl LibraryPage {
             thumb_order: VecDeque::new(),
             variant_failed: HashSet::new(),
             grads: Rc::new(RefCell::new(GradientCache::default())),
-            installed_label,
             scroll: SmoothScroll::default(),
-            header_hidden: false,
-            pad_top: Tween::new(16.0, 250.0, ease),
-            header: Tween::new(1.0, 250.0, ease),
-            header_opacity: Tween::new(1.0, 200.0, ease),
             scroll_shadow: Tween::new(0.0, 200.0, ease),
             hovers: HashMap::new(),
             hovered: None,
@@ -345,6 +363,11 @@ impl LibraryPage {
             last_grid: None,
             covers_logged: false,
             needs_frame: false,
+            sizes,
+            sized: Vec::new(),
+            lead: Default::default(),
+            home: true,
+            _games: watched,
             skeleton_started: Instant::now(),
             bars: Default::default(),
         }
@@ -352,6 +375,7 @@ impl LibraryPage {
 
     pub fn set_library(&mut self, groups: Vec<Presentation>, _len: usize, cx: &mut Context<Self>) {
         self.groups = groups.into_iter().map(Rc::new).collect();
+        self.lead.read(&self.groups);
         self.loading = false;
         self.info_cache.clear();
         self.cards_dirty = true;
@@ -359,7 +383,43 @@ impl LibraryPage {
         // it), read after this load
         self.hidden_after = crate::shell::library_load_shown();
         self.load_hidden(cx);
+        self.measure(cx);
         cx.notify();
+    }
+
+    /// Measures the games' files, once for the same installed games.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        let mut installed: Vec<String> = self
+            .groups
+            .iter()
+            .flat_map(|g| &g.members)
+            .filter_map(|m| Some(format!("{}|{}", m.identity_key(), m.executable_path()?)))
+            .collect();
+        installed.sort();
+        if installed == self.sized {
+            return;
+        }
+        self.sized = installed.clone();
+        let page = cx.entity().downgrade();
+        crate::ui_thread::spawn(
+            "library-sizes",
+            crate::pages::storage::installed_sizes(),
+            move |sizes, cx| {
+                let _ = page.update(cx, |page, cx| {
+                    // the games changed meanwhile: a newer measure runs
+                    if page.sized != installed || page.sizes == sizes {
+                        return;
+                    }
+                    if let Ok(text) = serde_json::to_string(&sizes) {
+                        crate::app::storage_set(SIZES_KEY, &text);
+                    }
+                    page.sizes = sizes;
+                    page.info_cache.clear();
+                    page.cards_dirty = true;
+                    cx.notify();
+                });
+            },
+        );
     }
 
     /// The hidden games (signed in only).
@@ -627,6 +687,7 @@ impl LibraryPage {
             self.info_cache.clear();
             self.info_inputs = inputs;
         }
+        let sizes = &self.sizes;
         let cache = &mut self.info_cache;
         self.infos = self
             .shown
@@ -638,7 +699,13 @@ impl LibraryPage {
                         g.game.id(),
                         g.game.identity_key()
                     )))
-                    .or_insert_with(|| data::card_info(g, &live_prefs, &i18n))
+                    .or_insert_with(|| {
+                        let size = g
+                            .members
+                            .iter()
+                            .find_map(|m| sizes.get(&m.identity_key()).copied());
+                        data::card_info(g, size, &live_prefs, &i18n)
+                    })
                     .clone()
             })
             .collect();
@@ -655,33 +722,26 @@ impl LibraryPage {
         self.hovered = None;
         if reset_scroll {
             self.scroll.set(0.0);
-            self.set_header_hidden(false, started);
-        }
-        if self.shown.is_empty() && self.header_hidden {
-            self.set_header_hidden(false, started);
         }
     }
 
-    fn grid(&self, window: &Window, now: Instant) -> Grid {
+    fn grid(&self, window: &Window) -> Grid {
         let page = self.page_bounds.get().map(|b| b.size).unwrap_or_else(|| {
             let v = window.viewport_size();
             gpui::size(v.width, v.height - px(shell::TITLE_BAR_HEIGHT))
         });
         let (pw, ph) = (f32::from(page.width), f32::from(page.height));
         let section = pw - 9.0;
-        let pad_top = self.pad_top.value(now);
-        let header_h = 40.0 * self.header.value(now);
-        let margin = -24.0 * (1.0 - self.header.value(now));
         let scroll_x = 20.0;
-        let scroll_y = pad_top + header_h + 24.0 + margin - 4.0;
-        // the toolbar, the empty state and the games scroll keep the
+        let scroll_y = 0.0;
+        // the empty state and the games scroll keep the
         // container's 9px gutter (`.container__content`'s scrollbar-gutter:
         // stable): the scroll is the section's content width (`width: 100%`)
         // moved 4px left by its -4px margin. Its scrollbar is drawn in the
         // page's 9px gutter, against the window's edge.
         let inner_w = section - 24.0;
         let scroll_w = inner_w;
-        let scroll_h = ph - scroll_y + 4.0;
+        let scroll_h = ph;
         let viewport = scroll_h;
         let count = self.shown.len();
         let view = self.filters.view;
@@ -690,15 +750,29 @@ impl LibraryPage {
         let content_w = scroll_w - 8.0 - 9.0;
         let columns = columns_for(view, content_w);
         let (card_w, card_h) = cell_for(view, content_w, columns);
-        let row_step = card_h + GAP;
-        let rows = count.div_ceil(columns);
-        let total = rows as f32 * row_step + 8.0;
+        // the large card has its title and hours on it
+        let caption = if view == ViewMode::Large {
+            0.0
+        } else {
+            CAPTION_HEIGHT
+        };
+        let row_step = card_h + caption + GAP;
+        let home = self.home_places(content_w - GAP, viewport);
+        let lead = home.map_or(lead::ALL_TOP, |home| home.end);
+        let rows = if home.is_some() {
+            0
+        } else {
+            count.div_ceil(columns)
+        };
+        let total = lead + rows as f32 * row_step + 8.0;
         let overflows = total > viewport;
         Grid {
             columns,
             card_w,
             card_h,
             row_step,
+            lead,
+            home,
             rows,
             total,
             viewport,
@@ -720,13 +794,13 @@ impl LibraryPage {
         if lx < 0.0 || ly < 0.0 || ly > grid.scroll_h || lx > grid.scroll_w {
             return None;
         }
-        let ly = ly - 4.0 + offset;
+        let ly = ly - 4.0 + offset - grid.lead;
         let col = (lx / (grid.card_w + GAP)).floor();
         let row = (ly / grid.row_step).floor();
-        if col < 0.0 || row < 0.0 || col as usize >= grid.columns {
+        if col < 0.0 || row < 0.0 || col as usize >= grid.columns || row as usize >= grid.rows {
             return None;
         }
-        if lx - col * (grid.card_w + GAP) > grid.card_w || ly - row * grid.row_step > grid.card_h {
+        if lx - col * (grid.card_w + GAP) > grid.card_w || ly - row * grid.row_step > grid.row_step - GAP {
             return None;
         }
         let index = row as usize * grid.columns + col as usize;
@@ -769,42 +843,15 @@ impl LibraryPage {
         self.wheel_at = Some(now);
         // a scroll closes the open menu (the focus goes back to the trigger)
         self.close_menu(true, window, cx);
-        let down = match event.delta {
-            gpui::ScrollDelta::Lines(l) => l.y < 0.0,
-            gpui::ScrollDelta::Pixels(p) => f32::from(p.y) < 0.0,
-        };
-        let has_games = !self.shown.is_empty();
-        // The first wheel down hides the toolbar, the first wheel up brings
-        // it back; neither scrolls.
-        if has_games && down && !self.header_hidden {
-            self.set_header_hidden(true, now);
-        } else if has_games && !down && self.header_hidden {
-            self.set_header_hidden(false, now);
-        } else {
-            let grid = self.grid(window, now);
-            self.scroll.wheel(event, grid.max_scroll, now);
-        }
+        let grid = self.grid(window);
+        self.scroll.wheel(event, grid.max_scroll, now);
         cx.notify();
         cx.stop_propagation();
     }
 
-    fn set_header_hidden(&mut self, hidden: bool, now: Instant) {
-        self.header_hidden = hidden;
-        self.pad_top.set(if hidden { 8.0 } else { 16.0 }, now);
-        self.header.set(if hidden { 0.0 } else { 1.0 }, now);
-        self.header_opacity.set(if hidden { 0.0 } else { 1.0 }, now);
-    }
-
-    fn header_follow_offset(&mut self, now: Instant) {
-        let hide = self.scroll.offset(now) > 0.0 && !self.shown.is_empty();
-        if hide != self.header_hidden {
-            self.set_header_hidden(hide, now);
-        }
-    }
-
     /// Decode the art of the rows on screen (plus overscan) and evict the rest.
     fn load_visible(&mut self, grid: &Grid, offset: f32, scale: f32) -> (usize, usize) {
-        let first_row = ((offset - 4.0) / grid.row_step).floor() as i64;
+        let first_row = ((offset - 4.0 - grid.lead) / grid.row_step).floor() as i64;
         let visible_rows = (grid.viewport / grid.row_step).ceil() as i64 + 1;
         let lo = (first_row - IMAGE_OVERSCAN).max(0) as usize;
         let hi = ((first_row + visible_rows + IMAGE_OVERSCAN).max(0) as usize).min(grid.rows);
@@ -832,8 +879,9 @@ impl LibraryPage {
         {
             indices.push(dragged);
         }
-        let mut wanted = HashSet::new();
-        let mut jobs = Vec::new();
+        // the row above the covers first
+        let mut jobs = self.lead_jobs(grid, scale);
+        let mut wanted: HashSet<String> = jobs.iter().map(|(key, ..)| key.clone()).collect();
         {
             for index in indices {
                 let Some(group) = self.shown.get(index).cloned() else {
@@ -915,11 +963,26 @@ impl LibraryPage {
 
     /// The plan, after walking past broken copies and originals.
     fn plan(&mut self, group: &Presentation, card_px: f32) -> data::Plan {
-        let large = self.filters.view == ViewMode::Large;
+        self.plan_as(group, card_px, self.filters.view == ViewMode::Large, "")
+    }
+
+    /// `plan` for a wide (`large`) or an upright picture kept in the image
+    /// cache under `prefix` and its address.
+    fn plan_as(
+        &mut self,
+        group: &Presentation,
+        card_px: f32,
+        large: bool,
+        prefix: &str,
+    ) -> data::Plan {
         let mut level = 0;
         loop {
             let plan = data::plan_for(group, card_px, level, &self.variant_failed, large);
-            if plan.load_url.is_empty() || !self.covers.is_failed(&plan.load_url) {
+            if plan.load_url.is_empty()
+                || !self
+                    .covers
+                    .is_failed(&format!("{prefix}{}", plan.load_url))
+            {
                 return plan;
             }
             match data::has_variants(group, level, large)
@@ -992,11 +1055,7 @@ impl LibraryPage {
                 eprintln!("{}", frames::summary("auto-scroll", begin, end));
                 break;
             }
-            if self.header_hidden || self.shown.is_empty() {
-                self.scroll.towards(100.0, grid.max_scroll, now);
-            } else {
-                self.set_header_hidden(true, now);
-            }
+            self.scroll.towards(100.0, grid.max_scroll, now);
             auto.notches += 1;
         }
         self.auto = Some(auto);
@@ -1007,7 +1066,6 @@ impl LibraryPage {
     fn toolbar(
         &mut self,
         now: Instant,
-        width: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let tr = |k: &str| self.shared.tr(k);
@@ -1148,128 +1206,45 @@ impl LibraryPage {
             cx,
         ));
 
-        // button.library__action (scan, add)
-        let action_slot = crate::custom_theme::slot::LIBRARY_ACTION;
-        let add = div()
-            .id("add-game")
-            .map(crate::components::focus::keyboard_button)
-            .size(px(40.))
-            .rounded_full()
-            .bg(white(0.08))
-            .map(|d| crate::custom_theme::apply::surface(d, action_slot, 20.))
-            .transitions(move |t| {
-                crate::custom_theme::apply::eased(t.bg(millis(200).with_easing(ease)), action_slot)
-            })
-            .hover(move |s| crate::custom_theme::apply::hover(s.bg(white(0.14)), action_slot))
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(|_, _, cx| crate::library_modals::open_add(cx))
-            .child(svg().path(icon("plus")).size(px(16.)).text_color(
-                crate::custom_theme::apply::icon_color(action_slot).unwrap_or(hex(theme::MUTED)),
-            ));
-        let add = crate::components::tooltip::attach(
-            add,
-            "add-game",
-            tr("sidebar.add_custom_game_tooltip"),
-            crate::components::tooltip::Place::Bottom,
-        );
-        let scan_fg =
-            crate::custom_theme::apply::text_color(action_slot).unwrap_or(hex(theme::MUTED));
+        // a scan running says so
         let scanning =
             crate::services::local_games::scanning() || crate::library_modals::is_scanning(cx);
-        if scanning {
+        let scan = scanning.then(|| {
             self.needs_frame = true;
-        }
-        let turn = if scanning {
-            (crate::app::now_ms() % 2000) as f32 / 2000.0 * std::f32::consts::TAU
-        } else {
-            0.0
-        };
-        let scan = div()
-            .id("scan")
-            .map(crate::components::focus::keyboard_button)
-            .h(px(40.))
-            .px(px(17.))
-            .rounded_full()
-            .bg(white(0.08))
-            .map(|d| crate::custom_theme::apply::surface(d, action_slot, 20.))
-            .transitions(move |t| {
-                crate::custom_theme::apply::eased(t.bg(millis(200).with_easing(ease)), action_slot)
-            })
-            .hover(move |s| crate::custom_theme::apply::hover(s.bg(white(0.14)), action_slot))
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .on_click(|_, _, cx| crate::services::local_games::scan(true, cx))
-            .child(
-                svg()
-                    .path(icon("sync"))
-                    .size(px(16.))
-                    .text_color(scan_fg)
-                    .with_transformation(Transformation::rotate(radians(turn))),
-            )
-            .child(
-                div()
-                    .text_size(px(theme::BUTTON_SIZE))
-                    .text_color(scan_fg)
-                    .map(|d| crate::custom_theme::apply::text(d, action_slot))
-                    .whitespace_nowrap()
-                    .child(tr("header.scan_games")),
-            );
-
-        // where scanning works (Windows, Linux), Scan games is the main action
-        // and Add game an icon; elsewhere Add game is the primary button
-        let actions: Vec<gpui::AnyElement> = if SCAN_SUPPORTED {
-            vec![add.into_any_element(), scan.into_any_element()]
-        } else {
-            let fg = crate::custom_theme::apply::text_color(action_slot)
-                .unwrap_or(crate::palette::on_accent());
-            vec![
-                div()
-                    .id("add-game")
-                    .map(crate::components::focus::keyboard_button)
-                    .h(px(40.))
-                    .px(px(17.))
-                    .rounded(px(8.))
-                    .bg(hex(theme::MUTED))
-                    .map(|d| crate::custom_theme::apply::surface(d, action_slot, 8.))
-                    .transitions(move |t| {
-                        crate::custom_theme::apply::eased(
-                            t.bg(millis(200).with_easing(ease)),
-                            action_slot,
-                        )
-                    })
-                    .hover(move |s| {
-                        crate::custom_theme::apply::hover(s.bg(hex(0xdadbe1)), action_slot)
-                    })
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .on_click(|_, _, cx| crate::library_modals::open_add(cx))
-                    .child(svg().path(icon("plus")).size(px(16.)).text_color(fg))
-                    .child(
-                        div()
-                            .text_size(px(theme::BUTTON_SIZE))
-                            .text_color(fg)
-                            .map(|d| crate::custom_theme::apply::text(d, action_slot))
-                            .whitespace_nowrap()
-                            .child(tr("header.add_game")),
-                    )
-                    .into_any_element(),
-            ]
-        };
+            let turn = (crate::app::now_ms() % 2000) as f32 / 2000.0 * std::f32::consts::TAU;
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .pr(px(8.))
+                .child(
+                    svg()
+                        .path(icon("sync"))
+                        .size(px(14.))
+                        .text_color(hex(theme::SUBTLE))
+                        .with_transformation(Transformation::rotate(radians(turn))),
+                )
+                .child(
+                    div()
+                        .text_size(px(theme::HINT_SIZE))
+                        .text_color(hex(theme::SUBTLE))
+                        .whitespace_nowrap()
+                        .child(tr("library.scanning")),
+                )
+        });
         // the category switch, Filters and Sort show with games or when signed in
         let show_controls = !self.groups.is_empty() || crate::app::session(cx).read(cx).signed_in;
-        let played: f64 = self
-            .shown
-            .iter()
-            .flat_map(|group| &group.members)
-            .map(|game| game.displayed_play_time())
-            .sum();
+        // how many the filters leave
+        let narrowed = (self.filters_active() || !self.filters.query.trim().is_empty()).then(|| {
+            div()
+                .text_size(px(theme::BODY_SIZE))
+                .text_color(hex(theme::SUBTLE))
+                .whitespace_nowrap()
+                .child(crate::app::tr_with(
+                    "library.games_shown",
+                    &[("count", self.shown.len().to_string().into())],
+                ))
+        });
         // div.library__toolbar
         div()
             .w_full()
@@ -1292,29 +1267,9 @@ impl LibraryPage {
                     .min_w_0()
                     .overflow_hidden()
                     .gap(px(8.))
+                    .child(self.tabs())
                     .when(show_controls, |d| d.child(filters_trigger))
-                    // the hours of the games shown
-                    .when(played > 0.0 && width > 900.0, |d| {
-                        d.child(
-                            div()
-                                .pl(px(8.))
-                                .text_size(px(theme::BODY_SIZE))
-                                .text_color(hex(theme::BODY))
-                                .whitespace_nowrap()
-                                .child(crate::app::tr_with(
-                                    "library.total_played",
-                                    &[(
-                                        "time",
-                                        crate::data::format_play_time(
-                                            &crate::app::i18n(),
-                                            played,
-                                            false,
-                                        )
-                                        .into(),
-                                    )],
-                                )),
-                        )
-                    }),
+                    .children(narrowed),
             )
             .child(
                 div()
@@ -1322,8 +1277,8 @@ impl LibraryPage {
                     .items_center()
                     .flex_none()
                     .gap(px(8.))
-                    .when(show_controls, |d| d.child(sort_trigger))
-                    .children(actions),
+                    .children(scan)
+                    .when(show_controls, |d| d.child(sort_trigger)),
             )
     }
 
@@ -1538,18 +1493,14 @@ impl Render for LibraryPage {
         }
         let scale = window.scale_factor();
         self.covers.drop_evicted(window);
-        let grid = self.grid(window, now);
+        let grid = self.grid(window);
         self.scroll.clamp(grid.max_scroll);
         self.drive_auto_scroll(&grid, now, window);
         // the drag's autoscroll and the motion after a drop
         let reordering = self.custom_sort() && self.drive_reorder(&grid, now, window);
         let offset = self.scroll.offset(now);
         frames::FRAMES.with(|f| f.borrow_mut().offset = offset);
-        let mut animating = self.scroll.animating(now)
-            || self.pad_top.running(now)
-            || self.header.running(now)
-            || self.header_opacity.running(now)
-            || reordering;
+        let mut animating = self.scroll.animating(now) || reordering;
 
         // Hover follows the pointer through scrolling too (not while a card
         // is dragged: a drag shows no hover). On software rendering it waits
@@ -1597,7 +1548,7 @@ impl Render for LibraryPage {
         }
 
         // ---- the cards on screen
-        let first_row = ((offset - 4.0) / grid.row_step).floor() as i64 - ELEMENT_OVERSCAN;
+        let first_row = ((offset - 4.0 - grid.lead) / grid.row_step).floor() as i64 - ELEMENT_OVERSCAN;
         let rows_shown = (grid.viewport / grid.row_step).ceil() as i64 + 1 + 2 * ELEMENT_OVERSCAN;
         let lo = first_row.max(0) as usize;
         let hi = ((first_row + rows_shown).max(0) as usize).min(grid.rows);
@@ -1681,38 +1632,34 @@ impl Render for LibraryPage {
             shell::animating();
         }
 
-        // ---- the toolbar (collapses on the first wheel down)
-        let header_t = self.header.value(now);
-        let opacity = self.header_opacity.value(now);
-        let toolbar = self.toolbar(now, grid.inner_w, cx);
-        let header = (opacity > 0.001).then(|| {
-            // div.library__page-header
-            let d = div()
-                .absolute()
-                .left(px(24.))
-                .top(px(self.pad_top.value(now)))
-                .w(px(grid.inner_w + 24.0 - 48.0))
-                .h(px(40.0 * header_t))
-                .overflow_hidden()
-                .map(|d| {
-                    crate::custom_theme::apply::surface(
-                        d,
-                        crate::custom_theme::slot::LIBRARY_HEADER,
-                        0.,
-                    )
-                })
-                .child(toolbar);
-            // Element opacity costs an offscreen pass in GPUI CE: only while it fades.
-            if opacity < 0.999 {
-                d.opacity(opacity).into_any_element()
-            } else {
-                d.into_any_element()
+        // ---- above the covers, scrolling with them
+        let lead_w = Self::lead_width(&grid);
+        let mut lead: Vec<gpui::AnyElement> = Vec::new();
+        let at = |y: f32| div().absolute().left(px(4.)).top(px(y - offset));
+        if let Some(home) = &grid.home {
+            for (y, part) in self.home_parts(home, scale, cx) {
+                lead.push(at(y).child(part).into_any_element());
             }
-        });
+        } else if offset < grid.lead {
+            let toolbar = self.toolbar(now, cx);
+            lead.push(
+                at(lead::TABS_TOP)
+                    .w(px(lead_w))
+                    .map(|d| {
+                        crate::custom_theme::apply::surface(
+                            d,
+                            crate::custom_theme::slot::LIBRARY_HEADER,
+                            0.,
+                        )
+                    })
+                    .child(toolbar)
+                    .into_any_element(),
+            );
+        }
 
         // ---- the scroll shadow
         self.scroll_shadow.set(
-            if offset > 0.0 && self.header_hidden {
+            if offset > 0.0 {
                 1.0
             } else {
                 0.0
@@ -1795,7 +1742,7 @@ impl Render for LibraryPage {
         let loading = self.loading
             || (crate::services::library_sync::is_syncing() && self.groups.is_empty())
             || std::env::var_os("HYDRA_DEV_LIBRARY_LOADING").is_some();
-        let skeleton = loading.then(|| {
+        let skeleton = (loading && !self.home).then(|| {
             window.request_animation_frame();
             shell::animating();
             let rows = (((grid.viewport + 40.0) / grid.row_step).ceil() as usize).max(2);
@@ -1811,7 +1758,7 @@ impl Render for LibraryPage {
                     div()
                         .absolute()
                         .left(px(4.0 + col as f32 * (grid.card_w + GAP)))
-                        .top(px(4.0 + row as f32 * grid.row_step - offset))
+                        .top(px(grid.lead + 4.0 + row as f32 * grid.row_step - offset))
                         .child(crate::components::skeleton::skeleton(
                             Some(grid.card_w),
                             grid.card_h,
@@ -1824,7 +1771,7 @@ impl Render for LibraryPage {
                 .collect::<Vec<_>>()
         });
         let kind = self.empty_state();
-        let empty = (!kind.is_empty()).then(|| {
+        let empty = (!kind.is_empty() && grid.home.is_none()).then(|| {
             let (glyph, title, description) = match kind {
                 "no-games" => (
                     "telescope-24",
@@ -1863,9 +1810,9 @@ impl Render for LibraryPage {
             div()
                 .absolute()
                 .left(px(24.))
-                .top(px(grid.scroll_y + 4.0))
+                .top(px(grid.lead))
                 .w(px(grid.inner_w))
-                .h(px((grid.scroll_h - 24.0) / 2.0))
+                .h(px((grid.scroll_h - grid.lead) * 0.7))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1904,6 +1851,26 @@ impl Render for LibraryPage {
                         .text_color(hex(theme::BODY))
                         .child(description),
                 )
+                .when(kind == "no-games", |d| {
+                    d.child(
+                        div()
+                            .pt(px(16.))
+                            .flex()
+                            .gap(px(12.))
+                            .child(
+                                button("empty-scan", ButtonTheme::Primary)
+                                    .label(self.shared.tr("discover.scan"))
+                                    .on_click(|_, _, cx| {
+                                        crate::services::local_games::scan(true, cx)
+                                    }),
+                            )
+                            .child(
+                                button("empty-add", ButtonTheme::Outline)
+                                    .label(self.shared.tr("discover.install_a_game"))
+                                    .on_click(|_, _, cx| crate::library_modals::open_add(cx)),
+                            ),
+                    )
+                })
                 // the failed hidden list's retry: plain muted text at the 13.33px
                 // control font size
                 .when(kind == "hidden-failed", |d| {
@@ -2009,7 +1976,7 @@ impl Render for LibraryPage {
                 }
                 if let Some((start_y, start_offset)) = this.thumb_drag {
                     if ev.pressed_button == Some(MouseButton::Left) {
-                        let grid = this.grid(window, now);
+                        let grid = this.grid(window);
                         let track = grid.scroll_h;
                         let thumb = (track * grid.viewport / grid.total).max(32.0);
                         if track > thumb {
@@ -2022,9 +1989,8 @@ impl Render for LibraryPage {
                         return;
                     }
                     this.thumb_drag = None;
-                    this.header_follow_offset(now);
                 }
-                let grid = this.grid(window, now);
+                let grid = this.grid(window);
                 let offset = this.scroll.offset(now);
                 let hovered = this.card_at(&grid, offset, ev.position);
                 if hovered != this.hovered {
@@ -2046,7 +2012,7 @@ impl Render for LibraryPage {
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     // the card under the press (no move needed before it)
                     let now = Instant::now();
-                    let grid = this.grid(window, now);
+                    let grid = this.grid(window);
                     let offset = this.scroll.offset(now);
                     let under = this.card_at(&grid, offset, ev.position);
                     if let Some(group) = under.and_then(|i| this.shown.get(i)).cloned() {
@@ -2065,13 +2031,12 @@ impl Render for LibraryPage {
                 cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| {
                     let now = Instant::now();
                     if this.thumb_drag.take().is_some() {
-                        this.header_follow_offset(now);
                         cx.notify();
                         return;
                     }
                     // the card under the release, not `hovered`: on software
                     // rendering hover waits for the scroll to settle
-                    let grid = this.grid(window, now);
+                    let grid = this.grid(window);
                     let offset = this.scroll.offset(now);
                     let under = this.card_at(&grid, offset, ev.position);
                     // the game page of the card's catalogue game
@@ -2103,7 +2068,6 @@ impl Render for LibraryPage {
                 .size_full(),
             )
             .children(drag_listeners)
-            .children(header)
             .children(empty)
             .child(
                 div()
@@ -2124,6 +2088,7 @@ impl Render for LibraryPage {
                     })
                     .when(cursor, |d| d.cursor(CursorStyle::PointingHand))
                     .on_scroll_wheel(cx.listener(Self::on_wheel))
+                    .children(lead)
                     .children(skeleton.into_iter().flatten())
                     .children((!loading).then_some(cards).into_iter().flatten())
                     .children(scroll_shadow),
@@ -2162,7 +2127,15 @@ impl LibraryPage {
     ) -> (gpui::AnyElement, bool) {
         let scale = window.scale_factor();
         let group = self.shown[index].clone();
-        let (w, h) = (slot.2, slot.3);
+        let (left, top, w, h) = slot;
+        // a card with its caption stands in a box of both
+        let captioned = !fx.overlay && self.filters.view != ViewMode::Large;
+        let slot = if captioned {
+            (0.0, 0.0, w, h)
+        } else {
+            slot
+        };
+        let caption = captioned.then(|| crate::card::caption(&self.infos[index], w));
         let card_px = w * scale;
         let sheen_w = (w * scale).round() as u32;
         let sheen_h = (h * 1.72 * scale).round() as u32;
@@ -2195,6 +2168,12 @@ impl LibraryPage {
             plan.thumb_hash.as_deref().and_then(|h| self.placeholder(h))
         } else {
             None
+        };
+        let running = crate::services::games::is_running(group.game.id(), cx);
+        let sticker = if fx.overlay {
+            None
+        } else {
+            self.sticker(&group, running, cx)
         };
         let info = &self.infos[index];
         let (s, sheen_t) = if fx.hover {
@@ -2248,7 +2227,7 @@ impl LibraryPage {
                 &CardCtx {
                     bars: &self.bars,
                     sheen: large_sheen,
-                    installed_label: &self.installed_label,
+                    sticker: sticker.clone(),
                     scale_factor: scale,
                     native_backdrop: self.args.native_backdrop,
                     gray: source,
@@ -2278,7 +2257,7 @@ impl LibraryPage {
                 &CardCtx {
                     bars: &self.bars,
                     sheen,
-                    installed_label: &self.installed_label,
+                    sticker: sticker.clone(),
                     scale_factor: scale,
                     native_backdrop: self.args.native_backdrop,
                     gray: source,
@@ -2286,6 +2265,38 @@ impl LibraryPage {
                 },
             )
         };
+        // Play over the cover under the pointer
+        let play = (fx.hover
+            && self.hovered == Some(index)
+            && !self.dragging()
+            && !running
+            && group.game.is_playable())
+        .then(|| {
+            let bottom = if info.has_achievements() && !large {
+                46.0
+            } else {
+                8.0
+            };
+            let button = lead::play_button(
+                SharedString::from(format!("card-play:{}", info.id)),
+                &group,
+                36.0,
+                true,
+                false,
+            );
+            // at the cover's bottom, over the caption
+            div()
+                .absolute()
+                .left(px(if large { (w - 160.0) / 2.0 } else { 8.0 }))
+                .w(px(if large { 160.0 } else { w - 16.0 }))
+                .top(px(h - bottom - 36.0))
+                // a press here is the button's: the page opens a game on any
+                // release over its cover
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(button)
+        });
+        let element = element.children(play);
         let element = match fx.settle {
             Some(transform) => element.transform(transform),
             None if source > 0.0005 => element.opacity(opacity).opacity_group(),
@@ -2296,14 +2307,58 @@ impl LibraryPage {
         }
         // keyed by game: its focus and state follow it when the order moves
         let id = SharedString::from(format!("library-card:{}", self.shown_keys[index]));
-        (
-            element
-                .id(id)
-                .map(crate::components::focus::keyboard_button)
-                .on_click(open_by_key)
+        let element = element
+            .id(id)
+            .map(crate::components::focus::keyboard_button)
+            .on_click(open_by_key);
+        let element = match caption {
+            Some(caption) => div()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(w))
+                .h(px(h + CAPTION_HEIGHT))
+                .child(element)
+                .child(caption.absolute().left_0().top(px(h + 8.0)))
                 .into_any_element(),
-            missing,
-        )
+            None => element.into_any_element(),
+        };
+        (element, missing)
+    }
+
+    /// The word over a cover, when something is unusual.
+    fn sticker(&self, group: &Presentation, running: bool, cx: &gpui::App) -> Option<SharedString> {
+        if running {
+            return Some(self.shared.tr("library.running_now"));
+        }
+        if group.game.is_playable() {
+            return None;
+        }
+        let live = crate::services::downloads::state(cx).and_then(|state| {
+            let packet = state.read(cx).last_packet.as_ref()?;
+            group
+                .members
+                .iter()
+                .any(|m| m.id() == packet.game_id)
+                .then_some(packet.progress)
+        });
+        if let Some(progress) = live {
+            return Some(
+                format!(
+                    "{} {:.0}%",
+                    self.shared.tr("library.downloading"),
+                    progress * 100.0
+                )
+                .into(),
+            );
+        }
+        let status = group.members.iter().find_map(|m| m.download_status());
+        Some(self.shared.tr(match status {
+            Some("active") => "library.downloading",
+            Some("paused") => "game_details.download_paused",
+            Some("error") => "sources.download_failed",
+            _ => "game_simple.not_installed",
+        }))
     }
 
     fn store_filters(&self) {

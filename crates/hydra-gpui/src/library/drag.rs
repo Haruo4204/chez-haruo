@@ -234,7 +234,7 @@ impl LibraryPage {
         let (row, col) = (index / grid.columns, index % grid.columns);
         (
             4.0 + col as f32 * (grid.card_w + GAP),
-            4.0 + row as f32 * grid.row_step,
+            grid.lead + 4.0 + row as f32 * grid.row_step,
         )
     }
 
@@ -246,7 +246,7 @@ impl LibraryPage {
             return;
         }
         let now = Instant::now();
-        let grid = self.grid(window, now);
+        let grid = self.grid(window);
         let offset = self.scroll.offset(now);
         if let Some(index) = self.card_at(&grid, offset, ev.position) {
             self.press = Some(Press {
@@ -319,7 +319,7 @@ impl LibraryPage {
         if let Some(drag) = self.drag.as_mut() {
             drag.pointer = ev.position;
         }
-        let grid = self.grid(window, Instant::now());
+        let grid = self.grid(window);
         let inside = self
             .scroll_bounds(&grid)
             .is_some_and(|b| b.contains(&ev.position));
@@ -343,7 +343,7 @@ impl LibraryPage {
         else {
             return;
         };
-        let grid = self.grid(window, now);
+        let grid = self.grid(window);
         let offset = self.scroll.offset(now);
         let (sx, sy) = Self::slot_xy(&grid, index);
         let origin = (
@@ -397,14 +397,14 @@ impl LibraryPage {
         let Some(page) = self.page_bounds.get() else {
             return;
         };
-        let grid = self.grid(window, now);
+        let grid = self.grid(window);
         let offset = self.scroll.offset(now);
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
         drag.checked = (offset, grid.scroll_y);
         let x = f32::from(drag.pointer.x - page.origin.x) - grid.scroll_x - 4.0;
-        let y = f32::from(drag.pointer.y - page.origin.y) - grid.scroll_y - 4.0 + offset;
+        let y = f32::from(drag.pointer.y - page.origin.y) - grid.scroll_y - 4.0 + offset - grid.lead;
         if let Some((lx, ly)) = drag.last_move
             && (x - lx).hypot(y - ly) < MOVE_MIN_DISTANCE
         {
@@ -495,7 +495,7 @@ impl LibraryPage {
                 self.page_bounds.get(),
             )
         {
-            let grid = self.grid(window, now);
+            let grid = self.grid(window);
             let offset = self.scroll.offset(now);
             let (sx, sy) = Self::slot_xy(&grid, index);
             let slot = (
@@ -1054,7 +1054,7 @@ impl LibraryPage {
         else {
             return;
         };
-        let grid = self.grid(window, now);
+        let grid = self.grid(window);
         let offset = self.scroll.offset(now);
         // grabbed a little left of and above its middle, held over the
         // target's lower right so the slot shows beside the overlay

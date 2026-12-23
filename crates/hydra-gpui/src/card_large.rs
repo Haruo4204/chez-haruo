@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use crate::assets::icon;
-use crate::card::{CardCtx, badge_tip, frost_badge, installed_title};
+use crate::card::{CardCtx, badge_tip, frost_badge};
 use crate::data::{ArtMode, CardInfo};
 use crate::geom::{contain_fit, cover_fit, image_aspect, radii, scaled};
 use crate::gradients::paint_vertical;
@@ -336,32 +336,8 @@ pub fn card_large(
         }
         right.push(imports.into_any_element());
     }
-    if info.ready {
-        right.push(
-            installed_title(
-                &info.id,
-                badge()
-                    .px(px(13.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        svg()
-                            .path(icon("check-circle-fill-12"))
-                            .size(px(12.))
-                            .text_color(hex(0xffffff)),
-                    )
-                    .child(
-                        div()
-                            .whitespace_nowrap()
-                            .text_size(px(theme::SMALL_SIZE))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(white(0.95))
-                            .child(ctx.installed_label.clone()),
-                    ),
-            )
-            .into_any_element(),
-        );
+    if let Some(text) = ctx.sticker.clone() {
+        right.push(crate::card::sticker_badge(text, theme::SMALL_SIZE, 28.0).into_any_element());
     }
     let top_right = div()
         .absolute()

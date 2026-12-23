@@ -251,11 +251,13 @@ pub fn submit_search(query: String, on_library: bool, cx: &mut gpui::App) {
             let Some(shell) = shell.upgrade() else { return };
             // without the online catalogue, every search is the library's
             if on_library || !hydra_core::config::ONLINE_SERVICES {
+                let empty = query.trim().is_empty();
                 let page = shell.read(cx).page.clone();
                 page.update(cx, |p, cx| p.set_query(query, cx));
-                if !on_library {
+                if !(on_library && empty) {
+                    let all = crate::library::lead::ALL_PATH;
                     shell.update(cx, |s, cx| {
-                        s.on_nav(NavEvent::Navigate("/library".into()), window, cx)
+                        s.on_nav(NavEvent::Navigate(all.into()), window, cx)
                     });
                 }
                 return;
@@ -781,6 +783,8 @@ impl Shell {
         if route != RouteName::Library {
             self.page.update(cx, |p, _| p.release_images(window));
         } else {
+            let home = location.param("view") != Some("all");
+            self.page.update(cx, |p, cx| p.set_home(home, cx));
             // the account's library, unless merged within 60s
             crate::services::library_sync::refresh_library_assets(cx);
         }
