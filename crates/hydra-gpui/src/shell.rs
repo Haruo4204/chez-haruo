@@ -459,6 +459,12 @@ impl Shell {
         ] {
             sub.detach();
         }
+        cx.observe_window_activation(window, |_, window, _| {
+            if window.is_window_active() {
+                crate::services::missing_programs::recheck();
+            }
+        })
+        .detach();
         if crate::autoscroll::Autoscroll::enabled() {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() && this.autoscroll.take().is_some() {

@@ -101,6 +101,23 @@ pub fn unused(folder: &std::path::Path, name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// `name`, or `name (2)`… for a folder in `parent` that is neither there nor
+/// `taken` by another download.
+pub fn unused_folder(
+    parent: &std::path::Path,
+    name: &str,
+    taken: impl Fn(&std::path::Path) -> bool,
+) -> String {
+    let free = |name: &String| {
+        let path = parent.join(name);
+        !path.exists() && !taken(&path)
+    };
+    std::iter::once(name.to_string())
+        .chain((2..).map(|n| format!("{name} ({n})")))
+        .find(free)
+        .unwrap_or_default()
+}
+
 fn basename(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
@@ -112,7 +129,10 @@ fn decode_filename_value(value: &str) -> Option<String> {
     }
     let sanitize = |name: &str| {
         let name = basename(name);
-        if name.chars().all(|c| c == '.' || c.is_whitespace() || (c as u32) < 32) {
+        if name
+            .chars()
+            .all(|c| c == '.' || c.is_whitespace() || (c as u32) < 32)
+        {
             return String::new();
         }
         sanitize_filename(name)
@@ -211,7 +231,9 @@ mod tests {
 
     #[test]
     fn a_name_never_leaves_the_download_folder() {
-        for archive in ["...zip", "..zip", "....zip", " ..zip", ".. .zip", ".zip", "a/...zip"] {
+        for archive in [
+            "...zip", "..zip", "....zip", " ..zip", ".. .zip", ".zip", "a/...zip",
+        ] {
             let name = extracted_name(archive);
             assert!(is_inside(&name), "{archive} gave {name}");
             assert_ne!(name.trim_end_matches(['.', ' ']), "", "{archive}");
@@ -223,7 +245,10 @@ mod tests {
         assert_eq!(sanitize_filename("COM1"), "_COM1");
         assert_eq!(sanitize_filename("company.zip"), "company.zip");
         assert!(!is_inside("../a") && !is_inside("C:\\a") && !is_inside(""));
-        assert_eq!(content_disposition_filename(Some("attachment; filename=\"..\"")), None);
+        assert_eq!(
+            content_disposition_filename(Some("attachment; filename=\"..\"")),
+            None
+        );
     }
 
     #[test]
@@ -235,6 +260,12 @@ mod tests {
         assert_eq!(unused(&folder, "setup.exe"), "setup (3).exe");
         assert_eq!(unused(&folder, "Photos"), "Photos (2)");
         assert_eq!(unused(&folder, "new.zip"), "new.zip");
+        std::fs::create_dir_all(folder.join("Dr. Mario")).unwrap();
+        let queued = folder.join("Prey");
+        let taken = |path: &std::path::Path| path == queued;
+        assert_eq!(unused_folder(&folder, "Dr. Mario", taken), "Dr. Mario (2)");
+        assert_eq!(unused_folder(&folder, "Prey", taken), "Prey (2)");
+        assert_eq!(unused_folder(&folder, "Hades", taken), "Hades");
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

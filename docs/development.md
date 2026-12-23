@@ -21,7 +21,7 @@ parts are Hydra's, unchanged and unused.
 - Rust 1.85+ (edition 2024).
 - CMake on Windows, to build the bundled SDL gamepad backend.
 - FFmpeg 7 or 8 and dav1d, found through `pkg-config`.
-  - Windows: vcpkg `ffmpeg[core,avcodec,avformat,swscale,swresample,network]` +
+  - Windows: vcpkg `ffmpeg[core,avcodec,avformat,avfilter,avdevice,swscale,swresample,dav1d,network]` +
     `dav1d`, and LLVM (for FFmpeg's bindings); `tools/env-windows.ps1` puts
     them on the path.
   - Linux: see "Building on Linux" below.
@@ -62,7 +62,7 @@ executable.
 |---|---|---|
 | 7-Zip (`7z.exe`/`7z.dll`, `7zzs`, `7zz`) and umu-run | `binaries/` | committed. `7z.exe` and `7z.dll` are the official 7-Zip x64 build (26.06), unchanged, so they are files Windows already knows; a rebuilt or modified copy is new to Smart App Control and may be blocked. Replace them only with another official build |
 | The libtorrent bridge | `crates/hydra-torrent/bridge/prebuilt/` | committed; `bridge/prebuilt.ps1 update` rebuilds it |
-| Legendary (Epic) | `legendary/<win32\|linux>/x64/` | `python tools/package/prepare-legendary.py [--platform win32\|linux]` (downloads the pinned release, and on Linux its private Python and glibc, and checks their hashes; `package-windows.ps1` and `package-linux.sh` run it; the Linux bundle needs a Linux host for its symlinks), or point `HYDRA_LEGENDARY_DIR` at one |
+| Legendary (Epic) | `legendary/<win32\|linux>/x64/` | `python tools/package/prepare-legendary.py [--platform win32\|linux]` (downloads the pinned release, and on Linux its private Python and glibc, and checks their hashes; `package-windows.ps1 -WithLegendary` and `package-linux.sh` run it; the Linux bundle needs a Linux host for its symlinks), or point `HYDRA_LEGENDARY_DIR` at one |
 | The Epic prerequisite runner (Linux) | `binaries/epic-prerequisite-runner/x64/` | `tools/package/build-epic-prerequisite-runner.sh` (rustup's `x86_64-pc-windows-gnu` target and mingw) |
 
 Without Legendary the app runs; Epic says what is missing.

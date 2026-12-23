@@ -11,7 +11,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Div, EntityId, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
-    MouseButton, ParentElement, Pixels, Stateful, Styled, WeakFocusHandle, Window,
+    MouseButton, ParentElement, Pixels, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
+    WeakFocusHandle, Window, prelude::FluentBuilder,
 };
 
 use crate::theme::{self, hex};
@@ -55,6 +56,26 @@ pub fn reveal_by(view: Bounds<Pixels>) -> Option<f32> {
         (f32::from(view.top()), f32::from(view.bottom())),
         (f32::from(item.top()), f32::from(item.bottom())),
     )
+}
+
+/// `el` scrolls to what Tab reaches in it.
+pub fn scrolls_to_focus<E: StatefulInteractiveElement>(el: E, handle: &ScrollHandle) -> E {
+    let handle = handle.clone();
+    el.track_scroll(&handle)
+        .on_action(move |_: &RevealFocused, window, _| {
+            if let Some(by) = reveal_by(handle.bounds()) {
+                let mut offset = handle.offset();
+                let most = f32::from(handle.max_offset().y).max(0.0);
+                offset.y = gpui::px((f32::from(offset.y) - by).clamp(-most, 0.0));
+                handle.set_offset(offset);
+                window.refresh();
+            }
+        })
+}
+
+/// `el` stays in sight over a scroller: Tab in it doesn't move what is below.
+pub fn pinned<E: InteractiveElement>(el: E) -> E {
+    el.on_action(|_: &RevealFocused, _, _| {})
 }
 
 fn distance(view: (f32, f32), item: (f32, f32)) -> Option<f32> {
@@ -113,6 +134,8 @@ impl gpui::RenderOnce for Trap {
             .absolute()
             .inset_0()
             .track_focus(&handle)
+            // the page behind stays where it is
+            .map(pinned)
             .child(self.dialog)
     }
 }

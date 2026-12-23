@@ -66,6 +66,8 @@ pub struct LibraryModals {
     scan: Scan,
     icons: HashMap<String, Option<Arc<RenderImage>>>,
     focus: FocusHandle,
+    /// What had the focus before the window took it.
+    opener: crate::components::focus::Opener,
     _sub: gpui::Subscription,
 }
 
@@ -93,6 +95,7 @@ pub fn install(cx: &mut App) {
             },
             icons: HashMap::new(),
             focus: cx.focus_handle(),
+            opener: Default::default(),
             _sub: sub,
         }
     });
@@ -1392,18 +1395,20 @@ impl Render for LibraryModals {
         if self.kind.as_ref().is_some_and(|(_, a)| a.done(now)) {
             self.kind = None;
         }
-        let Some((kind, _)) = self.kind.as_ref().map(|(k, a)| (*k, a.closing)) else {
+        let title_focus = self.custom_title.read(cx).focus_handle(cx);
+        let Some((kind, closing)) = self.kind.as_ref().map(|(k, a)| (*k, a.closing)) else {
+            let own = self.focus.clone();
+            self.opener.give_back(&[&own, &title_focus], window, cx);
             return div().into_any_element();
         };
         if self.kind.as_ref().is_some_and(|(_, a)| a.running(now)) {
             window.request_animation_frame();
         }
-        let field_focused = self
-            .custom_title
-            .read(cx)
-            .focus_handle(cx)
-            .contains_focused(window, cx);
-        if !self.focus.contains_focused(window, cx) && !field_focused {
+        if !closing
+            && !self.focus.contains_focused(window, cx)
+            && !title_focus.contains_focused(window, cx)
+        {
+            self.opener.take(&self.focus, window, cx);
             window.focus(&self.focus, cx);
         }
         let body = match kind {

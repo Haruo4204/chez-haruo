@@ -87,6 +87,7 @@ pub fn outline_button_in(
             d.hover(move |s| apply::hover(s.bg(fill_hover), slot))
                 .active(move |s| apply::active(s, slot))
                 .cursor_pointer()
+                .map(crate::components::focus::keyboard_button)
         })
         .when(!enabled, |d| {
             d.cursor(gpui::CursorStyle::OperationNotAllowed)

@@ -209,10 +209,12 @@ fn position() -> String {
 /// On unless `achievementCustomNotificationsEnabled` is false; never on
 /// macOS.
 pub fn custom_enabled() -> bool {
-    pref_bool(
-        &crate::services::prefs::get(),
-        "achievementCustomNotificationsEnabled",
-    ) != Some(false)
+    // nothing of the app's is drawn over a game: Windows shows these
+    hydra_core::config::ONLINE_SERVICES
+        && pref_bool(
+            &crate::services::prefs::get(),
+            "achievementCustomNotificationsEnabled",
+        ) != Some(false)
         && !cfg!(target_os = "macos")
 }
 

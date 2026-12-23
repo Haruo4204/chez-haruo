@@ -102,9 +102,9 @@ fn with_open<R>(f: impl FnOnce(&mut Open) -> R) -> Option<R> {
     OPEN.with(|o| o.borrow_mut().as_mut().map(f))
 }
 
-/// An executable path.
+/// A program, that is still there.
 fn can_play(group: &Presentation) -> bool {
-    group.game.executable_path().is_some_and(|p| !p.is_empty())
+    super::missing_programs::can_play(&group.game)
 }
 
 /// Remove files' Hydra target: the member with a download folder.

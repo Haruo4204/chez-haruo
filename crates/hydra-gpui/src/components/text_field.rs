@@ -198,7 +198,7 @@ pub fn field(
         // a tab stop (Tab focuses the field; its border turns #dadbe1)
         .when_some(
             crate::components::focus::field_handle(state.entity_id()),
-            |d, handle| d.track_focus(&handle),
+            |d, handle| crate::components::focus::reveals(d.track_focus(&handle)),
         )
         .child(input)
 }

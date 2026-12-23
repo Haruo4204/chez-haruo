@@ -95,6 +95,8 @@ pub(super) struct Lead {
     pub total: f64,
     /// Each cover's colour, by its address (`None`: being read, or unreadable).
     pub colors: HashMap<String, Option<gpui::Rgba>>,
+    /// The `missing_programs` answers `played` was read with.
+    programs: u64,
 }
 
 fn last_played(group: &Presentation) -> Option<i64> {
@@ -105,7 +107,15 @@ fn last_played(group: &Presentation) -> Option<i64> {
 }
 
 impl Lead {
+    /// Reads again when a game's program has gone or come back.
+    pub fn follow_programs(&mut self, groups: &[Rc<Presentation>]) {
+        if self.programs != crate::services::missing_programs::changes() {
+            self.read(groups);
+        }
+    }
+
     pub fn read(&mut self, groups: &[Rc<Presentation>]) {
+        self.programs = crate::services::missing_programs::changes();
         let mut played: Vec<(i64, Rc<Presentation>)> = groups
             .iter()
             .filter(|g| crate::services::missing_programs::can_play(&g.game))

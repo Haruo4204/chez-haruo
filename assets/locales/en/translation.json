@@ -1894,7 +1894,7 @@
     "library_appearance": "Library",
     "play_times": "How long to beat",
     "play_times_look_up": "Look up how long games take",
-    "play_times_hint": "Sends the game's Steam number or name to SteamSpy and IGDB. Nothing else is sent.",
+    "play_times_hint": "Sends the game's Steam number or name to SteamSpy, and to IGDB if you add a key. The key goes only to Twitch, which runs IGDB.",
     "igdb_title": "Main story, extras and completionist times",
     "igdb_hint": "These come from IGDB, which is free but needs a key from a Twitch account with two-step login. Create an app there with the address http://localhost and the type Confidential, then paste its two codes here.",
     "igdb_get_key": "Open Twitch's app page",

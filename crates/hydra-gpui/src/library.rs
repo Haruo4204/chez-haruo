@@ -1509,6 +1509,7 @@ impl Render for LibraryPage {
         let now = Instant::now();
         // the local custom order is the signed-in account's
         self.sync_order_account(cx);
+        self.lead.follow_programs(&self.groups);
         // a toolbar change reaches the cards once its feedback has played
         self.flush_filters(now);
         if self.cards_dirty {

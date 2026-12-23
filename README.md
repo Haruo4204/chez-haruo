@@ -99,6 +99,8 @@ connects to:
 |---|---|---|
 | Steam's store | search, pictures, details | the game's number, or what you search |
 | SteamSpy, IGDB | how long games take (can be turned off) | the game's number or name |
+| Twitch (only with an IGDB key) | signing in to IGDB, which Twitch runs | the key you typed |
+| Epic's store | details of your Epic games | the game's Epic name |
 | the sources you add, and the hosts they link to | lists and downloads | an ordinary web request |
 | other people, for torrents | downloading | your IP address, as with any torrent |
 

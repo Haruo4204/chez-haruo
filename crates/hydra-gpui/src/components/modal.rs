@@ -561,7 +561,7 @@ fn modal_frame_inner(
                                 )
                             })
                             .overflow_y_scroll()
-                            .track_scroll(&scroll.handle)
+                            .map(|d| super::focus::scrolls_to_focus(d, &scroll.handle))
                             // .modal__content: padding 24px 16px inside the card's border
                             .when(!spec.no_padding, |d| d.pt(px(24.)).pb(px(24.)).px(px(16.)))
                             .child(body),

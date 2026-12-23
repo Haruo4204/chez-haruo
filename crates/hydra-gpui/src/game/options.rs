@@ -1437,6 +1437,15 @@ impl GamePage {
                     .into_any_element()
             }
         };
+        // each category starts at its top
+        let scroll = window
+            .use_keyed_state(
+                SharedString::from(format!("options-scroll-{}", o.category)),
+                cx,
+                |_, _| gpui::ScrollHandle::new(),
+            )
+            .read(cx)
+            .clone();
         let body = div()
             .h(px(520.))
             .flex()
@@ -1448,11 +1457,11 @@ impl GamePage {
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
+                    .map(|d| crate::components::focus::scrolls_to_focus(d, &scroll))
                     .p(px(20.))
                     .child(panel),
             )
             .into_any_element();
-        let _ = window;
         let weak = cx.entity().downgrade();
         Some(modal_frame(
             "game-options",

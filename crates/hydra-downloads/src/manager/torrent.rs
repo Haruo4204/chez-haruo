@@ -100,8 +100,13 @@ pub const OWN_FOLDER: &str = "ownFolder";
 
 /// A folder of its own for a torrent. A torrent brings its own name, known
 /// only once it runs, and would write into a folder of the user's that has
-/// that name. The same torrent started again goes on in its folder.
-pub fn own_folder(payload: &StartPayload, earlier: Option<&Download>) -> String {
+/// that name. The same torrent started again goes on in its folder. `others`
+/// are the other downloads: one that waits has no folder on the disk yet.
+pub fn own_folder(
+    payload: &StartPayload,
+    earlier: Option<&Download>,
+    others: &[Download],
+) -> String {
     let text = |key| earlier.and_then(|d| d.get(key)).and_then(Value::as_str);
     let parent = Path::new(&payload.download_path);
     if let Some(folder) = text("downloadPath")
@@ -120,8 +125,16 @@ pub fn own_folder(payload: &StartPayload, earlier: Option<&Download>) -> String 
     } else {
         name.trim()
     };
+    let taken = |path: &Path| {
+        let path = path.to_string_lossy().to_lowercase();
+        others.iter().any(|d| {
+            d.get("downloadPath")
+                .and_then(Value::as_str)
+                .is_some_and(|other| other.to_lowercase() == path)
+        })
+    };
     parent
-        .join(crate::filename::unused(parent, name))
+        .join(crate::filename::unused_folder(parent, name, taken))
         .to_string_lossy()
         .into_owned()
 }
@@ -849,15 +862,20 @@ mod own_folder_tests {
     fn a_torrent_stays_out_of_the_users_folders() {
         let root = std::env::temp_dir().join(format!("own-folder-{}", std::process::id()));
         std::fs::create_dir_all(root.join("Photos")).unwrap();
-        let first = own_folder(&payload(&root, "magnet:a"), None);
+        let first = own_folder(&payload(&root, "magnet:a"), None, &[]);
         assert_eq!(Path::new(&first), root.join("Photos (2)"));
         // once more: the same torrent goes on, another one doesn't
         std::fs::create_dir_all(&first).unwrap();
         let earlier = json!({ "downloadPath": first, "uri": "magnet:a", OWN_FOLDER: true });
         let earlier = earlier.as_object();
-        assert_eq!(own_folder(&payload(&root, "magnet:a"), earlier), first);
+        assert_eq!(own_folder(&payload(&root, "magnet:a"), earlier, &[]), first);
+        // a game of the same name, waiting: its folder isn't on the disk yet
+        let waiting = json!({ "downloadPath": first.to_uppercase() });
+        let waiting = [waiting.as_object().cloned().unwrap()];
+        let next = own_folder(&payload(&root, "magnet:c"), None, &waiting);
+        assert_ne!(next.to_lowercase(), first.to_lowercase());
         assert_eq!(
-            Path::new(&own_folder(&payload(&root, "magnet:b"), earlier)),
+            Path::new(&own_folder(&payload(&root, "magnet:b"), earlier, &[])),
             root.join("Photos (3)")
         );
         std::fs::remove_dir_all(&root).unwrap();

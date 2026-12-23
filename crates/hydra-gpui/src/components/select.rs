@@ -293,7 +293,9 @@ impl Select {
         }
         let field = div()
             .id(id)
-            .when(!disabled, |d| d.track_focus(&focus))
+            .when(!disabled, |d| {
+                crate::components::focus::reveals(d.track_focus(&focus))
+            })
             .relative()
             .h(px(40.))
             .map(|d| match fit_width {

@@ -59,13 +59,14 @@ fn escaped(value: &str) -> String {
         .collect()
 }
 
-fn send(request: RequestBuilder) -> Result<Value, Error> {
+fn send(request: RequestBuilder, signing_in: bool) -> Result<Value, Error> {
     let answer = request.send().map_err(|_| Error::Unreachable)?;
     match answer.status() {
         status if status.is_success() => {}
-        StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            return Err(Error::Key);
-        }
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Error::Key),
+        // Twitch's answer to an unknown client id; elsewhere it is about the
+        // question asked, not the key
+        StatusCode::BAD_REQUEST if signing_in => return Err(Error::Key),
         _ => return Err(Error::Unreachable),
     }
     let mut body = Vec::new();
@@ -103,7 +104,7 @@ impl Igdb {
             .post(token_url)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(form);
-        let answer = send(request)?;
+        let answer = send(request, true)?;
         let token = answer
             .get("access_token")
             .and_then(Value::as_str)
@@ -140,7 +141,10 @@ impl Igdb {
             .bearer_auth(&self.token)
             .header("Accept", "application/json")
             .body(query);
-        Ok(send(request)?.as_array().cloned().unwrap_or_default())
+        Ok(send(request, false)?
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
     }
 
     /// The completion times of a game: by its Steam number when it has one,
@@ -265,7 +269,8 @@ fn first_completion(rows: &[Value], games: &[u64]) -> Option<Completion> {
 /// SteamSpy doesn't know. At most one request a second, and the data changes
 /// once a day: the caller keeps both.
 pub fn steam_median(client: &Client, app: u64) -> Result<Option<f64>, Error> {
-    let answer = send(client.get(format!("{STEAMSPY_URL}?request=appdetails&appid={app}")))
+    let url = format!("{STEAMSPY_URL}?request=appdetails&appid={app}");
+    let answer = send(client.get(url), false)
         // there is no key to refuse here
         .map_err(|_| Error::Unreachable)?;
     Ok(median(&answer, app))
@@ -407,6 +412,14 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_question_is_not_a_refused_key() {
+        crate::init_tls();
+        let (url, _requests) = server(vec![(200, r#"{"access_token":"t"}"#), (400, "[]")]);
+        let mut igdb = Igdb::sign_in_at(&Client::new(), &key(), &url, &url).unwrap();
+        assert_eq!(igdb.completion(Some(1), "A"), Err(Error::Unreachable));
+    }
+
+    #[test]
     fn a_refused_key_is_not_a_missing_network() {
         crate::init_tls();
         let sign_in = |status| {
@@ -414,6 +427,7 @@ mod tests {
             Igdb::sign_in_at(&Client::new(), &key(), &url, &url).err()
         };
         assert_eq!(sign_in(403), Some(Error::Key));
+        assert_eq!(sign_in(400), Some(Error::Key));
         assert_eq!(sign_in(503), Some(Error::Unreachable));
         assert_eq!(sign_in(429), Some(Error::Unreachable));
     }

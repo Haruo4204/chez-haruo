@@ -486,6 +486,7 @@ impl GamePage {
             .border_color(theme::border())
             // what is under the bar doesn't take its clicks
             .occlude()
+            .map(crate::components::focus::pinned)
             .child(
                 div()
                     .h_full()
@@ -562,10 +563,9 @@ impl GamePage {
         if self.route.shop == "custom" {
             return None;
         }
-        let playable = self
-            .entry
-            .as_ref()
-            .is_some_and(|e| e.members[e.operational].is_playable());
+        let playable = self.entry.as_ref().is_some_and(|e| {
+            crate::services::missing_programs::can_play(&e.members[e.operational])
+        });
         let hint = if playable {
             "game_page.details_failed_hint"
         } else {

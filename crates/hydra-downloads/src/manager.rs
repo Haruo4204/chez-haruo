@@ -429,7 +429,15 @@ impl Manager {
         if payload.downloader == Downloader::Torrent {
             let key = layout::id(&download);
             let earlier = self.db.get_in::<Download>(keys::DOWNLOADS, &key);
-            let folder = torrent::own_folder(payload, earlier.as_ref());
+            let others: Vec<Download> = self
+                .db
+                .entries::<Download>(keys::DOWNLOADS)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(other, _)| *other != key)
+                .map(|(_, download)| download)
+                .collect();
+            let folder = torrent::own_folder(payload, earlier.as_ref(), &others);
             download.insert("downloadPath".into(), json!(folder));
             download.insert(torrent::OWN_FOLDER.into(), json!(true));
         }

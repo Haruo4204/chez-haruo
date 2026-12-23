@@ -17,6 +17,8 @@ struct Known {
     answers: HashMap<String, (bool, Instant)>,
     asked: HashSet<String>,
     looking: bool,
+    /// Counts the answers that changed.
+    changes: u64,
 }
 
 thread_local! {
@@ -45,6 +47,26 @@ pub fn is_missing(game: &LibraryGame) -> bool {
     missing
 }
 
+/// Goes up when an answer changes, for what is worked out from them ahead of
+/// drawing.
+pub fn changes() -> u64 {
+    KNOWN.with(|known| known.borrow().changes)
+}
+
+/// The user is back in the window, and may have moved a game or connected a
+/// drive meanwhile: every answer is looked up again.
+pub fn recheck() {
+    let look = KNOWN.with(|known| {
+        let mut known = known.borrow_mut();
+        let paths: Vec<String> = known.answers.keys().cloned().collect();
+        known.asked.extend(paths);
+        !known.asked.is_empty() && !std::mem::replace(&mut known.looking, true)
+    });
+    if look {
+        look_up();
+    }
+}
+
 /// The game can be started now.
 pub fn can_play(game: &LibraryGame) -> bool {
     game.is_playable() && !is_missing(game)
@@ -70,18 +92,23 @@ fn look_up() {
                 .collect::<Vec<_>>()
         },
         |found, cx| {
-            let changed = KNOWN.with(|known| {
+            let (changed, more) = KNOWN.with(|known| {
                 let mut known = known.borrow_mut();
-                known.looking = false;
                 let mut changed = false;
                 for (path, missing) in found {
                     let before = known.answers.insert(path, (missing, Instant::now()));
                     changed |= before.is_some_and(|(b, _)| b) != missing;
                 }
-                changed
+                known.changes += u64::from(changed);
+                // asked for while the disk answered
+                known.looking = !known.asked.is_empty();
+                (changed, known.looking)
             });
             if changed {
                 cx.refresh_windows();
+            }
+            if more {
+                look_up();
             }
         },
     );

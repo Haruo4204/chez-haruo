@@ -350,12 +350,13 @@ impl<'a> Mover<'a> {
                 std::thread::sleep(pause);
             }
         }
-        writer.flush().map_err(|e| e.to_string())?;
         if let Ok(meta) = std::fs::metadata(src)
             && let Ok(modified) = meta.modified()
         {
             let _ = writer.set_modified(modified);
         }
+        // on the disk, not only in Windows' memory: the original goes next
+        writer.sync_all().map_err(|e| e.to_string())?;
         Ok(())
     }
 
