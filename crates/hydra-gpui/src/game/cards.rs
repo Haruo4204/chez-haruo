@@ -104,7 +104,7 @@ impl GamePage {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(if counted { 44. } else { 26. }))
+                            .text_size(px(if counted { 44. } else { 22. }))
                             .line_height(gpui::relative(1.1))
                             .font_weight(FontWeight::BOLD)
                             .text_color(hex(theme::MUTED))
@@ -118,7 +118,8 @@ impl GamePage {
                         d.child(
                             div()
                                 .pb(px(6.))
-                                .text_size(px(18.))
+                                .font_family(theme::PIXEL)
+                                .text_size(px(22.))
                                 .text_color(hex(theme::BODY))
                                 .child(self.tr(unit)),
                         )
@@ -339,13 +340,13 @@ impl GamePage {
                         div()
                             .w_full()
                             .h(px(4.))
-                            .rounded_full()
+                            .rounded(px(4.))
                             .bg(white(0.07))
                             .child(
                                 div()
                                     .h_full()
                                     .w(gpui::relative(share))
-                                    .rounded_full()
+                                    .rounded(px(4.))
                                     .bg(crate::palette::accent()),
                             ),
                     )

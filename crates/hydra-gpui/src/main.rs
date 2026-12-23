@@ -48,6 +48,7 @@ mod overlay;
 mod pace;
 mod pages;
 mod palette;
+mod pixel_icons;
 mod recap_takeover;
 mod screenshot_ui;
 mod screenshots;

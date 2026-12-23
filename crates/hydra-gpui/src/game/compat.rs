@@ -463,7 +463,7 @@ pub(crate) fn radio_row(
                 .id(SharedString::from(format!("proton-radio-{index}")))
                 .size(px(20.))
                 .flex_none()
-                .rounded_full()
+                .rounded(px(4.))
                 .border_1()
                 .border_color(if selected {
                     hex(theme::BODY)
@@ -479,7 +479,7 @@ pub(crate) fn radio_row(
                     div()
                         .id(SharedString::from(format!("proton-dot-{index}")))
                         .size(px(dot))
-                        .rounded_full()
+                        .rounded(px(4.))
                         .bg(white(if selected { 1.0 } else { 0.0 }))
                         .transitions(|t| {
                             t.size(millis(150).with_easing(ease))

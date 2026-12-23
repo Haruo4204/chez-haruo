@@ -3127,7 +3127,6 @@ dependencies = [
 [[package]]
 name = "gpui_ce_render"
 version = "0.3.0"
-source = "git+https://github.com/hydralauncher/gpui-ce?rev=7600477a345018c2d60398087b76601ca559a944#7600477a345018c2d60398087b76601ca559a944"
 dependencies = [
  "gpui-ce",
  "naga 24.0.0",

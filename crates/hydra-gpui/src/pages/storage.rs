@@ -756,7 +756,12 @@ impl StoragePage {
     /// The largest first, or the ones played longest ago first; the ones without
     /// a size last.
     fn sort(&mut self) {
-        let last = |row: &Row| self.played.get(&row.game.key).and_then(|p| p.1).unwrap_or(0);
+        let last = |row: &Row| {
+            self.played
+                .get(&row.game.key)
+                .and_then(|p| p.1)
+                .unwrap_or(0)
+        };
         self.rows.sort_by(|a, b| {
             let rarely = if self.rarely {
                 last(a).cmp(&last(b))
@@ -843,7 +848,9 @@ impl StoragePage {
 
     /// A drive: its name and free space over a line cut into its games.
     fn drive_line(&mut self, index: usize, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        const IDS: [&str; 6] = ["drive-0", "drive-1", "drive-2", "drive-3", "drive-4", "drive-5"];
+        const IDS: [&str; 6] = [
+            "drive-0", "drive-1", "drive-2", "drive-3", "drive-4", "drive-5",
+        ];
         let drive = self.drives[index].clone();
         let mut games: Vec<(String, String, Option<String>, u64)> = self
             .rows
@@ -851,7 +858,10 @@ impl StoragePage {
             .filter(|row| row.game.drive == drive.letter && !row.game.nested && row.bytes() > 0)
             .map(|row| {
                 let game = &row.game;
-                let art = game.image.clone().or_else(|| self.icons.get(&game.key).cloned());
+                let art = game
+                    .image
+                    .clone()
+                    .or_else(|| self.icons.get(&game.key).cloned());
                 (game.id.clone(), game.title.clone(), art, row.bytes())
             })
             .collect();
@@ -859,7 +869,11 @@ impl StoragePage {
         let all: u64 = games.iter().map(|game| game.3).sum();
         // a piece too thin to point at joins the others
         let least = drive.total / 100;
-        let own = games.iter().take_while(|game| game.3 >= least).count().min(NAMED);
+        let own = games
+            .iter()
+            .take_while(|game| game.3 >= least)
+            .count()
+            .min(NAMED);
         let rest: u64 = games[own..].iter().map(|game| game.3).sum();
         let mut pieces = Vec::new();
         for (id, title, image, bytes) in games[..own].iter().cloned() {
@@ -952,7 +966,7 @@ impl StoragePage {
                 .px(px(14.))
                 .flex()
                 .items_center()
-                .rounded_full()
+                .rounded(px(crate::components::key::CORNER))
                 .cursor_pointer()
                 .text_color(hex(if on { theme::MUTED } else { theme::BODY }))
                 .when(on, |d| d.bg(crate::palette::selected()))
@@ -1052,7 +1066,7 @@ impl StoragePage {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(crate::components::key::CORNER))
                     .cursor_pointer()
                     .hover(|s| s.bg(white(0.08)))
                     .map(focus::keyboard_button)
@@ -1299,7 +1313,7 @@ fn moving(game: &Game, progress: f64, position: usize) -> AnyElement {
             div()
                 .flex_1()
                 .h(px(4.))
-                .rounded_full()
+                .rounded(px(crate::components::key::CORNER))
                 .overflow_hidden()
                 .bg(white(0.1))
                 .child(
@@ -1365,8 +1379,8 @@ impl Render for StoragePage {
                     )
                     .child(
                         div()
-                            .text_size(px(21.))
-                            .font_weight(FontWeight::BOLD)
+                            .font_family(theme::PIXEL)
+                            .text_size(px(33.))
                             .child(tr("storage.title")),
                     )
                     .child(

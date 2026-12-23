@@ -19,6 +19,8 @@ pub struct Palette {
     pub surface: u32,
     pub raised: u32,
     pub border: u32,
+    /// A plain button.
+    pub key: u32,
     pub text_muted: u32,
     pub text: u32,
     pub selected: u32,
@@ -30,29 +32,31 @@ pub struct Palette {
 }
 
 macro_rules! palettes {
-    ($($id:literal $name:literal $raised:literal $border:literal $muted:literal $text:literal
-       $selected:literal $accent:literal $accent_2:literal $online:literal $error:literal;)*) => {
+    ($($id:literal $name:literal $bg:literal $surface:literal $raised:literal $border:literal
+       $key:literal $muted:literal $text:literal $selected:literal $accent:literal
+       $accent_2:literal $online:literal $error:literal $on_accent:literal;)*) => {
         &[$(Palette {
-            id: $id, name: $name, bg: 0x090909, surface: 0x111111, raised: $raised,
-            border: $border, text_muted: $muted, text: $text, selected: $selected,
+            id: $id, name: $name, bg: $bg, surface: $surface, raised: $raised,
+            border: $border, key: $key, text_muted: $muted, text: $text, selected: $selected,
             accent: $accent, accent_2: $accent_2, online: $online, error: $error,
-            on_accent: 0x090909,
+            on_accent: $on_accent,
         }),*]
     };
 }
 
-/// The first is the default. Columns: raised, border, muted text, text,
-/// selected, accent, second accent, online, error.
+/// The first is the default. Columns: background, surface, raised, border,
+/// key (a plain button), muted text, text, selected, accent, second accent,
+/// online, error, words on the accent.
 #[rustfmt::skip]
 pub static PALETTES: &[Palette] = palettes!(
-    "sakura-asphalt" "Sakura asphalt" 0x1a191a 0x2a282a 0x999296 0xf2ecee 0x40282d 0xe8b4b8 0xa9ae72 0x7cc2a6 0xffa05c;
-    "wisteria-concrete" "Wisteria concrete" 0x1a1a1b 0x29292c 0x98969d 0xefedf3 0x352f42 0xc8b9de 0xb3ab7a 0x7cc2a6 0xff9a85;
-    "apricot-tarmac" "Apricot tarmac" 0x1b1a19 0x2b2927 0x9c9691 0xf3eeea 0x42322a 0xebc3a5 0x93a9c2 0x8cc29a 0xff8580;
-    "matcha-curb" "Matcha curb" 0x191a19 0x282a28 0x949993 0xeef1ec 0x2f3a2b 0xc1d1af 0xcf9da2 0x7fc4c0 0xff9468;
-    "hydrangea-rain" "Hydrangea rain" 0x191a1b 0x272a2c 0x93989d 0xeceff2 0x2b3643 0xb4c8df 0xc39db5 0x8cc2a0 0xff9280;
-    "rosewood-smoke" "Rosewood smoke" 0x1b191a 0x2c282a 0x9d9496 0xf3eced 0x47282f 0xde9faa 0x8ab0ad 0xa3c488 0xffaa5e;
-    "old-lace" "Old lace" 0x1a1a18 0x2a2a27 0x999790 0xf2f0e9 0x3b3626 0xe8dcb9 0xada1c8 0x82c2a2 0xff8f80;
-    "mono-ash" "Mono ash" 0x1a1a1a 0x292929 0x979797 0xf0f0f0 0x333333 0xe4e4e4 0xababab 0x93bba2 0xe39a92;
+    "sakura-asphalt" "Sakura asphalt" 0x17131a 0x201b23 0x29222c 0x342c38 0x3e3542 0xb7a7ae 0xf4e9ec 0x4a2f38 0xf0b3bd 0xa9ae72 0x7cc2a6 0xffa05c 0x2a1a20;
+    "wisteria-concrete" "Wisteria concrete" 0x18171c 0x211f23 0x2b292e 0x3d3a41 0x46424a 0xa9a2b4 0xefedf3 0x352f42 0xc8b9de 0xb3ab7a 0x7cc2a6 0xff9a85 0x221f24;
+    "apricot-tarmac" "Apricot tarmac" 0x1a171a 0x232020 0x2d2a2a 0x403a3b 0x494345 0xb8a698 0xf3eeea 0x42322a 0xebc3a5 0x93a9c2 0x8cc29a 0xff8580 0x252020;
+    "matcha-curb" "Matcha curb" 0x18181a 0x202020 0x2a2b2b 0x3c3c3c 0x454546 0xa4ad9d 0xeef1ec 0x2f3a2b 0xc1d1af 0xcf9da2 0x7fc4c0 0xff9468 0x222120;
+    "hydrangea-rain" "Hydrangea rain" 0x18171c 0x202023 0x292a2e 0x3b3b41 0x44444a 0x9fa9b4 0xeceff2 0x2b3643 0xb4c8df 0xc39db5 0x8cc2a0 0xff9280 0x212124;
+    "rosewood-smoke" "Rosewood smoke" 0x19161a 0x221e20 0x2c272b 0x3f373c 0x484045 0xb4989d 0xf3eced 0x47282f 0xde9faa 0x8ab0ad 0xa3c488 0xffaa5e 0x241d20;
+    "old-lace" "Old lace" 0x19181b 0x222121 0x2d2b2c 0x403d3d 0x494647 0xb5af9e 0xf2f0e9 0x3b3626 0xe8dcb9 0xada1c8 0x82c2a2 0xff8f80 0x252221;
+    "mono-ash" "Mono ash" 0x19181c 0x222123 0x2d2c2f 0x3f3d41 0x48464b 0xb2b2b2 0xf0f0f0 0x333333 0xe4e4e4 0xababab 0x93bba2 0xe39a92 0x252325;
 );
 
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -167,7 +171,7 @@ mod tests {
     #[test]
     fn every_palette_is_readable() {
         for p in PALETTES {
-            for back in [p.bg, p.surface, p.raised, p.selected] {
+            for back in [p.bg, p.surface, p.raised, p.key, p.selected] {
                 assert!(contrast(p.text, back) >= 7., "{} text", p.id);
             }
             for back in [p.bg, p.surface, p.raised] {
@@ -185,7 +189,7 @@ mod tests {
 
     #[test]
     fn only_the_apps_own_colours_change() {
-        assert_eq!(resolve(theme::BACKGROUND), Some(gpui::rgb(0x090909)));
+        assert_eq!(resolve(theme::BACKGROUND), Some(gpui::rgb(0x17131a)));
         assert!(resolve(0x22c7ee).is_none());
         assert!(resolve(0xffffff).is_none());
     }

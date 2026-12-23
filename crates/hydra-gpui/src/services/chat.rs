@@ -23,8 +23,7 @@ use serde_json::{Value, json};
 
 use crate::{app, ui_thread};
 
-static CHAT_SOUND: &[u8] =
-    include_bytes!("../../../../resources/message.wav");
+static CHAT_SOUND: &[u8] = include_bytes!("../../../../resources/message.wav");
 const CHAT_SOUND_VOLUME: f32 = 0.35;
 
 thread_local! {

@@ -901,8 +901,8 @@ impl GamePage {
                         .h(px(28.))
                         .flex()
                         .items_center()
-                        .text_size(px(21.))
-                        .font_weight(FontWeight::BOLD)
+                        .font_family(theme::PIXEL)
+                        .text_size(px(22.))
                         .text_color(hex(theme::BODY))
                         .child(title),
                 )
@@ -1238,8 +1238,8 @@ impl GamePage {
                                 .h(px(28.))
                                 .flex()
                                 .items_center()
-                                .text_size(px(21.))
-                                .font_weight(FontWeight::BOLD)
+                                .font_family(theme::PIXEL)
+                                .text_size(px(22.))
                                 .text_color(hex(theme::BODY))
                                 .child(tr("game_details.cloud_save_v2_modal_title")),
                         )

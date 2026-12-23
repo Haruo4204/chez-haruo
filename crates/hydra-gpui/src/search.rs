@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Entity, Focusable, FontWeight, Global, InteractiveElement,
-    IntoElement, MotionDurationExt, MouseButton, ParentElement, Pixels, Render, RenderImage,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, div,
-    millis, prelude::*, px, svg,
+    AnyElement, App, AppContext, Bounds, Context, Entity, Focusable, FontWeight, Global,
+    InteractiveElement, IntoElement, MotionDurationExt, MouseButton, ParentElement, Pixels, Render,
+    RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity,
+    Window, div, millis, prelude::*, px, svg,
 };
 use gpui_elements::editable_text::{EditableTextState, actions::SelectAll};
 use hydra_core::installers::Installer;
@@ -265,9 +265,10 @@ pub fn install(cx: &mut App) {
         // the window is busy with the key: after it
         cx.defer(|cx| {
             let field = with(cx, |s, _| s.field.clone()).flatten();
-            let (Some(field), Some(window)) =
-                (field.and_then(|f| f.upgrade()), crate::shell::main_window(cx))
-            else {
+            let (Some(field), Some(window)) = (
+                field.and_then(|f| f.upgrade()),
+                crate::shell::main_window(cx),
+            ) else {
                 return;
             };
             let _ = window.update(cx, |_, window, cx| {
@@ -481,9 +482,7 @@ fn holds(title: &str, text: &str) -> bool {
 fn owned(item: &Suggestion) -> Option<Presentation> {
     app::library()
         .iter()
-        .find(|g| {
-            g.catalogue_shop == item.shop && g.catalogue_object_id == item.object_id
-        })
+        .find(|g| g.catalogue_shop == item.shop && g.catalogue_object_id == item.object_id)
         .cloned()
 }
 
@@ -1141,7 +1140,7 @@ impl Search {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .rounded_full()
+                    .rounded(px(4.))
                     .bg(if active { accent } else { white(0.1) })
                     .hover(move |s| s.bg(crate::palette::accent_hover()))
                     .cursor_pointer()
@@ -1307,8 +1306,9 @@ impl Render for Search {
         };
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
-        let width = f32::from(anchor.size.width);
-        let x = f32::from(anchor.origin.x).min(vw - width - 10.0).max(10.0);
+        // wide enough for names, whatever the box's own width
+        let width = f32::from(anchor.size.width).max(420.0).min(vw - 20.0);
+        let x = (f32::from(anchor.origin.x) + f32::from(anchor.size.width) - width).max(10.0);
         let y = (f32::from(anchor.origin.y) + f32::from(anchor.size.height) + 4.0)
             .min(vh - 60.0)
             .max(10.0);
@@ -1465,9 +1465,15 @@ mod tests {
         let price = Price::new("SAR", 11450, 5725).unwrap();
         assert_eq!(price.now.unwrap(), "SAR 57.25");
         assert_eq!(price.before, Some(("SAR 114.50".into(), 50)));
-        assert_eq!(Price::new("USD", 5999, 5999).unwrap().now.unwrap(), "$59.99");
+        assert_eq!(
+            Price::new("USD", 5999, 5999).unwrap().now.unwrap(),
+            "$59.99"
+        );
         assert_eq!(Price::new("USD", 5999, 5999).unwrap().before, None);
-        assert_eq!(Price::new("JPY", 120000, 120000).unwrap().now.unwrap(), "JPY 1200");
+        assert_eq!(
+            Price::new("JPY", 120000, 120000).unwrap().now.unwrap(),
+            "JPY 1200"
+        );
         assert_eq!(Price::new("USD", 0, 0).unwrap().now, None);
         assert!(Price::new("", 1, 1).is_none());
     }
@@ -1533,6 +1539,13 @@ mod tests {
     #[test]
     fn the_typed_text_is_encoded() {
         let url = steam_url("a&cc=fr #b", "english").unwrap();
-        assert_eq!(url.query(), Some("term=a%26cc%3Dfr+%23b&l=english&cc=us"));
+        // the country is this PC's
+        let query = url.query().unwrap();
+        assert!(query.starts_with("term=a%26cc%3Dfr+%23b&l=english&cc="));
+        assert_eq!(
+            url.query_pairs().filter(|(name, _)| name == "cc").count(),
+            1
+        );
+        assert_eq!(url.fragment(), None);
     }
 }

@@ -54,8 +54,8 @@ fn contain_rect(b: Bounds<gpui::Pixels>, aspect: f32) -> Bounds<gpui::Pixels> {
 /// `h2.game-details__description-title` (and the page's other h2 titles).
 pub fn section_title(text: SharedString) -> impl IntoElement {
     div()
-        .text_size(px(16.))
-        .font_weight(FontWeight::BOLD)
+        .font_family(theme::PIXEL)
+        .text_size(px(22.))
         .text_color(hex(theme::MUTED))
         .map(|d| crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H2))
         .map(|d| {
@@ -90,7 +90,7 @@ impl GamePage {
 
         // img.gallery-slider__media: the theme's corners
         let media_radii =
-            crate::custom_theme::apply::radii(crate::custom_theme::slot::GALLERY_MEDIA, 14.);
+            crate::custom_theme::apply::radii(crate::custom_theme::slot::GALLERY_MEDIA, 8.);
         // Slides near the current one: screenshots, or the trailer's frame.
         let mut slides = Vec::new();
         for i in index.saturating_sub(1)..=(index + 1).min(count - 1) {
@@ -214,7 +214,7 @@ impl GamePage {
                 .right(px(12.))
                 .bottom(px(12.))
                 .size(px(36.))
-                .rounded_full()
+                .rounded(px(4.))
                 .bg(black(0.55 * corner_alpha))
                 .transitions(|t| t.bg(millis(150).with_easing(ease)))
                 .hover(|s| s.bg(black(0.8)))
@@ -248,7 +248,7 @@ impl GamePage {
                 .bottom(px(12.))
                 .px(px(10.))
                 .py(px(4.))
-                .rounded_full()
+                .rounded(px(4.))
                 .bg(black(0.6))
                 .text_size(px(theme::SMALL_SIZE))
                 .text_color(white(0.92))
@@ -259,7 +259,7 @@ impl GamePage {
             .relative()
             .w(px(width))
             .h(px(height))
-            .rounded(px(14.))
+            .rounded(px(8.))
             .overflow_hidden()
             // div.gallery-slider__viewport
             .map(|d| {
@@ -475,7 +475,7 @@ impl GamePage {
                                     div()
                                         .id("play")
                                         .size(px(40.))
-                                        .rounded(px(20.))
+                                        .rounded(px(8.))
                                         .bg(black(0.4))
                                         .transitions(|t| t.bg(millis(200).with_easing(ease)))
                                         .group_hover(group.clone(), |s| s.bg(black(0.6)))
@@ -606,7 +606,7 @@ impl GamePage {
                 .relative()
                 .w(px(width))
                 .h(px(6.))
-                .rounded_full()
+                .rounded(px(4.))
                 .bg(white(0.04))
                 .child(track("gallery-bar-before", 0.0, thumb_left, false))
                 .child(track(
@@ -623,7 +623,7 @@ impl GamePage {
                         .left(px(thumb_left))
                         .w(px(thumb_w))
                         .h(px(6.))
-                        .rounded(px(24.))
+                        .rounded(px(8.))
                         .bg(white(if held { 0.25 } else { 0.15 }))
                         .hover(|s| s.bg(white(0.25)))
                         .on_mouse_down(
@@ -745,9 +745,9 @@ impl GamePage {
             let element = match block.uncentered() {
                 DescBlock::Heading(text) => div()
                     .py(px(16.))
-                    .text_size(px(21.))
+                    .font_family(theme::PIXEL)
+                    .text_size(px(22.))
                     .line_height(px(28.))
-                    .font_weight(FontWeight::BOLD)
                     .child(text.clone())
                     .into_any_element(),
                 DescBlock::Paragraph(rich) => div()
@@ -887,7 +887,7 @@ impl GamePage {
                     .id("description-toggle")
                     .px(px(18.))
                     .py(px(8.))
-                    .rounded_full()
+                    .rounded(px(4.))
                     .bg(white(0.08))
                     .transitions(|t| t.bg(millis(200).with_easing(ease)))
                     .cursor_pointer()

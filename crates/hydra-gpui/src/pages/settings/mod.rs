@@ -708,8 +708,8 @@ fn group_title(text: SharedString) -> gpui::Div {
         .h(px(22.))
         .flex()
         .items_center()
-        .text_size(px(18.))
-        .font_weight(FontWeight::BOLD)
+        .font_family(theme::PIXEL)
+        .text_size(px(22.))
         .text_color(hex(theme::MUTED))
         .map(|d| crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H3))
         .map(|d| {
@@ -853,11 +853,11 @@ fn hinted_field(
 fn about() -> Group {
     let folder = app::db().path().parent().map(std::path::Path::to_path_buf);
     group(tr("settings.about"))
-        .child(
-            div()
-                .text_color(hex(theme::BODY))
-                .child(format!("{} {}", hydra_brand::NAME, hydra_core::config::app_version())),
-        )
+        .child(div().text_color(hex(theme::BODY)).child(format!(
+            "{} {}",
+            hydra_brand::NAME,
+            hydra_core::config::app_version()
+        )))
         .child(
             div()
                 .text_color(hex(theme::SUBTLE))
@@ -1619,7 +1619,7 @@ impl SettingsPage {
                     .ml(px(-18. * fraction))
                     .size(px(18.))
                     .map(|d| crate::components::grow::scaled(d, scale))
-                    .rounded_full()
+                    .rounded(px(crate::components::key::CORNER))
                     .bg(palette::accent())
                     .border_2()
                     .border_color(hex(theme::BACKGROUND))
@@ -2131,7 +2131,7 @@ impl Render for SettingsPage {
                             .map(crate::components::focus::keyboard_button)
                             .h(px(40.))
                             .px(px(16.))
-                            .rounded_full()
+                            .rounded(px(crate::components::key::CORNER))
                             .flex()
                             .items_center()
                             .gap(px(10.))
@@ -2222,8 +2222,8 @@ impl Render for SettingsPage {
                     .h(px(36.))
                     .flex()
                     .items_center()
-                    .text_size(px(28.))
-                    .font_weight(FontWeight::BOLD)
+                    .font_family(theme::PIXEL)
+                    .text_size(px(33.))
                     .text_color(hex(theme::MUTED))
                     // .settings__panel > h2
                     .map(|d| {

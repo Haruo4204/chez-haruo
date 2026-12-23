@@ -825,7 +825,7 @@ impl GamePage {
             let dot = div()
                 .id(SharedString::from(format!("orb-{key}")))
                 .size(px(8.))
-                .rounded_full()
+                .rounded(px(4.))
                 .bg(color)
                 .when(availability == "offline", |d| d.opacity(0.7))
                 .shadow(vec![
@@ -1418,7 +1418,7 @@ impl GamePage {
                                 .left(px(-0.4 * phase))
                                 .top(px(-0.4 * phase))
                                 .size(px(8. * (1.0 + 0.1 * phase)))
-                                .rounded_full()
+                                .rounded(px(4.))
                                 .bg(theme::with_alpha(dot, 1.0 - 0.3 * phase))
                                 .shadow(vec![
                                     BoxShadow::new(px(0.), px(0.), glow).blur_radius(px(6.)),
@@ -1513,7 +1513,7 @@ impl GamePage {
         };
         let summary = div()
             .p(px(16.))
-            .rounded(px(12.))
+            .rounded(px(8.))
             .bg(hex(theme::DARK_BACKGROUND))
             .flex()
             .flex_col()

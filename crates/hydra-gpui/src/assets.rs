@@ -1,5 +1,5 @@
-//! Icons, images and fonts embedded in the binary: the octicons and Noto
-//! Sans faces the app draws with (assets/).
+//! Icons, images and fonts embedded in the binary: the icons and fonts the
+//! app draws with (assets/). `pixel_icons` stand in for the smooth ones.
 
 use std::borrow::Cow;
 
@@ -38,6 +38,14 @@ static INLINE: &[(&str, &str)] = &[
 ];
 
 pub static FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/HankenGrotesk-Regular.ttf"),
+    include_bytes!("../assets/fonts/HankenGrotesk-Medium.ttf"),
+    include_bytes!("../assets/fonts/HankenGrotesk-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/HankenGrotesk-Bold.ttf"),
+    include_bytes!("../assets/fonts/PixelifySans-Regular.ttf"),
+    include_bytes!("../assets/fonts/PixelifySans-Medium.ttf"),
+    include_bytes!("../assets/fonts/PixelifySans-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/PixelifySans-Bold.ttf"),
     include_bytes!("../assets/fonts/NotoSans-Regular.ttf"),
     include_bytes!("../assets/fonts/NotoSans-Medium.ttf"),
     include_bytes!("../assets/fonts/NotoSans-SemiBold.ttf"),
@@ -48,6 +56,10 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let named = |p: &str| Some(p.strip_prefix("icons/")?.strip_suffix(".svg")?.to_owned());
+        if let Some(svg) = named(path).and_then(|name| crate::pixel_icons::svg(&name)) {
+            return Ok(Some(Cow::Owned(svg.into_bytes())));
+        }
         if let Some((_, bytes)) = EMBEDDED.iter().find(|(n, _)| *n == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }

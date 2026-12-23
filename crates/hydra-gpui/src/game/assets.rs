@@ -1354,7 +1354,7 @@ fn preview_box(snapshot: &Snapshot) -> AnyElement {
                     .child(
                         div()
                             .size(px(40.))
-                            .rounded_full()
+                            .rounded(px(4.))
                             .border_1()
                             .border_color(if has_custom {
                                 theme::rgba8(225, 29, 72, 0.6)
@@ -1426,7 +1426,7 @@ fn preview_box(snapshot: &Snapshot) -> AnyElement {
                         .top(px(6.))
                         .right(px(6.))
                         .size(px(32.))
-                        .rounded_full()
+                        .rounded(px(4.))
                         .border_1()
                         .border_color(theme::rgba8(225, 29, 72, 0.6))
                         .bg(theme::rgba8(225, 29, 72, 0.6))
@@ -1460,7 +1460,7 @@ fn preview_box(snapshot: &Snapshot) -> AnyElement {
                 .left(px(-2.))
                 .w(px(inner_w + 24.))
                 .h(px(inner_h + 24.))
-                .rounded(px(10.))
+                .rounded(px(8.))
                 .border_2()
                 .border_color(white(0.0))
                 .transitions(|t| t.border_color(millis(200).with_easing(ease)))
@@ -1735,7 +1735,7 @@ fn artwork_grid(snapshot: &Snapshot, now: Instant, window: &mut Window) -> AnyEl
             .top(px(top))
             .w(px(6.))
             .h(px(thumb))
-            .rounded_full()
+            .rounded(px(4.))
             .bg(white(0.15))
     });
     div()

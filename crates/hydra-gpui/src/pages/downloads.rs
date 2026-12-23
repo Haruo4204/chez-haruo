@@ -24,6 +24,7 @@ use crate::app::{self, tr, tr_with};
 use crate::assets::icon;
 use crate::components::ScrollArea;
 use crate::components::focus;
+use crate::components::key;
 use crate::components::modal::{self, Confirm};
 use crate::geom::{cover_fit, image_aspect};
 use crate::gradients::paint_vertical;
@@ -629,7 +630,7 @@ impl DownloadsPage {
             .into_any_element()
     }
 
-    /// A button of the page: a pill, as everywhere else.
+    /// A button of the page.
     fn pill(
         id: impl Into<SharedString>,
         glyph: Option<&'static str>,
@@ -637,37 +638,30 @@ impl DownloadsPage {
         main: bool,
         enabled: bool,
     ) -> gpui::Stateful<gpui::Div> {
-        let ink = if main {
-            black(0.9)
-        } else {
-            hex(theme::MUTED)
-        };
-        div()
+        let fill = if main { key::main() } else { key::plain() };
+        let ink = key::ink(fill);
+        let face = div()
             .id(id.into())
-            .h(px(40.))
+            .h(px(44.))
             .px(px(18.))
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .rounded_full()
-            .bg(if main {
-                crate::palette::accent()
-            } else {
-                white(0.1)
-            })
-            .when(enabled, |d| {
-                d.cursor_pointer()
-                    .hover(move |s| if main { s.opacity(0.9) } else { s.bg(white(0.18)) })
-                    .active(|s| s.opacity(theme::ACTIVE_OPACITY))
-                    .map(focus::keyboard_button)
-            })
-            .when(!enabled, |d| d.opacity(theme::DISABLED_OPACITY))
-            .children(glyph.map(|g| svg().path(icon(g)).size(px(14.)).text_color(ink)))
+            .gap(px(8.));
+        let face = if enabled {
+            key::key(face, fill)
+                .cursor_pointer()
+                .map(focus::keyboard_button)
+        } else {
+            face.rounded(px(key::CORNER))
+                .bg(fill)
+                .opacity(theme::DISABLED_OPACITY)
+        };
+        face.children(glyph.map(|g| svg().path(icon(g)).size(px(16.)).text_color(ink)))
             .child(
                 div()
-                    .text_size(px(theme::BUTTON_SIZE))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_family(theme::PIXEL)
+                    .text_size(px(22.))
                     .text_color(ink)
                     .child(label),
             )
@@ -932,7 +926,7 @@ impl DownloadsPage {
         let bar_el = div()
             .h(px(20.))
             .w_full()
-                        .bg(white(0.08))
+            .bg(white(0.08))
             .map(|d| {
                 crate::custom_theme::apply::surface(
                     d,
@@ -945,7 +939,7 @@ impl DownloadsPage {
                 div()
                     .h_full()
                     .w(relative(bar.clamp(0.0, 1.0)))
-                                        .bg(theme::with_alpha(color, 1.0))
+                    .bg(theme::with_alpha(color, 1.0))
                     .map(|d| {
                         crate::custom_theme::apply::surface(
                             d,
@@ -962,16 +956,28 @@ impl DownloadsPage {
                 .gap(px(8.))
                 .flex_none()
                 .child(if downloading || starting {
-                    Self::pill("hero-pause", Some("columns"), tr("downloads.pause"), false, true)
-                        .on_click(move |_, _, cx| Self::pause(&id_pause, cx))
-                        .into_any_element()
+                    Self::pill(
+                        "hero-pause",
+                        Some("columns"),
+                        tr("downloads.pause"),
+                        false,
+                        true,
+                    )
+                    .on_click(move |_, _, cx| Self::pause(&id_pause, cx))
+                    .into_any_element()
                 } else {
-                    Self::pill("hero-resume", Some("play"), tr("downloads.resume"), true, true)
-                        .on_click(move |_, _, cx| {
-                            let (shop, object_id) = split_id(&id_pause);
-                            downloads::resume_now(shop, object_id, cx);
-                        })
-                        .into_any_element()
+                    Self::pill(
+                        "hero-resume",
+                        Some("play"),
+                        tr("downloads.resume"),
+                        true,
+                        true,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let (shop, object_id) = split_id(&id_pause);
+                        downloads::resume_now(shop, object_id, cx);
+                    })
+                    .into_any_element()
                 })
                 .child(
                     Self::pill("hero-cancel", None, tr("downloads.cancel"), false, true)
@@ -1212,7 +1218,7 @@ impl DownloadsPage {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(px(key::CORNER))
             .cursor_pointer()
             .hover(|s| s.bg(white(0.1)))
             .map(focus::keyboard_button)
@@ -1429,7 +1435,7 @@ impl DownloadsPage {
                     div()
                         .mt(px(4.))
                         .h(px(6.))
-                                                .bg(white(0.08))
+                        .bg(white(0.08))
                         .map(|d| {
                             crate::custom_theme::apply::surface(
                                 d,
@@ -1438,19 +1444,13 @@ impl DownloadsPage {
                             )
                         })
                         .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(bar))
-                                                                .bg(white(0.75))
-                                .map(|d| {
-                                    crate::custom_theme::apply::surface(
-                                        d,
-                                        crate::custom_theme::slot::DOWNLOAD_PROGRESS_FILL,
-                                        0.,
-                                    )
-                                }),
-                        ),
+                        .child(div().h_full().w(relative(bar)).bg(white(0.75)).map(|d| {
+                            crate::custom_theme::apply::surface(
+                                d,
+                                crate::custom_theme::slot::DOWNLOAD_PROGRESS_FILL,
+                                0.,
+                            )
+                        })),
                 )
         });
         let mut actions: Vec<AnyElement> = Vec::new();
@@ -1607,22 +1607,22 @@ impl DownloadsPage {
         actions.push(
             crate::game::track_bounds(
                 Self::more_button(format!("menu-{index}").into())
-                // a menu trigger: its opening press leaves the focus for the menu
-                .map(focus::keep_focus)
-                .on_click({
-                    let id = id.clone();
-                    let anchor = anchor.clone();
-                    let has_installer = if finished {
-                        self.installer_availability(entry)
-                    } else {
-                        None
-                    };
-                    move |_, _, cx| {
-                        if let Some(bounds) = anchor.get() {
-                            show_row_menu(&id, step, has_installer, bounds, cx);
+                    // a menu trigger: its opening press leaves the focus for the menu
+                    .map(focus::keep_focus)
+                    .on_click({
+                        let id = id.clone();
+                        let anchor = anchor.clone();
+                        let has_installer = if finished {
+                            self.installer_availability(entry)
+                        } else {
+                            None
+                        };
+                        move |_, _, cx| {
+                            if let Some(bounds) = anchor.get() {
+                                show_row_menu(&id, step, has_installer, bounds, cx);
+                            }
                         }
-                    }
-                }),
+                    }),
                 &anchor,
             )
             .into_any_element(),
@@ -1683,8 +1683,8 @@ impl DownloadsPage {
                     .child(
                         // .download-group__header-title-group > h2
                         div()
-                            .text_size(px(20.))
-                            .font_weight(FontWeight::BOLD)
+                            .font_family(theme::PIXEL)
+                            .text_size(px(22.))
                             .text_color(white(0.95))
                             .map(|d| {
                                 crate::custom_theme::apply::text(
@@ -1993,7 +1993,7 @@ impl Render for DownloadsPage {
                     div()
                         .size(px(60.))
                         .mb(px(16.))
-                        .rounded_full()
+                        .rounded(px(key::CORNER))
                         .bg(white(0.06))
                         .flex()
                         .items_center()
@@ -2007,8 +2007,8 @@ impl Render for DownloadsPage {
                 )
                 .child(
                     div()
-                        .text_size(px(21.))
-                        .font_weight(FontWeight::BOLD)
+                        .font_family(theme::PIXEL)
+                        .text_size(px(22.))
                         .child(tr("downloads.no_downloads_title")),
                 )
                 .child(
@@ -2025,8 +2025,9 @@ impl Render for DownloadsPage {
         // the groups' gap after the hero
         let has_hero = hero.is_some();
         // what waits for the user comes before what waits for its turn
-        let (failed, queued): (Vec<Entry>, Vec<Entry>) =
-            queued.into_iter().partition(|entry| has_failed(entry, &state));
+        let (failed, queued): (Vec<Entry>, Vec<Entry>) = queued
+            .into_iter()
+            .partition(|entry| has_failed(entry, &state));
         let (ready, completed): (Vec<Entry>, Vec<Entry>) =
             completed.into_iter().partition(|entry| {
                 let running = crate::services::games::is_running(&entry.id, cx);

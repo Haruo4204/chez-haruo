@@ -63,7 +63,7 @@ impl GamePage {
         // aside.content-sidebar > div.sidebar-section
         div()
             .relative()
-            .rounded(px(12.))
+            .rounded(px(8.))
             .border_1()
             .border_color(white(0.05))
             .bg(hex(theme::BACKGROUND))
@@ -92,8 +92,8 @@ impl GamePage {
                     // GPUI clips overflow to a plain rectangle, so fills inside
                     // the rounded box carry the box's inner radius themselves
                     // (12px minus the 1px border).
-                    .rounded_t(px(11.))
-                    .when(!open && !running, |d| d.rounded_b(px(11.)))
+                    .rounded_t(px(8.))
+                    .when(!open && !running, |d| d.rounded_b(px(8.)))
                     .bg(white(0.0))
                     // div.sidebar-section__header
                     .relative()
@@ -185,7 +185,7 @@ impl GamePage {
             .child(
                 div()
                     .relative()
-                    .rounded_b(px(11.))
+                    .rounded_b(px(8.))
                     .bg(hex(theme::DARK_BACKGROUND))
                     .map(|d| {
                         crate::custom_theme::apply::surface(
@@ -222,7 +222,7 @@ impl GamePage {
         if !self.loaded {
             let skeleton_section = |rows: AnyElement| {
                 div()
-                    .rounded(px(12.))
+                    .rounded(px(8.))
                     .border_1()
                     .border_color(white(0.05))
                     .bg(hex(theme::BACKGROUND))

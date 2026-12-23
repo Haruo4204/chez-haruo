@@ -800,7 +800,9 @@ impl LibraryPage {
         if col < 0.0 || row < 0.0 || col as usize >= grid.columns || row as usize >= grid.rows {
             return None;
         }
-        if lx - col * (grid.card_w + GAP) > grid.card_w || ly - row * grid.row_step > grid.row_step - GAP {
+        if lx - col * (grid.card_w + GAP) > grid.card_w
+            || ly - row * grid.row_step > grid.row_step - GAP
+        {
             return None;
         }
         let index = row as usize * grid.columns + col as usize;
@@ -979,9 +981,7 @@ impl LibraryPage {
         loop {
             let plan = data::plan_for(group, card_px, level, &self.variant_failed, large);
             if plan.load_url.is_empty()
-                || !self
-                    .covers
-                    .is_failed(&format!("{prefix}{}", plan.load_url))
+                || !self.covers.is_failed(&format!("{prefix}{}", plan.load_url))
             {
                 return plan;
             }
@@ -1063,11 +1063,7 @@ impl LibraryPage {
         shell::animating();
     }
 
-    fn toolbar(
-        &mut self,
-        now: Instant,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn toolbar(&mut self, now: Instant, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tr = |k: &str| self.shared.tr(k);
         let menu_open = self.menu == Some(Menu::Display);
         let trigger = |id: &'static str,
@@ -1077,11 +1073,13 @@ impl LibraryPage {
                        chevron: Option<f32>| {
             div()
                 .id(id)
-                .h(px(40.))
+                .h(px(44.))
                 .px(px(16.))
-                .rounded_full()
-                .bg(white(if open { 0.16 } else { 0.08 }))
-                .when(!open, |d| d.hover(|s| s.bg(white(0.14))))
+                .rounded(px(crate::components::key::CORNER))
+                .border_b(px(4.))
+                .border_color(crate::components::key::side(crate::components::key::plain()))
+                .bg(crate::components::key::plain())
+                .hover(|s| s.bg(crate::components::key::over(crate::components::key::plain())))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -1095,7 +1093,8 @@ impl LibraryPage {
                 )
                 .child(
                     div()
-                        .text_size(px(theme::BODY_SIZE))
+                        .font_family(theme::PIXEL)
+                        .text_size(px(22.))
                         .text_color(hex(0xdadbe1))
                         .whitespace_nowrap()
                         .child(label),
@@ -1118,8 +1117,8 @@ impl LibraryPage {
             SortBy::MostPlayed => tr("library.sort_most_played"),
             SortBy::Achievements => tr("library.sort_achievements"),
             SortBy::InstalledFirst => tr("library.sort_installed_first"),
-            SortBy::TitleDesc => tr("library.sort_title_desc"),
-            SortBy::TitleAsc => tr("library.sort_title_asc"),
+            SortBy::TitleDesc => tr("library.sort_short_title_desc"),
+            SortBy::TitleAsc => tr("library.sort_short_title"),
             SortBy::Custom => tr("library.sort_custom"),
         };
         let chevron = self.chevron.value(now);
@@ -1141,7 +1140,7 @@ impl LibraryPage {
                 div()
                     .size(px(6.))
                     .flex_none()
-                    .rounded_full()
+                    .rounded(px(crate::components::key::CORNER))
                     .bg(hex(theme::MUTED)),
             )
         })
@@ -1235,16 +1234,17 @@ impl LibraryPage {
         // the category switch, Filters and Sort show with games or when signed in
         let show_controls = !self.groups.is_empty() || crate::app::session(cx).read(cx).signed_in;
         // how many the filters leave
-        let narrowed = (self.filters_active() || !self.filters.query.trim().is_empty()).then(|| {
-            div()
-                .text_size(px(theme::BODY_SIZE))
-                .text_color(hex(theme::SUBTLE))
-                .whitespace_nowrap()
-                .child(crate::app::tr_with(
-                    "library.games_shown",
-                    &[("count", self.shown.len().to_string().into())],
-                ))
-        });
+        let narrowed =
+            (self.filters_active() || !self.filters.query.trim().is_empty()).then(|| {
+                div()
+                    .text_size(px(theme::BODY_SIZE))
+                    .text_color(hex(theme::SUBTLE))
+                    .whitespace_nowrap()
+                    .child(crate::app::tr_with(
+                        "library.games_shown",
+                        &[("count", self.shown.len().to_string().into())],
+                    ))
+            });
         // div.library__toolbar
         div()
             .w_full()
@@ -1548,7 +1548,8 @@ impl Render for LibraryPage {
         }
 
         // ---- the cards on screen
-        let first_row = ((offset - 4.0 - grid.lead) / grid.row_step).floor() as i64 - ELEMENT_OVERSCAN;
+        let first_row =
+            ((offset - 4.0 - grid.lead) / grid.row_step).floor() as i64 - ELEMENT_OVERSCAN;
         let rows_shown = (grid.viewport / grid.row_step).ceil() as i64 + 1 + 2 * ELEMENT_OVERSCAN;
         let lo = first_row.max(0) as usize;
         let hi = ((first_row + rows_shown).max(0) as usize).min(grid.rows);
@@ -1658,14 +1659,8 @@ impl Render for LibraryPage {
         }
 
         // ---- the scroll shadow
-        self.scroll_shadow.set(
-            if offset > 0.0 {
-                1.0
-            } else {
-                0.0
-            },
-            now,
-        );
+        self.scroll_shadow
+            .set(if offset > 0.0 { 1.0 } else { 0.0 }, now);
         if self.scroll_shadow.running(now) {
             window.request_animation_frame();
             shell::animating();
@@ -1704,34 +1699,34 @@ impl Render for LibraryPage {
 
         // the games scroll's scrollbar, in the page's 9px gutter against the
         // window's edge (outside the scroll box, so the wheel is wired here too)
-        let scrollbar = (grid.overflows
-            && !self.loading
-            && (grid.home.is_some() || !self.shown.is_empty())).then(|| {
-            div()
-                .id("grid-scrollbar")
-                .absolute()
-                .top(px(grid.scroll_y))
-                .right_0()
-                .w(px(9.))
-                .h(px(grid.scroll_h))
-                .on_scroll_wheel(cx.listener(Self::on_wheel))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                        let now = Instant::now();
-                        let offset = this.scroll.offset(now);
-                        this.thumb_drag = Some((f32::from(ev.position.y), offset));
-                        cx.notify();
-                    }),
-                )
-                .child(scrollbar(
-                    grid.scroll_h,
-                    grid.total,
-                    grid.viewport,
-                    offset,
-                    grid.max_scroll,
-                ))
-        });
+        let scrollbar =
+            (grid.overflows && !self.loading && (grid.home.is_some() || !self.shown.is_empty()))
+                .then(|| {
+                    div()
+                        .id("grid-scrollbar")
+                        .absolute()
+                        .top(px(grid.scroll_y))
+                        .right_0()
+                        .w(px(9.))
+                        .h(px(grid.scroll_h))
+                        .on_scroll_wheel(cx.listener(Self::on_wheel))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                let now = Instant::now();
+                                let offset = this.scroll.offset(now);
+                                this.thumb_drag = Some((f32::from(ev.position.y), offset));
+                                cx.notify();
+                            }),
+                        )
+                        .child(scrollbar(
+                            grid.scroll_h,
+                            grid.total,
+                            grid.viewport,
+                            offset,
+                            grid.max_scroll,
+                        ))
+                });
 
         // a card's bar easing keeps the frames coming
         if self.bars.take_running() {
@@ -1840,8 +1835,8 @@ impl Render for LibraryPage {
                 })
                 .child(
                     div()
-                        .text_size(px(21.))
-                        .font_weight(FontWeight::BOLD)
+                        .font_family(theme::PIXEL)
+                        .text_size(px(22.))
                         .line_height(px(28.))
                         .text_color(hex(theme::BODY))
                         .child(title),
@@ -2132,11 +2127,7 @@ impl LibraryPage {
         let (left, top, w, h) = slot;
         // a card with its caption stands in a box of both
         let captioned = !fx.overlay && self.filters.view != ViewMode::Large;
-        let slot = if captioned {
-            (0.0, 0.0, w, h)
-        } else {
-            slot
-        };
+        let slot = if captioned { (0.0, 0.0, w, h) } else { slot };
         let caption = captioned.then(|| crate::card::caption(&self.infos[index], w));
         let card_px = w * scale;
         let sheen_w = (w * scale).round() as u32;
@@ -2690,7 +2681,7 @@ impl LibraryPage {
                     .relative()
                     .w(px(32.))
                     .h(px(18.))
-                    .rounded(px(9.))
+                    .rounded(px(4.))
                     .bg(if installed {
                         hex(theme::MUTED)
                     } else {
@@ -2704,7 +2695,7 @@ impl LibraryPage {
                             .top(px(2.))
                             .left(px(if installed { 16. } else { 2. }))
                             .size(px(14.))
-                            .rounded_full()
+                            .rounded(px(crate::components::key::CORNER))
                             .bg(if installed {
                                 hex(theme::DARK_BACKGROUND)
                             } else {

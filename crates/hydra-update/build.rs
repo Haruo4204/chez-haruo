@@ -16,5 +16,7 @@ const KEYS: &[&str] = &[
 ];
 
 fn main() {
-    emit_build_env(Path::new(env!("CARGO_MANIFEST_DIR")), KEYS);
+    // asked when it runs: two checkouts may share the build folder
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    emit_build_env(Path::new(&manifest), KEYS);
 }

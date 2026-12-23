@@ -22,10 +22,15 @@ source, and no downloaded installer run without a yes.
 1. [x] Library in two pages, new logo
 2. [x] Audits: product, code, security, release
 3. [x] Security and reliability fixes
-4. [ ] The other screens
-5. [ ] Testing, then independent reviews
-6. [ ] Windows installer
-7. [ ] README, changelog, release files
+4. [x] The other screens: Storage, Discover, Downloads, the game page,
+   Settings; Home and Library in the top bar
+5. [x] The arcade look the user chose, in every screen: `components/key.rs`
+   (buttons), `pixel_icons.rs`, `theme::PIXEL` (names, headings and buttons at
+   22, 33, 44 or 55px only, never bold: a bold 2 reads as an 8), stepped
+   corners in `third_party/gpui-ce-render`
+6. [ ] Testing, then independent reviews
+7. [ ] Windows installer
+8. [ ] README, changelog, release files
 
 ## Bugs
 

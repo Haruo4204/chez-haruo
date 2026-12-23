@@ -22,7 +22,7 @@ pub fn switch(id: impl Into<ElementId>, on: bool, disabled: bool) -> Stateful<Di
         .flex()
         .items_center()
         .px(px(INSET))
-        .rounded_full()
+        .rounded(px(4.))
         .border_1()
         .border_color(if on { hex(0xffffff) } else { theme::border() })
         .bg(if on {
@@ -57,7 +57,7 @@ pub fn switch(id: impl Into<ElementId>, on: bool, disabled: bool) -> Stateful<Di
                 .id("thumb")
                 .size(px(THUMB))
                 .flex_none()
-                .rounded_full()
+                .rounded(px(2.))
                 .bg(if on {
                     hex(theme::DARK_BACKGROUND)
                 } else {

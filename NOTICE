@@ -57,6 +57,15 @@ Hydra executable.
 - The Noto Sans font, embedded in the executable
   (crates/hydra-gpui/assets/fonts/): SIL Open Font License 1.1. Text: OFL.txt
   there (packages: licenses/OFL-NotoSans.txt).
+- The Pixelify Sans font (Copyright 2021 The Pixelify Sans Project Authors)
+  and the Hanken Grotesk font (Copyright 2021 The Hanken Grotesk Project
+  Authors), embedded in the executable from the same folder, each as fixed
+  weights made from the variable font; in Pixelify Sans, 2 B C D E G and Z
+  are redrawn to be told apart: SIL Open Font License 1.1. Texts:
+  OFL-PixelifySans.txt and OFL-HankenGrotesk.txt there (packages: licenses/).
+- gpui-ce's shaders (third_party/gpui-ce-render, with Chez Haruo's changes
+  listed in its CHEZ-HARUO.md): Apache License 2.0. Text: LICENSE-APACHE
+  there.
 - rusty-leveldb 4.0.2 with Hydra's patches (third_party/rusty-leveldb/): MIT.
   Text: third_party/rusty-leveldb/LICENSE (packages: in
   licenses/THIRD-PARTY-RUST.html).

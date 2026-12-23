@@ -802,7 +802,7 @@ impl GamePage {
                                 .child(
                                     div()
                                         .size(px(26.))
-                                        .rounded_full()
+                                        .rounded(px(4.))
                                         .bg(black(0.6))
                                         .flex()
                                         .items_center()
@@ -930,7 +930,7 @@ pub(crate) fn circle_button(
                 .id(SharedString::from(format!("{id}-face")))
                 .size(px(size_px))
                 .map(|d| crate::components::grow::scaled(d, s))
-                .rounded_full()
+                .rounded(px(4.))
                 .border_1()
                 .border_color(theme::border())
                 .bg(rest)

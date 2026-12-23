@@ -228,8 +228,8 @@ impl Render for ErrorFallback {
             )
             .child(
                 div()
-                    .text_size(px(24.))
-                    .font_weight(FontWeight::BOLD)
+                    .font_family(theme::PIXEL)
+                    .text_size(px(33.))
                     .text_color(hex(theme::MUTED))
                     .child(tr("app.error_boundary_title")),
             )

@@ -150,7 +150,7 @@ pub(crate) fn switch_with(
                 .top(px(2.))
                 .left(px(if on { 18. } else { 2. }))
                 .size(px(16.))
-                .rounded_full()
+                .rounded(px(4.))
                 .bg(if on { hex(theme::MUTED) } else { white(0.35) })
                 .shadow(vec![
                     gpui::BoxShadow::new(px(0.), px(1.), theme::black(0.4)).blur_radius(px(4.)),

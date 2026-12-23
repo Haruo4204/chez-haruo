@@ -1,10 +1,8 @@
 //! The button, in a theme and a size.
 //!
-//! A rounded, filled pill without a border: padding 8px 18px, min-height
-//! 40px, every property eased over 0.2s; 0.7 opacity while pressed, 0.5 and a
-//! `not-allowed` cursor when disabled. `small`: 28px, 0 12px,
-//! 12px text. Otherwise the text is 13.33px, and black on the primary
-//! button.
+//! A key (`key.rs`): a filled block with stepped corners and a darker side
+//! under it, its words in the pixel letters. 44px high, `small` 32px; 0.7
+//! opacity while pressed, 0.5 and a `not-allowed` cursor when disabled.
 
 use gpui::{
     AnyElement, ElementId, InteractiveElement, IntoElement, MotionDurationExt, ParentElement,
@@ -13,6 +11,7 @@ use gpui::{
 };
 
 use crate::assets::icon;
+use crate::components::key;
 use crate::custom_theme::{apply, slot};
 use crate::theme::{self, ease, hex, rgba8, white};
 
@@ -157,7 +156,14 @@ impl Button {
         let (size, color) = self.label_style();
         self.children.push(
             div()
-                .text_size(px(size))
+                .map(|d| {
+                    if self.small {
+                        d.text_size(px(size))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    } else {
+                        d.font_family(theme::PIXEL).text_size(px(22.))
+                    }
+                })
                 .whitespace_nowrap()
                 .when_some(color, |d, color| d.text_color(color))
                 .child(text.into())
@@ -175,7 +181,14 @@ impl Button {
                 .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
-                .text_size(px(size))
+                .map(|d| {
+                    if self.small {
+                        d.text_size(px(size))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    } else {
+                        d.font_family(theme::PIXEL).text_size(px(22.))
+                    }
+                })
                 .whitespace_nowrap()
                 .when_some(color, |d, color| d.text_color(color))
                 .child(text.into())
@@ -240,11 +253,11 @@ impl Button {
         let overrides = std::mem::take(&mut self.overrides);
         let base = div()
             .id(self.id)
-            .min_h(px(if small { 28. } else { 40. }))
+            .min_h(px(if small { 32. } else { 44. }))
             .px(px(if small { 12. } else { 18. }))
-            .when(!small, |d| d.py(px(8.)))
-            .rounded_full()
-            .border_1()
+            .when(!small, |d| d.py(px(6.)))
+            .rounded(px(super::key::CORNER))
+            .border_b(px(if small { 3. } else { 4. }))
             .flex()
             .flex_none()
             .items_center()
@@ -280,7 +293,7 @@ impl Button {
             });
         let themed = match theme {
             ButtonTheme::Primary => base
-                .border_color(white(0.0))
+                .border_color(key::side(key::main()))
                 .bg(crate::palette::accent())
                 .when(!disabled, |d| {
                     d.hover(move |s| {
@@ -291,19 +304,21 @@ impl Button {
                     })
                 }),
             ButtonTheme::Outline => base
-                .border_color(white(0.0))
-                .bg(white(0.08))
+                .border_color(key::side(key::plain()))
+                .bg(key::plain())
                 .when(!disabled, |d| {
-                    d.hover(move |s| apply::hover(s.bg(white(0.14)), own_slot.unwrap_or_default()))
+                    d.hover(move |s| {
+                        apply::hover(s.bg(key::over(key::plain())), own_slot.unwrap_or_default())
+                    })
                 }),
             ButtonTheme::Dark => base
-                .border_color(white(0.0))
+                .border_color(key::side(hex(theme::DARK_BACKGROUND)))
                 .bg(hex(theme::DARK_BACKGROUND))
                 .when(!disabled, |d| {
                     apply::with_hover(d, own_slot.unwrap_or_default())
                 }),
             ButtonTheme::Danger => base
-                .border_color(white(0.0))
+                .border_color(key::side(hex(theme::DANGER)))
                 .bg(hex(theme::DANGER))
                 .hover(move |s| apply::hover(s.bg(hex(0xb3203f)), own_slot.unwrap_or_default())),
             // linear-gradient(133deg, #14b9bb, #0a86d9), an inner glow and,

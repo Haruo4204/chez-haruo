@@ -685,7 +685,7 @@ pub fn render_parts<H: Host>(
                     div()
                         .id("video-big-play")
                         .size(px(size))
-                        .rounded_full()
+                        .rounded(px(4.))
                         .border_1()
                         .border_color(white(0.15))
                         .bg(black(0.55 + 0.15 * hover_t))
@@ -755,7 +755,7 @@ pub fn render_parts<H: Host>(
                     .child(
                         div()
                             .size(px(m.flash))
-                            .rounded_full()
+                            .rounded(px(4.))
                             .bg(black(0.5))
                             .opacity(1.0 - eased)
                             .transform(gpui::ElementTransform::scale(1.0 + 0.5 * eased))
@@ -818,7 +818,7 @@ pub fn render_parts<H: Host>(
                 .child(
                     div()
                         .size(px(m.seek))
-                        .rounded_full()
+                        .rounded(px(4.))
                         .bg(black(0.45 * alpha))
                         .flex()
                         .flex_col()
@@ -865,7 +865,7 @@ pub fn render_parts<H: Host>(
                         .gap(px(if fs { 12. } else { 10. }))
                         .px(px(if fs { 18. } else { 14. }))
                         .py(px(if fs { 10. } else { 8. }))
-                        .rounded_full()
+                        .rounded(px(4.))
                         .bg(black(0.55 * vol_alpha))
                         .child(
                             // the pulse is a scale: the pill keeps its size
@@ -1062,7 +1062,7 @@ pub fn render_parts<H: Host>(
                             div()
                                 .ml(px(-knob / 2.0))
                                 .size(px(knob))
-                                .rounded_full()
+                                .rounded(px(4.))
                                 .bg(hex(0xffffff))
                                 .shadow(vec![
                                     BoxShadow::new(px(0.), px(1.), black(0.5)).blur_radius(px(4.)),
@@ -1166,7 +1166,7 @@ pub fn render_parts<H: Host>(
                                         div()
                                             .ml(px(-6.))
                                             .size(px(12.))
-                                            .rounded_full()
+                                            .rounded(px(4.))
                                             .bg(hex(0xffffff))
                                             .shadow(vec![
                                                 BoxShadow::new(px(0.), px(1.), black(0.5))

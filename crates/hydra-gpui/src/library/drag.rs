@@ -404,7 +404,8 @@ impl LibraryPage {
         };
         drag.checked = (offset, grid.scroll_y);
         let x = f32::from(drag.pointer.x - page.origin.x) - grid.scroll_x - 4.0;
-        let y = f32::from(drag.pointer.y - page.origin.y) - grid.scroll_y - 4.0 + offset - grid.lead;
+        let y =
+            f32::from(drag.pointer.y - page.origin.y) - grid.scroll_y - 4.0 + offset - grid.lead;
         if let Some((lx, ly)) = drag.last_move
             && (x - lx).hypot(y - ly) < MOVE_MIN_DISTANCE
         {

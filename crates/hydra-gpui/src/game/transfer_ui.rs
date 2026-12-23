@@ -542,7 +542,7 @@ fn drive_card(
                         .relative()
                         .w_full()
                         .h(px(3.))
-                        .rounded_full()
+                        .rounded(px(4.))
                         .bg(white(0.08))
                         .overflow_hidden()
                         .child(
@@ -552,7 +552,7 @@ fn drive_card(
                                 .top_0()
                                 .bottom_0()
                                 .w(gpui::relative(used as f32 / 100.0))
-                                .rounded_full()
+                                .rounded(px(4.))
                                 .bg(rgba8(168, 162, 158, 0.6)),
                         )
                         .when(game_pct > 0.0, |d| {
@@ -650,14 +650,14 @@ fn progress(state: game_transfer::State, size: f64, cx: &mut Context<GamePage>) 
                 .mb(px(8.))
                 .w_full()
                 .h(px(4.))
-                .rounded_full()
+                .rounded(px(4.))
                 .bg(white(0.1))
                 .overflow_hidden()
                 .child(
                     div()
                         .id("transfer-fill")
                         .h_full()
-                        .rounded_full()
+                        .rounded(px(4.))
                         .bg(white(0.9))
                         .w(gpui::relative(pct as f32 / 100.0))
                         // the width eases over 0.3s

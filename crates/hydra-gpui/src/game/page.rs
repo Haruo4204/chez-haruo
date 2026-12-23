@@ -594,16 +594,12 @@ impl GamePage {
                         .gap(px(4.))
                         .child(
                             div()
-                                .text_size(px(18.))
-                                .font_weight(FontWeight::BOLD)
+                                .font_family(theme::PIXEL)
+                                .text_size(px(22.))
                                 .text_color(hex(theme::MUTED))
                                 .child(self.tr("game_page.details_failed")),
                         )
-                        .child(
-                            div()
-                                .text_color(hex(theme::BODY))
-                                .child(self.tr(hint)),
-                        ),
+                        .child(div().text_color(hex(theme::BODY)).child(self.tr(hint))),
                 )
                 .child(button)
                 .into_any_element(),

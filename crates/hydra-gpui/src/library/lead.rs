@@ -3,6 +3,7 @@
 //! The covers have their own page, All games.
 
 use super::*;
+use crate::components::key;
 use crate::components::painted_line::{OnClick, Piece, painted_line};
 
 /// Where the row with the page's name stands on the page of all games.
@@ -10,11 +11,13 @@ pub(super) const TOOLBAR_TOP: f32 = 24.0;
 const TOOLBAR_HEIGHT: f32 = 40.0;
 /// Over the main page's large picture.
 const HOME_TOP: f32 = 24.0;
+/// Around the large picture, inside its panel.
+const FRAME: f32 = 8.0;
 const RECENT_GAP: f32 = 28.0;
 /// A cover is at least this wide.
 const RECENT_LEAST: f32 = 200.0;
 const RECENT_MOST: usize = 7;
-const HEADING: f32 = 32.0;
+const HEADING: f32 = 36.0;
 const UNDER_HEADING: f32 = 18.0;
 /// Between the parts.
 const APART: f32 = 52.0;
@@ -109,7 +112,11 @@ impl Lead {
             .filter_map(|g| Some((last_played(g)?, g.clone())))
             .collect();
         played.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        self.played = played.into_iter().map(|(_, g)| g).take(RECENT_MOST + 1).collect();
+        self.played = played
+            .into_iter()
+            .map(|(_, g)| g)
+            .take(RECENT_MOST + 1)
+            .collect();
         let mut hours: Vec<Rc<Presentation>> = groups
             .iter()
             .filter(|g| play_time(g) >= 60_000.0)
@@ -237,14 +244,15 @@ impl LibraryPage {
             .whitespace_nowrap()
             .child(
                 div()
-                    .text_size(px(28.))
-                    .font_weight(FontWeight::BOLD)
+                    .font_family(theme::PIXEL)
+                    .text_size(px(33.))
                     .text_color(hex(theme::MUTED))
                     .child(self.shared.tr("sidebar.library")),
             )
             .child(
                 div()
-                    .text_size(px(18.))
+                    .font_family(theme::PIXEL)
+                    .text_size(px(22.))
                     .text_color(hex(theme::SUBTLE))
                     .child(self.groups.len().to_string()),
             )
@@ -290,12 +298,14 @@ impl LibraryPage {
                 .px(px(40.))
                 .flex()
                 .items_center()
-                .rounded_full()
-                .bg(white(0.08))
-                .hover(|s| s.bg(white(0.14)))
+                .rounded(px(key::CORNER))
+                .border_b(px(4.))
+                .border_color(key::side(key::plain()))
+                .bg(key::plain())
+                .hover(|s| s.bg(key::over(key::plain())))
                 .cursor_pointer()
-                .text_size(px(18.))
-                .font_weight(FontWeight::BOLD)
+                .font_family(theme::PIXEL)
+                .text_size(px(22.))
                 .text_color(hex(theme::MUTED))
                 .map(crate::components::focus::keyboard_button)
                 .on_click(|_, _, cx| crate::shell::navigate(String::from(ALL_PATH), cx))
@@ -333,18 +343,6 @@ impl LibraryPage {
                     px_of(w),
                 ));
             }
-            if let Some(logo) = self.logo(group, scale) {
-                let w = px_of(data::LOGO_DISPLAY_WIDTH);
-                jobs.push((
-                    logo,
-                    Recipe::Logo {
-                        w,
-                        h: px_of(120.0),
-                        scale,
-                    },
-                    w,
-                ));
-            }
         }
         for group in played.iter().skip(1).take(at.count) {
             let plan = self.plan_as(group, at.cover_w * scale, false, RECENT_KEY);
@@ -380,39 +378,34 @@ impl LibraryPage {
             Some(art) => (Some(art.image.clone()), None),
             None => (None, None),
         };
-        let logo = self
-            .logo(group, scale)
-            .and_then(|url| self.covers.get(&url))
-            .map(|logo| logo.image.clone());
-        let radius = gpui::Corners::all(px(8.));
+        // the panel's left part, for the words
+        let words = (width * 0.33).clamp(280.0, 460.0);
+        let radius = gpui::Corners::all(px(key::CORNER));
         let back = canvas(
             |_, _, _| (),
             move |b, _, window, _| {
                 window.paint_quad(
                     gpui::PaintQuad::new(b)
-                        .background(hex(0x1a1a1a))
+                        .background(hex(theme::DARK_BACKGROUND))
                         .corner_radii(radius),
                 );
+                // the picture keeps clear of the words
+                let b = Bounds {
+                    origin: gpui::point(b.origin.x + px(words), b.origin.y + px(FRAME)),
+                    size: gpui::size(
+                        b.size.width - px(words + FRAME),
+                        b.size.height - px(2.0 * FRAME),
+                    ),
+                };
                 if let Some(image) = picture {
                     let fit = crate::geom::cover_fit(b, crate::geom::image_aspect(&image));
                     let _ = window.paint_image(b, fit, radius, 0.0, image, 0, false);
                 }
-                // the words' side goes dark
-                let shade = gpui::linear_gradient(
-                    90.0,
-                    gpui::linear_color_stop(black(0.82), 0.0),
-                    gpui::linear_color_stop(black(0.0), 0.75),
-                );
-                window.paint_quad(
-                    gpui::PaintQuad::new(b)
-                        .background(shade)
-                        .corner_radii(radius),
-                );
                 if let Some(image) = side {
                     let size = px((height * 0.6).min(280.));
                     let boxed = Bounds {
                         origin: gpui::point(
-                            b.origin.x + b.size.width - size - px(64.),
+                            b.origin.x + (b.size.width - size) / 2.0,
                             b.origin.y + (b.size.height - size) / 2.0,
                         ),
                         size: gpui::size(size, size),
@@ -425,32 +418,23 @@ impl LibraryPage {
         )
         .absolute()
         .inset_0();
-        let name = match logo {
-            Some(image) => {
-                let s = image.size(0);
-                let (w, h) = (s.width.0 as f32, s.height.0 as f32);
-                let k = (400.0 / w.max(1.0)).min((height * 0.36).min(160.0) / h.max(1.0));
-                canvas(
-                    |_, _, _| (),
-                    move |b, _, window, _| {
-                        let r = gpui::Corners::default();
-                        let _ = window.paint_image(b, b, r, 0.0, image, 0, false);
-                    },
-                )
-                .w(px(w * k))
-                .h(px(h * k))
-                .into_any_element()
-            }
-            None => div()
-                .max_w(px(width - 96.0))
-                .text_size(px(48.))
-                .line_height(px(56.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(white(1.0))
-                .line_clamp(2)
-                .child(group.game.title().to_string())
-                .into_any_element(),
-        };
+        let title = group.game.title().to_string();
+        // the longest word has to fit
+        let longest = title.split_whitespace().map(|w| w.chars().count()).max();
+        let fits = (words - 72.0) / (longest.unwrap_or(1) as f32 * 0.62);
+        // the sizes at which the letters are whole pixels
+        let most = if height < 380.0 { 44.0 } else { 55.0 };
+        let letters = [55.0, 44.0, 33.0]
+            .into_iter()
+            .find(|size| *size <= fits.min(most))
+            .unwrap_or(22.0);
+        let name = div()
+            .font_family(theme::PIXEL)
+            .text_size(px(letters))
+            .line_height(px((letters * 1.05).round()))
+            .text_color(hex(theme::MUTED))
+            .line_clamp(3)
+            .child(title);
         let time = play_time(group);
         let mut said = Vec::new();
         if time >= 60_000.0 {
@@ -472,51 +456,47 @@ impl LibraryPage {
             .child(
                 div()
                     .absolute()
-                    .inset_0()
-                    .p(px(40.))
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(words))
+                    .p(px(if height < 380.0 { 28. } else { 36. }))
                     .flex()
                     .flex_col()
                     .justify_between()
                     .items_start()
                     .child(
                         div()
-                            .text_size(px(20.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(white(0.9))
-                            .child(self.shared.tr(if running {
-                                "library.running_now"
-                            } else {
-                                "library.keep_playing"
-                            })),
-                    )
-                    .child(
-                        div()
                             .flex()
                             .flex_col()
-                            .items_start()
-                            .gap(px(24.))
+                            .gap(px(14.))
+                            .child(
+                                div()
+                                    .font_family(theme::PIXEL)
+                                    .text_size(px(22.))
+                                    .text_color(crate::palette::accent())
+                                    .child(self.shared.tr(if running {
+                                        "library.running_now"
+                                    } else {
+                                        "library.keep_playing"
+                                    })),
+                            )
                             .child(name)
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(20.))
-                                    .child(play_button(
-                                        "keep-playing-play".into(),
-                                        group,
-                                        64.0,
-                                        true,
-                                        running,
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_size(px(18.))
-                                            .text_color(white(0.9))
-                                            .whitespace_nowrap()
-                                            .child(said.join("  \u{b7}  ")),
-                                    ),
+                                    .text_size(px(17.))
+                                    .line_height(px(25.))
+                                    .text_color(hex(theme::BODY))
+                                    .children(said.into_iter().map(|line| div().child(line))),
                             ),
-                    ),
+                    )
+                    .child(play_button(
+                        "keep-playing-play".into(),
+                        group,
+                        68.0,
+                        true,
+                        running,
+                    )),
             )
             .into_any_element()
     }
@@ -670,9 +650,9 @@ fn heading(text: SharedString) -> gpui::Div {
     div()
         .h(px(HEADING))
         .mb(px(UNDER_HEADING))
-        .text_size(px(24.))
+        .font_family(theme::PIXEL)
+        .text_size(px(33.))
         .line_height(px(HEADING))
-        .font_weight(FontWeight::BOLD)
         .text_color(hex(theme::MUTED))
         .whitespace_nowrap()
         .child(text)
@@ -693,32 +673,26 @@ pub(super) fn play_button(
     );
     // padding, glyph, words
     let (pad, glyph, words) = match height {
-        h if h > 56.0 => (40., 20., 22.),
-        h if h > 40.0 => (24., 14., 16.),
+        h if h > 56.0 => (36., 24., 33.),
+        h if h > 40.0 => (20., 16., 22.),
         _ => (12., 12., theme::BUTTON_SIZE),
     };
-    let (fill, over, ink) = if running || !loud {
-        (white(0.12), white(0.22), white(1.0))
+    let fill = if running || !loud {
+        key::plain()
     } else {
-        (
-            crate::palette::accent(),
-            crate::palette::accent_hover(),
-            crate::palette::on_accent(),
-        )
+        key::main()
     };
-    div()
+    let ink = key::ink(fill);
+    let face = div()
         .id(id)
         .h(px(height))
         .px(px(pad))
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(8.))
-        .rounded_full()
-        .bg(fill)
-        .hover(move |s| s.bg(over))
-        .active(|s| s.opacity(theme::ACTIVE_OPACITY))
-        .cursor_pointer()
+        .gap(px(12.))
+        .cursor_pointer();
+    key::key_with(face, fill, if height > 56.0 { 8.0 } else { 4.0 })
         .map(crate::components::focus::keyboard_button)
         .on_click(move |_, _, cx| {
             // not the cover's own click under it
@@ -741,8 +715,8 @@ pub(super) fn play_button(
         .child(
             div()
                 .whitespace_nowrap()
+                .font_family(theme::PIXEL)
                 .text_size(px(words))
-                .font_weight(FontWeight::BOLD)
                 .text_color(ink)
                 .child(crate::app::tr(if running {
                     "game_details.close"

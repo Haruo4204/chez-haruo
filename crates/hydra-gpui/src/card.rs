@@ -639,9 +639,9 @@ pub fn card(
                 div()
                     .w_full()
                     .text_center()
-                    .text_size(px(20.))
+                    .font_family(theme::PIXEL)
+                    .text_size(px(22.))
                     .line_height(px(26.))
-                    .font_weight(FontWeight::BOLD)
                     .text_color(crate::palette::accent())
                     .line_clamp(4)
                     .child(info.title.clone()),

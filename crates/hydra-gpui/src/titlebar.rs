@@ -75,6 +75,7 @@ use gpui_elements::editable_text::{EditableTextState, StringStorage, TextChanged
 use crate::assets::icon;
 use crate::cloud_mark::{self, CloudMark};
 use crate::components::download_icon::DownloadIcon;
+use crate::components::key;
 use crate::custom_theme::{apply, slot};
 use crate::data::Shared;
 use crate::library::LibraryPage;
@@ -91,9 +92,7 @@ const NAV_ARROW_SIZE: f32 = 28.0;
 /// Between the back and forward arrows.
 const NAV_ARROW_GAP: f32 = 2.0;
 /// The window's width from which the name stands in full.
-const WORD_FROM: f32 = 1370.0;
-/// Below this width the menu goes without its icons.
-const ICONS_FROM: f32 = 1140.0;
+const WORD_FROM: f32 = 1290.0;
 /// The logo's rising sun.
 const SUN: u32 = 0xf39bb0;
 
@@ -275,7 +274,6 @@ impl TitleBar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         use crate::nav::RouteName;
-        let icons = window.viewport_size().width >= px(ICONS_FROM);
         let location = crate::nav::Location::parse(&self.route);
         let route = location.route();
         let home = route == RouteName::Library && location.param("view") != Some("all");
@@ -292,7 +290,12 @@ impl TitleBar {
             crate::shell::animating();
         }
         let entries: [(&'static str, &'static str, &'static str, bool); 5] = [
-            (crate::library::lead::HOME_PATH, "home", "library.home", home),
+            (
+                crate::library::lead::HOME_PATH,
+                "home",
+                "library.home",
+                home,
+            ),
             (
                 crate::library::lead::ALL_PATH,
                 "book",
@@ -319,14 +322,14 @@ impl TitleBar {
             ),
         ];
         let entries = entries.map(|(path, glyph, label, active)| {
-            let color = hex(if active { theme::MUTED } else { theme::SUBTLE });
-            let tint = if active {
-                crate::palette::accent()
+            let color = if active {
+                crate::palette::on_accent()
             } else {
                 hex(theme::SUBTLE)
             };
-            // the arrow of Downloads stays: it shows how far a download is
-            let bare = !icons && path != "/downloads";
+            let tint = color;
+            // only Downloads has an icon: it shows how far a download is
+            let bare = path != "/downloads" || (compact && self.download_icon.idle());
             let glyph = if path == "/downloads" {
                 self.download_icon
                     .element(tint, now, landed_at)
@@ -342,15 +345,15 @@ impl TitleBar {
             div()
                 .id(path)
                 .occlude()
-                .h(px(36.))
-                .px(px(if compact { 10. } else { 14. }))
+                .h(px(44.))
+                .px(px(if compact { 8. } else { 14. }))
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap(px(8.))
-                .rounded_full()
+                .rounded(px(key::CORNER))
                 .bg(if active {
-                    crate::palette::selected()
+                    crate::palette::accent()
                 } else {
                     white(0.0)
                 })
@@ -363,7 +366,8 @@ impl TitleBar {
                 .child(
                     div()
                         .whitespace_nowrap()
-                        .text_size(px(theme::BODY_SIZE))
+                        .font_family(theme::PIXEL)
+                        .text_size(px(22.))
                         .text_color(color)
                         .child(crate::app::tr(label)),
                 )
@@ -381,42 +385,49 @@ impl TitleBar {
     /// button.
     fn install_button(&self, compact: bool) -> gpui::AnyElement {
         let ink = hex(theme::MUTED);
-        div()
+        let face = div()
             .id("install-a-game")
             .occlude()
-            .h(px(36.))
+            .h(px(46.))
             .px(px(16.))
             .flex()
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .rounded_full()
-            .bg(white(0.08))
-            .transitions(|t| t.bg(millis(200).with_easing(ease)))
-            .hover(|s| s.bg(white(0.14)))
-            .active(|s| s.opacity(theme::ACTIVE_OPACITY))
-            .cursor_pointer()
+            .cursor_pointer();
+        let button = key::key(face, key::plain())
             .map(crate::components::focus::keyboard_button)
             .on_click(|_, _, cx| crate::library_modals::open_add(cx))
             .child(
                 svg()
                     .path(icon("plus"))
-                    .size(px(14.))
+                    .size(px(16.))
                     .flex_none()
                     .text_color(ink),
             )
-            .child(
-                div()
-                    .whitespace_nowrap()
-                    .text_size(px(theme::BUTTON_SIZE))
-                    .text_color(ink)
-                    .child(crate::app::tr(if compact {
-                        "discover.install"
-                    } else {
-                        "discover.install_a_game"
-                    })),
+            // a narrow bar keeps the plus, and says the rest under the pointer
+            .when(!compact, |d| {
+                d.child(
+                    div()
+                        .whitespace_nowrap()
+                        .font_family(theme::PIXEL)
+                        .text_size(px(22.))
+                        .text_color(ink)
+                        .child(crate::app::tr("discover.install_a_game")),
+                )
+            });
+        if compact {
+            let says = crate::app::tr("discover.install_a_game");
+            crate::components::tooltip::attach(
+                button,
+                "install-a-game",
+                says,
+                crate::components::tooltip::Place::Bottom,
             )
             .into_any_element()
+        } else {
+            button.into_any_element()
+        }
     }
 }
 
@@ -768,17 +779,21 @@ impl Render for TitleBar {
             )
             .child(menu);
 
-        let border = if focused { hex(0xdadbe1) } else { white(0.0) };
+        let border = if focused {
+            crate::palette::accent()
+        } else {
+            white(0.0)
+        };
         let field = div()
             .id("search-field")
             .occlude()
             .w_full()
             .max_w(px(340.))
-            .h(px(36.))
-            .rounded_full()
-            .border_1()
+            .h(px(46.))
+            .rounded(px(key::CORNER))
+            .border_2()
             .border_color(border)
-            .bg(white(0.06))
+            .bg(hex(0x1a1a1a))
             .map(|d| {
                 if focused {
                     // .title-bar-search--focused
@@ -787,7 +802,7 @@ impl Render for TitleBar {
                         slot::TITLE_BAR_SEARCH,
                     )
                 } else {
-                    apply::surface(d, slot::TITLE_BAR_SEARCH, 18.)
+                    apply::surface(d, slot::TITLE_BAR_SEARCH, key::CORNER)
                 }
             })
             .transitions(|t| {
@@ -848,17 +863,22 @@ impl Render for TitleBar {
                 },
             )
             .child(
-                svg()
-                    .path(icon("search"))
-                    .size(px(14.))
+                // the logo's pink, as an 8-bit cursor waiting for letters
+                div()
+                    .w(px(10.))
+                    .h(px(20.))
                     .flex_none()
-                    .text_color(hex(theme::SUBTLE)),
+                    .bg(crate::palette::accent()),
             )
             .child(
                 text_input("title-bar-search")
                     .state(search.downgrade())
                     .placeholder(if !hydra_core::config::ONLINE_SERVICES {
-                        self.shared.tr("search.placeholder")
+                        self.shared.tr(if wide {
+                            "search.placeholder"
+                        } else {
+                            "search.placeholder_short"
+                        })
                     } else if self.on_library {
                         self.shared.tr("header.search_library")
                     } else {
@@ -873,24 +893,16 @@ impl Render for TitleBar {
                         apply::selection(slot::TITLE_BAR_SEARCH_INPUT)
                             .unwrap_or(theme::hsla(hex(0x3e62c0))),
                     )
-                    .caret_color(theme::hsla(hex(0xdadbe1)))
-                    .caret_w(px(1.))
+                    .caret_color(theme::hsla(crate::palette::accent()))
+                    .caret_w(px(3.))
                     .flex_1()
-                    .text_size(px(theme::HINT_SIZE))
+                    .font_family(theme::PIXEL)
+                    .text_size(px(22.))
                     .text_color(
                         apply::text_color(slot::TITLE_BAR_SEARCH_INPUT).unwrap_or(hex(0xdadbe1)),
                     )
                     .map(|input| crate::components::input_viewport::input_viewport(input, &search)),
             )
-            .when(!has_text && !focused && wide, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .text_size(px(theme::SMALL_SIZE))
-                        .text_color(hex(theme::SUBTLE))
-                        .child("Ctrl K"),
-                )
-            })
             .when(has_text, |d| {
                 d.child(
                     div()

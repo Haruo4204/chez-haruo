@@ -193,7 +193,7 @@ pub fn field(
         .focus(move |s| apply::focus(s.border_color(focus), field_slot))
         .flex()
         .items_center()
-        .px(px(8.))
+        .px(px(14.))
         .overflow_hidden()
         // a tab stop (Tab focuses the field; its border turns #dadbe1)
         .when_some(

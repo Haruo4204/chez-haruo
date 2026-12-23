@@ -4,9 +4,11 @@ use std::time::Instant;
 
 use gpui::{Hsla, Rgba};
 
-pub const FONT: &str = "Noto Sans";
+pub const FONT: &str = "Hanken Grotesk";
+/// The 8-bit letters: names, headings and buttons. Never long text.
+pub const PIXEL: &str = "Pixelify Sans";
 
-/// The window root's font: [`FONT`] with the fonts Chromium's system
+/// The window root's font: [`FONT`] with Noto Sans for the scripts it lacks, and the fonts Chromium's system
 /// fallback finds for what Noto Sans lacks (math letters, symbols, historic
 /// scripts). Parley's own fallback looks fonts up per script, and for the
 /// Common script it found none for, say, U+1D56C (a leaderboard name drew
@@ -28,15 +30,22 @@ pub fn root_font<E: gpui::Styled>(mut el: E) -> E {
 #[cfg(windows)]
 const FONT_FALLBACKS: &[&str] = &[
     "Segoe UI Emoji",
+    "Noto Sans",
     "Cambria Math",
     "Segoe UI Symbol",
     "Segoe UI Historic",
 ];
 #[cfg(target_os = "macos")]
-const FONT_FALLBACKS: &[&str] = &["Apple Color Emoji", "STIX Two Math", "Apple Symbols"];
+const FONT_FALLBACKS: &[&str] = &[
+    "Apple Color Emoji",
+    "Noto Sans",
+    "STIX Two Math",
+    "Apple Symbols",
+];
 #[cfg(not(any(windows, target_os = "macos")))]
 const FONT_FALLBACKS: &[&str] = &[
     "Noto Color Emoji",
+    "Noto Sans",
     "Noto Sans Math",
     "Noto Sans Symbols",
     "Noto Sans Symbols 2",
@@ -126,12 +135,12 @@ pub fn border() -> Rgba {
     gpui::rgb(crate::palette::active().border)
 }
 
-pub const BODY_SIZE: f32 = 14.0;
-pub const HINT_SIZE: f32 = 13.0;
-pub const SMALL_SIZE: f32 = 12.0;
-pub const TINY_SIZE: f32 = 11.0;
-/// Chromium doesn't inherit font-size into <button>/<input>: 13.33px.
-pub const BUTTON_SIZE: f32 = 13.33;
+pub const BODY_SIZE: f32 = 15.0;
+pub const HINT_SIZE: f32 = 14.0;
+pub const SMALL_SIZE: f32 = 13.0;
+pub const TINY_SIZE: f32 = 12.0;
+/// The words on buttons and in fields.
+pub const BUTTON_SIZE: f32 = 15.0;
 
 /// Software rendering: the main window draws on Windows' WARP (Direct3D on
 /// the CPU, a PC whose GPU has no Direct3D 11 driver). Set once the main

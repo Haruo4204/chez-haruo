@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::assets::icon;
+use crate::components::key;
 use crate::theme::{self, ease, hex, white};
 
 /// Hydra's outline button with a `border` color (the hero's is the muted
@@ -65,18 +66,19 @@ pub fn outline_button_in(
     });
     let glyph_color = apply::icon_color(slot).unwrap_or(color);
     let (fill, fill_hover) = if main {
-        let accent = crate::palette::accent();
-        (accent, crate::palette::accent_hover())
+        (key::main(), key::over(key::main()))
     } else {
-        (white(0.1), white(0.18))
+        (key::plain(), key::over(key::plain()))
     };
     div()
         .id(id)
-        .h(px(40.))
-        .px(px(if label.is_some() { 20. } else { 12. }))
-        .rounded_full()
+        .h(px(44.))
+        .px(px(if label.is_some() { 20. } else { 14. }))
+        .rounded(px(key::CORNER))
+        .border_b(px(4.))
+        .border_color(key::side(fill))
         .bg(fill)
-        .map(|d| apply::text(apply::surface(d, slot, 20.), slot))
+        .map(|d| apply::text(apply::surface(d, slot, key::CORNER), slot))
         .map(|d| apply::boxed(d, slot, apply::BoxProps::INNER_HEIGHT))
         .transitions(|t| {
             crate::custom_theme::apply::eased(t.bg(millis(200).with_easing(ease)), slot)
@@ -106,7 +108,8 @@ pub fn outline_button_in(
         .when_some(label, |d, l| {
             d.child(
                 div()
-                    .text_size(px(theme::BUTTON_SIZE))
+                    .font_family(theme::PIXEL)
+                    .text_size(px(22.))
                     .text_color(color)
                     .whitespace_nowrap()
                     .child(l),

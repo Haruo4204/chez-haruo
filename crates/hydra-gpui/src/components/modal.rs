@@ -378,8 +378,8 @@ fn modal_frame_inner(
                                     .overflow_hidden()
                                     .line_clamp(MODAL_TITLE_LINES)
                                     .text_ellipsis()
-                                    .text_size(px(if setup_title { 16. } else { 16.38 }))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_family(theme::PIXEL)
+                                    .text_size(px(22.))
                                     .text_color(hex(if setup_title {
                                         theme::MUTED
                                     } else {
@@ -466,7 +466,7 @@ fn modal_frame_inner(
                     // svg.modal__close-button-icon (its own color, else the button's)
                     svg()
                         .path(icon("x"))
-                        .size(px(24.))
+                        .size(px(16.))
                         .text_color(
                             crate::custom_theme::apply::icon_color(
                                 crate::custom_theme::slot::MODAL_CLOSE_ICON,

@@ -39,7 +39,7 @@ pub fn animating() {
     ANIMATING.with(|a| a.set(true));
 }
 
-pub const TITLE_BAR_HEIGHT: f32 = 56.0;
+pub const TITLE_BAR_HEIGHT: f32 = 76.0;
 
 pub struct Shell {
     /// The window's own focus (the document body): the keys reach the

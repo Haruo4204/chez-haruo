@@ -122,7 +122,7 @@ pub fn check_box_indeterminate() -> Stateful<Div> {
             div()
                 .w(px(8.))
                 .h(px(2.))
-                .rounded_full()
+                .rounded(px(4.))
                 .bg(palette::on_accent()),
         )
 }

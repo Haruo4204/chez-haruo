@@ -19,6 +19,7 @@ pub mod guide_link;
 pub mod image_crop;
 pub mod inline_edit;
 pub(crate) mod input_viewport;
+pub mod key;
 pub mod leaderboard_notification;
 pub mod like_burst;
 pub mod menu_keys;

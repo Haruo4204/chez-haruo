@@ -514,12 +514,7 @@ pub fn format_play_time(i18n: &I18n, ms: f64, short: bool) -> String {
 }
 
 /// `size`: what the game's files were measured at.
-pub fn card_info(
-    group: &Presentation,
-    size: Option<u64>,
-    prefs: &Value,
-    i18n: &I18n,
-) -> CardInfo {
+pub fn card_info(group: &Presentation, size: Option<u64>, prefs: &Value, i18n: &I18n) -> CardInfo {
     let game = &group.game;
     let active: Vec<&library::LibraryGame> = group
         .members

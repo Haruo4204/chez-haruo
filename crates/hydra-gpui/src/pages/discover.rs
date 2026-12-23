@@ -399,7 +399,12 @@ impl DiscoverPage {
                             .font_weight(FontWeight::MEDIUM)
                             .child(game.title.clone()),
                     )
-                    .child(div().text_size(px(14.)).text_color(hex(theme::BODY)).child(under)),
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(hex(theme::BODY))
+                            .child(under),
+                    ),
             )
             .into_any_element()
     }
@@ -457,7 +462,7 @@ impl DiscoverPage {
                     div()
                         .size(px(44.))
                         .flex_none()
-                        .rounded_full()
+                        .rounded(px(crate::components::key::CORNER))
                         .bg(crate::palette::selected())
                         .flex()
                         .items_center()
@@ -588,8 +593,10 @@ impl DiscoverPage {
             shown.push(self.feature(game, width, cx));
         }
         for (title, games) in sections {
-            let games: Vec<Suggestion> =
-                games.into_iter().filter(|game| best.as_ref() != Some(game)).collect();
+            let games: Vec<Suggestion> = games
+                .into_iter()
+                .filter(|game| best.as_ref() != Some(game))
+                .collect();
             let grid = self.grid(title, &games, 2, width, cx);
             shown.push(titled(tr(title), grid));
         }
@@ -637,9 +644,9 @@ impl DiscoverPage {
                     .gap(px(14.))
                     .child(
                         div()
-                            .text_size(px(36.))
+                            .font_family(theme::PIXEL)
+                            .text_size(px(44.))
                             .line_height(px(42.))
-                            .font_weight(FontWeight::BOLD)
                             .text_color(white(1.0))
                             .child(game.title.clone()),
                     )
@@ -656,11 +663,13 @@ impl DiscoverPage {
                             .px(px(24.))
                             .flex()
                             .items_center()
-                            .rounded_full()
+                            .rounded(px(crate::components::key::CORNER))
+                            .border_b(px(6.))
+                            .border_color(crate::components::key::side(crate::palette::accent()))
                             .bg(crate::palette::accent())
-                            .text_color(theme::black(0.9))
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::BOLD)
+                            .text_color(crate::palette::on_accent())
+                            .font_family(theme::PIXEL)
+                            .text_size(px(22.))
                             .child(tr("discover.see_game")),
                     ),
             )
@@ -736,8 +745,8 @@ fn price_line(price: &Price, size: f32) -> gpui::Div {
 
 fn heading(text: SharedString) -> gpui::Div {
     div()
-        .text_size(px(24.))
-        .font_weight(FontWeight::BOLD)
+        .font_family(theme::PIXEL)
+        .text_size(px(33.))
         .child(text)
 }
 
@@ -774,8 +783,8 @@ impl Render for DiscoverPage {
                     .gap(px(6.))
                     .child(
                         div()
-                            .text_size(px(28.))
-                            .font_weight(FontWeight::BOLD)
+                            .font_family(theme::PIXEL)
+                            .text_size(px(33.))
                             .child(tr("discover.title")),
                     )
                     .child(
