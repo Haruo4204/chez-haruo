@@ -1,5 +1,5 @@
-//! The window: the 40px title bar over the sidebar and the routed page (no
-//! header, no bottom panel), with a history for the title bar's
+//! The window: the top bar (the menu, the search, Install a game) over the
+//! routed page, with a history for the title bar's
 //! back/forward arrows.
 
 use std::cell::Cell;
@@ -17,7 +17,6 @@ use crate::data::{Loaded, Shared};
 use crate::game::GamePage;
 use crate::library::LibraryPage;
 use crate::nav::{GameRoute, Location, NavEvent, RouteName};
-use crate::sidebar::Sidebar;
 use crate::theme;
 use crate::titlebar::TitleBar;
 use crate::{Args, frames};
@@ -26,7 +25,7 @@ use gpui::prelude::FluentBuilder;
 thread_local! {
     /// Set by any view that asked for another animation frame this frame.
     pub static ANIMATING: Cell<bool> = const { Cell::new(false) };
-    /// The `.container` width (the window right of the sidebar), for
+    /// The page's width (the window's), for
     /// page-max-width / page-min-width container queries.
     static CONTAINER_WIDTH: Cell<f32> = const { Cell::new(0.0) };
 }
@@ -40,7 +39,7 @@ pub fn animating() {
     ANIMATING.with(|a| a.set(true));
 }
 
-pub const TITLE_BAR_HEIGHT: f32 = 40.0;
+pub const TITLE_BAR_HEIGHT: f32 = 56.0;
 
 pub struct Shell {
     /// The window's own focus (the document body): the keys reach the
@@ -50,7 +49,6 @@ pub struct Shell {
     args: Rc<Args>,
     loader: Loader,
     title_bar: Entity<TitleBar>,
-    sidebar: Entity<Sidebar>,
     page: Entity<LibraryPage>,
     game: Option<Entity<GamePage>>,
     context_game_options: Option<Entity<GamePage>>,
@@ -60,6 +58,7 @@ pub struct Shell {
     /// A search from another page: the catalogue's title once it is up.
     pending_catalogue_title: Option<String>,
     /// The speed history lives in the download slice for the session.
+    discover: Option<Entity<crate::pages::discover::DiscoverPage>>,
     storage: Option<Entity<crate::pages::storage::StoragePage>>,
     downloads: Option<Entity<crate::pages::downloads::DownloadsPage>>,
     settings: Option<Entity<crate::pages::settings::SettingsPage>>,
@@ -81,7 +80,6 @@ pub struct Shell {
     index: usize,
     /// Middle-click autoscroll while active.
     autoscroll: Option<crate::autoscroll::Autoscroll>,
-    sidebar_width: f32,
 }
 
 /// The path the window opens on: `--game`, `--path`, else the Library.
@@ -426,14 +424,6 @@ pub fn send(event: NavEvent, cx: &mut gpui::App) {
 }
 
 impl Shell {
-    /// The sidebar's width under a theme's `.sidebar` width limits.
-    fn themed_sidebar_width(&self) -> f32 {
-        crate::custom_theme::apply::themed_width(
-            crate::custom_theme::slot::SIDEBAR,
-            self.sidebar_width,
-        )
-    }
-
     pub fn new(
         shared: Rc<Shared>,
         args: Rc<Args>,
@@ -442,8 +432,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let loader = Loader::new(6);
-        let sidebar = cx.new(|cx| Sidebar::new(shared.clone(), loader.clone(), window, cx));
-        let sidebar_width = sidebar.read(cx).width();
         let page =
             cx.new(|cx| LibraryPage::new(shared.clone(), loader.clone(), args.clone(), window, cx));
         let title_bar = cx.new(|cx| TitleBar::new(shared.clone(), page.downgrade(), window, cx));
@@ -453,25 +441,6 @@ impl Shell {
                 window,
                 |this: &mut Shell, _, ev: &NavEvent, window, cx| {
                     this.on_nav(ev.clone(), window, cx)
-                },
-            ),
-            cx.subscribe_in(
-                &sidebar,
-                window,
-                |this: &mut Shell, _, ev: &NavEvent, window, cx| {
-                    this.on_nav(ev.clone(), window, cx)
-                },
-            ),
-            cx.subscribe_in(
-                &sidebar,
-                window,
-                |this: &mut Shell, _, ev: &crate::sidebar::SidebarResized, _, cx| {
-                    this.sidebar_width = ev.0;
-                    // .title-bar__brand: var(--sidebar-width), set while dragging
-                    let width = ev.0;
-                    this.title_bar
-                        .update(cx, |bar, cx| bar.set_sidebar_width(width, cx));
-                    cx.notify();
                 },
             ),
             cx.subscribe_in(
@@ -495,7 +464,7 @@ impl Shell {
             })
             .detach();
         }
-        // a download flying into the sidebar draws at window level
+        // a download flying into the menu draws at window level
         if let Some(indicator) = crate::services::download_indicator::entity(cx) {
             cx.observe(&indicator, |_, i, cx| {
                 if i.read(cx).animating() {
@@ -527,13 +496,13 @@ impl Shell {
             args: args.clone(),
             loader,
             title_bar,
-            sidebar,
             page,
             game: None,
             context_game_options: None,
             home: None,
             catalogue: None,
             pending_catalogue_title: None,
+            discover: None,
             storage: None,
             downloads: None,
             settings: None,
@@ -550,7 +519,6 @@ impl Shell {
             history: vec![start_path(&args)],
             index: 0,
             autoscroll: None,
-            sidebar_width,
         };
         shell.show(window, cx);
         // the own profile and the leaderboards load ahead: once the first
@@ -588,7 +556,6 @@ impl Shell {
         self.groups = Rc::new(groups.clone());
         self.all_groups = Rc::new(all_groups);
         crate::app::set_library(self.groups.clone());
-        self.sidebar.update(cx, |s, cx| s.set_library(&groups, cx));
         // the Epic library artwork queue (signed in)
         crate::services::epic_artwork_queue::schedule(&groups);
         self.page
@@ -599,8 +566,6 @@ impl Shell {
         if let (Some(game), Some(route)) = (self.game.clone(), self.location().game()) {
             let entry = self.find_entry(&route);
             game.update(cx, |g, cx| g.set_entry(entry, cx));
-            self.sidebar
-                .update(cx, |s, cx| s.set_active(RouteName::Game, Some(route), cx));
         }
         cx.refresh_windows();
     }
@@ -630,6 +595,12 @@ impl Shell {
         match event {
             NavEvent::Navigate(path) => {
                 if self.history[self.index] == path {
+                    // "Install a game" on Discover itself: back to its search
+                    if path == "/discover"
+                        && let Some(page) = &self.discover
+                    {
+                        page.update(cx, |p, cx| p.on_enter(cx));
+                    }
                     return;
                 }
                 self.history.truncate(self.index + 1);
@@ -828,6 +799,28 @@ impl Shell {
             )
             .detach();
             self.downloads = Some(page);
+        }
+        if route != RouteName::Discover
+            && let Some(page) = &self.discover
+        {
+            page.update(cx, |p, _| p.release(window));
+        }
+        if route == RouteName::Discover {
+            match &self.discover {
+                Some(page) => page.update(cx, |p, cx| p.on_enter(cx)),
+                None => {
+                    let page = cx.new(crate::pages::discover::DiscoverPage::new);
+                    cx.subscribe_in(
+                        &page,
+                        window,
+                        |this: &mut Shell, _, ev: &NavEvent, window, cx| {
+                            this.on_nav(ev.clone(), window, cx)
+                        },
+                    )
+                    .detach();
+                    self.discover = Some(page);
+                }
+            }
         }
         // the storage manager reads the drives each time it opens
         if let Some(page) = self.storage.take() {
@@ -1057,6 +1050,13 @@ impl Shell {
                 location.param("openCloudSavePathApproval") == Some("1"),
             );
             let page = cx.new(|cx| GamePage::new(shared, loader, args, game, entry, window, cx));
+            // Discover's Install; going back to the page doesn't ask again
+            if location.param("install") == Some("1") {
+                let mut plain = location.clone();
+                plain.query.retain(|(name, _)| name != "install");
+                self.history[self.index] = plain.to_path();
+                page.update(cx, |p, _| p.install_when_loaded());
+            }
             if location.param("reviews") == Some("true") {
                 page.update(cx, |p, cx| p.scroll_to_reviews_later(cx));
             }
@@ -1106,8 +1106,6 @@ impl Shell {
         };
         crate::search::set_route(search_route, search_text, cx);
         self.track_screen(&location, window, cx);
-        self.sidebar
-            .update(cx, |s, cx| s.set_active(route, active, cx));
         cx.notify();
     }
 
@@ -1278,8 +1276,7 @@ impl Render for Shell {
                 .child(screen);
         }
         crate::services::error_screen::arm();
-        CONTAINER_WIDTH
-            .with(|w| w.set(f32::from(window.viewport_size().width) - self.themed_sidebar_width()));
+        CONTAINER_WIDTH.with(|w| w.set(f32::from(window.viewport_size().width)));
         let route = self.location().route();
         // the game page sets its own title (it knows the game's name)
         if route != RouteName::Game {
@@ -1290,6 +1287,9 @@ impl Render for Shell {
             (RouteName::Library, _) => self.page.clone().into_any_element(),
             (RouteName::Downloads, _) if self.downloads.is_some() => {
                 self.downloads.clone().unwrap().into_any_element()
+            }
+            (RouteName::Discover, _) if self.discover.is_some() => {
+                self.discover.clone().unwrap().into_any_element()
             }
             (RouteName::Storage, _) if self.storage.is_some() => {
                 self.storage.clone().unwrap().into_any_element()
@@ -1398,8 +1398,8 @@ impl Render for Shell {
                     this.on_nav(NavEvent::Forward, window, cx);
                 }),
             )
-            // The title bar and the sidebar are cached views: scrolling the
-            // page doesn't rebuild them.
+            // The top bar is a cached view: scrolling the page doesn't
+            // rebuild it.
             .child(
                 self.title_bar
                     .clone()
@@ -1411,17 +1411,6 @@ impl Render for Shell {
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(
-                        div()
-                            .w(px(self.themed_sidebar_width()))
-                            .h_full()
-                            .flex_none()
-                            .child(
-                                self.sidebar
-                                    .clone()
-                                    .cached(StyleRefinement::default().size_full()),
-                            ),
-                    )
                     // article.container > section.container__content: a
                     // custom theme's backgrounds behind the page
                     .child(

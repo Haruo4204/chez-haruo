@@ -35,7 +35,6 @@ use crate::gradients::{GradientCache, paint_vertical};
 use crate::images::{self, ImageCache, Recipe};
 use crate::scroll::SmoothScroll;
 use crate::shell;
-use crate::sidebar::scrollbar;
 use crate::theme::{self, Tween, black, ease, hex, white};
 
 mod custom_order;
@@ -666,7 +665,7 @@ impl LibraryPage {
     fn grid(&self, window: &Window, now: Instant) -> Grid {
         let page = self.page_bounds.get().map(|b| b.size).unwrap_or_else(|| {
             let v = window.viewport_size();
-            gpui::size(v.width - px(250.), v.height - px(shell::TITLE_BAR_HEIGHT))
+            gpui::size(v.width, v.height - px(shell::TITLE_BAR_HEIGHT))
         });
         let (pw, ph) = (f32::from(page.width), f32::from(page.height));
         let section = pw - 9.0;
@@ -1021,12 +1020,10 @@ impl LibraryPage {
             div()
                 .id(id)
                 .h(px(40.))
-                .px(px(12.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(if open { hex(0xdadbe1) } else { theme::border() })
-                .when(!open, |d| d.hover(|s| s.border_color(white(0.5))))
-                .bg(hex(theme::BACKGROUND))
+                .px(px(16.))
+                .rounded_full()
+                .bg(white(if open { 0.16 } else { 0.08 }))
+                .when(!open, |d| d.hover(|s| s.bg(white(0.14))))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -1157,15 +1154,13 @@ impl LibraryPage {
             .id("add-game")
             .map(crate::components::focus::keyboard_button)
             .size(px(40.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme::border())
-            .bg(white(0.0))
-            .map(|d| crate::custom_theme::apply::surface(d, action_slot, 8.))
+            .rounded_full()
+            .bg(white(0.08))
+            .map(|d| crate::custom_theme::apply::surface(d, action_slot, 20.))
             .transitions(move |t| {
                 crate::custom_theme::apply::eased(t.bg(millis(200).with_easing(ease)), action_slot)
             })
-            .hover(move |s| crate::custom_theme::apply::hover(s.bg(white(0.1)), action_slot))
+            .hover(move |s| crate::custom_theme::apply::hover(s.bg(white(0.14)), action_slot))
             .cursor_pointer()
             .flex()
             .items_center()
@@ -1180,8 +1175,8 @@ impl LibraryPage {
             tr("sidebar.add_custom_game_tooltip"),
             crate::components::tooltip::Place::Bottom,
         );
-        let scan_fg = crate::custom_theme::apply::text_color(action_slot)
-            .unwrap_or(crate::palette::on_accent());
+        let scan_fg =
+            crate::custom_theme::apply::text_color(action_slot).unwrap_or(hex(theme::MUTED));
         let scanning =
             crate::services::local_games::scanning() || crate::library_modals::is_scanning(cx);
         if scanning {
@@ -1197,15 +1192,13 @@ impl LibraryPage {
             .map(crate::components::focus::keyboard_button)
             .h(px(40.))
             .px(px(17.))
-            .rounded(px(8.))
-            .bg(crate::palette::accent())
-            .map(|d| crate::custom_theme::apply::surface(d, action_slot, 8.))
+            .rounded_full()
+            .bg(white(0.08))
+            .map(|d| crate::custom_theme::apply::surface(d, action_slot, 20.))
             .transitions(move |t| {
                 crate::custom_theme::apply::eased(t.bg(millis(200).with_easing(ease)), action_slot)
             })
-            .hover(move |s| {
-                crate::custom_theme::apply::hover(s.bg(crate::palette::accent_hover()), action_slot)
-            })
+            .hover(move |s| crate::custom_theme::apply::hover(s.bg(white(0.14)), action_slot))
             .cursor_pointer()
             .flex()
             .items_center()
@@ -2762,4 +2755,37 @@ impl LibraryPage {
         self.filters_changed(true, true);
         cx.notify();
     }
+}
+
+/// The scrollbar: 9px, track rgba(0,0,0,.2) on #0d0d0d, thumb
+/// rgba(255,255,255,.15), min 32px.
+fn scrollbar(track: f32, content: f32, viewport: f32, offset: f32, max: f32) -> impl IntoElement {
+    let thumb_h = if content <= 0.0 {
+        track
+    } else {
+        (track * viewport / content).max(32.0)
+    };
+    let y = if max <= 0.0 {
+        0.0
+    } else {
+        (track - thumb_h) * (offset / max).clamp(0.0, 1.0)
+    };
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .w(px(9.))
+        .h(px(track))
+        .bg(hex(theme::DARK_BACKGROUND))
+        .child(div().absolute().inset_0().bg(black(0.2)))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top(px(y))
+                .w(px(9.))
+                .h(px(thumb_h))
+                .rounded(px(24.))
+                .bg(white(0.15)),
+        )
 }

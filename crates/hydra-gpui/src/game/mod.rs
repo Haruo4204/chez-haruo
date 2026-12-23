@@ -505,6 +505,8 @@ pub struct GamePage {
     reveal_times: u8,
     /// The trailer was playing when another picture took its place.
     video_left: bool,
+    /// Asked to install from Discover: done once the page knows the game.
+    install_asked: bool,
     /// The game's files on this PC, and the member and program they were
     /// looked up for.
     install: Option<facts::Install>,
@@ -844,6 +846,7 @@ impl GamePage {
             section_picked: None,
             reveal_times: 0,
             video_left: false,
+            install_asked: false,
             bar: Tween::new(0.0, 220.0, |t| theme::cubic_bezier(0.33, 1.0, 0.68, 1.0, t)),
             desc_expanded: false,
             desc_open: Tween::new(0.0, 320.0, |t| theme::cubic_bezier(0.22, 1.0, 0.36, 1.0, t)),
@@ -1891,6 +1894,12 @@ impl Render for GamePage {
         }
         crate::shell::set_window_title(Some(&self.title), window);
         let now = Instant::now();
+        if self.loaded
+            && std::mem::take(&mut self.install_asked)
+            && let Some(app) = self.steam_install_target()
+        {
+            self.install_from_steam(&app, cx);
+        }
         if std::mem::take(&mut self.want_focus) {
             self.focus.focus(window, cx);
         }
@@ -2027,9 +2036,9 @@ impl Render for GamePage {
         let width = self
             .viewport
             .get()
-            // the first frame: the window beside the sidebar
+            // the first frame: the window's width
             .map_or_else(
-                || f32::from(window.viewport_size().width) - 250.0,
+                || f32::from(window.viewport_size().width),
                 |b| f32::from(b.size.width),
             );
         let columns = page::columns(width - page::SCROLLBAR);

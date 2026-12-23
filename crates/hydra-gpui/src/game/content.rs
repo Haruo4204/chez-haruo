@@ -885,16 +885,11 @@ impl GamePage {
             div().flex().justify_center().child(
                 div()
                     .id("description-toggle")
-                    .px(px(13.))
-                    .py(px(7.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(white(0.0))
-                    .transitions(|t| {
-                        t.bg(millis(200).with_easing(ease))
-                            .border_color(millis(200).with_easing(ease))
-                    })
+                    .px(px(18.))
+                    .py(px(8.))
+                    .rounded_full()
+                    .bg(white(0.08))
+                    .transitions(|t| t.bg(millis(200).with_easing(ease)))
                     .cursor_pointer()
                     .text_size(px(theme::BODY_SIZE))
                     .text_color(hex(theme::BODY))
@@ -903,7 +898,7 @@ impl GamePage {
                         let slot = crate::custom_theme::slot::DESCRIPTION_TOGGLE;
                         crate::custom_theme::apply::boxed(
                             crate::custom_theme::apply::text(
-                                crate::custom_theme::apply::surface(d, slot, 4.),
+                                crate::custom_theme::apply::surface(d, slot, 20.),
                                 slot,
                             ),
                             slot,
@@ -912,7 +907,7 @@ impl GamePage {
                     })
                     .hover(|s| {
                         crate::custom_theme::apply::hover(
-                            s.bg(white(0.1)).border_color(white(0.1)),
+                            s.bg(white(0.14)),
                             crate::custom_theme::slot::DESCRIPTION_TOGGLE,
                         )
                     })

@@ -72,11 +72,11 @@ struct HistoryEntry {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Suggestion {
-    title: String,
-    object_id: String,
-    shop: String,
-    icon_url: Option<String>,
+pub(crate) struct Suggestion {
+    pub title: String,
+    pub object_id: String,
+    pub shop: String,
+    pub icon_url: Option<String>,
 }
 
 /// What the typed text found, in the order shown.
@@ -449,7 +449,7 @@ fn steam_url(query: &str, language: &str) -> Result<reqwest::Url, String> {
 }
 
 /// Steam's public store search. Blocks: call it from a worker.
-fn fetch_steam(query: &str, language: &str) -> Result<Vec<Suggestion>, String> {
+pub(crate) fn fetch_steam(query: &str, language: &str) -> Result<Vec<Suggestion>, String> {
     let answer: Value = hydra_store::http_client()
         .get(steam_url(query, language)?)
         .timeout(STEAM_TIMEOUT)
@@ -463,7 +463,7 @@ fn fetch_steam(query: &str, language: &str) -> Result<Vec<Suggestion>, String> {
 
 /// Whether a store entry is an extra for a game, by its name: Steam's answer
 /// calls everything an "app".
-fn is_extra(name: &str) -> bool {
+pub(crate) fn is_extra(name: &str) -> bool {
     let name = name.to_lowercase();
     if name.ends_with("soundtrack") || name.ends_with(" dlc") {
         return true;
@@ -520,7 +520,7 @@ fn steam_results(found: &[Suggestion], owned: impl Fn(&Suggestion) -> bool) -> V
         .collect()
 }
 
-fn in_library(game: &Suggestion) -> bool {
+pub(crate) fn in_library(game: &Suggestion) -> bool {
     app::library_keys().contains(&format!("{}:{}", game.shop, game.object_id))
         || app::library().iter().any(|group| {
             group.catalogue_shop == game.shop && group.catalogue_object_id == game.object_id

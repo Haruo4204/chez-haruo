@@ -373,13 +373,6 @@ impl Slots {
         icon: Some(crate::custom_theme::slot::CONTEXT_MENU_ITEM_ICON),
         separator: crate::custom_theme::slot::CONTEXT_MENU_SEPARATOR,
     };
-    pub const PROFILE_MENU: Slots = Slots {
-        menu: crate::custom_theme::slot::PROFILE_MENU,
-        item: crate::custom_theme::slot::PROFILE_MENU_ITEM,
-        item_danger: crate::custom_theme::slot::PROFILE_MENU_ITEM_DANGER,
-        icon: None,
-        separator: crate::custom_theme::slot::PROFILE_MENU_SEPARATOR,
-    };
 }
 
 /// The menu box at progress `t` (0 to 1; pass 0 until the menu is measured

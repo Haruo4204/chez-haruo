@@ -55,7 +55,6 @@ mod scroll;
 mod search;
 mod services;
 mod shell;
-mod sidebar;
 mod souvenir_capture;
 mod souvenir_sync;
 mod startup;

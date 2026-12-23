@@ -56,6 +56,7 @@ impl Location {
         match parts.next().unwrap_or("") {
             "catalogue" => RouteName::Catalogue,
             "library" => RouteName::Library,
+            "discover" => RouteName::Discover,
             "storage" => RouteName::Storage,
             "downloads" => RouteName::Downloads,
             "game" => RouteName::Game,
@@ -103,6 +104,7 @@ pub enum RouteName {
     Home,
     Catalogue,
     Library,
+    Discover,
     Storage,
     Downloads,
     Game,

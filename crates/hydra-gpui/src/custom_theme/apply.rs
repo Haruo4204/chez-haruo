@@ -97,39 +97,18 @@ pub fn refine<E: Styled>(mut el: E, style: &BoxStyle) -> E {
     // the flex direction (Hydra's elements keep the children they have in the
     // Electron app's DOM, so the order follows); a block element ignores it,
     // as in CSS, and one that turns flex after this call keeps it
-    let layout = !native_layout();
-    if let Some(v) = style
-        .flex_direction
-        .as_deref()
-        .and_then(flex_direction)
-        .filter(|_| layout)
-    {
+    if let Some(v) = style.flex_direction.as_deref().and_then(flex_direction) {
         el.style().flex_direction = Some(v);
     }
     // flex alignment, on an element that is flex already (a block one
     // ignores it, as in CSS)
-    if let Some(v) = style
-        .align_items
-        .as_deref()
-        .and_then(align_items)
-        .filter(|_| layout)
-    {
+    if let Some(v) = style.align_items.as_deref().and_then(align_items) {
         el.style().align_items = Some(v);
     }
-    if let Some(v) = style
-        .align_self
-        .as_deref()
-        .and_then(align_items)
-        .filter(|_| layout)
-    {
+    if let Some(v) = style.align_self.as_deref().and_then(align_items) {
         el.style().align_self = Some(v);
     }
-    if let Some(v) = style
-        .justify_content
-        .as_deref()
-        .and_then(justify_content)
-        .filter(|_| layout)
-    {
+    if let Some(v) = style.justify_content.as_deref().and_then(justify_content) {
         el.style().justify_content = Some(v);
     }
     // `overflow: hidden` clips the children, `visible` lets them out
@@ -241,10 +220,6 @@ fn element_transform(ops: &[hydra_theme::values::TransformOp]) -> gpui::ElementT
 /// `display: none` takes the element out of the layout; `visibility:
 /// hidden` keeps its space.
 fn hide<E: Styled>(mut el: E, style: &BoxStyle) -> E {
-    // a part keeping Hydra's layout keeps its parts too
-    if native_layout() {
-        return el;
-    }
     if style.display_none {
         el = el.hidden();
     } else if style.hidden {
@@ -509,26 +484,6 @@ pub fn surface<E: Styled + ParentElement>(mut el: E, slot: &str, native_radius: 
     el.children(decorations(slot, true, native_radius))
 }
 
-thread_local! {
-    /// Set while a part draws whose theme layout Hydra can't follow (a sidebar
-    /// a theme turns into a top bar): its slots take colors and decoration,
-    /// not direction, alignment or size.
-    static NATIVE_LAYOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Runs `f` with the theme's layout properties (flex direction and
-/// alignment, sizes and margins) left out of every slot it applies.
-pub fn with_native_layout<R>(on: bool, f: impl FnOnce() -> R) -> R {
-    let before = NATIVE_LAYOUT.with(|n| n.replace(on));
-    let out = f();
-    NATIVE_LAYOUT.with(|n| n.set(before));
-    out
-}
-
-fn native_layout() -> bool {
-    NATIVE_LAYOUT.with(|n| n.get())
-}
-
 /// Whether the theme turns `slot` (the sidebar) into a bar across the
 /// window (`width: 100%` / `100vw`, or out of the flow), a layout Hydra
 /// doesn't build.
@@ -572,34 +527,6 @@ pub fn padding_x(slot: &str) -> f32 {
 /// The widest column width a theme sets for one Hydra keeps (wider ones are
 /// a different layout, like a sidebar turned into a full-width bar).
 const MAX_THEMED_WIDTH: f32 = 600.0;
-
-/// A width the UI keeps itself (the resizable sidebar's), under the theme's
-/// `width` / `min-width` / `max-width` for `slot` when they are pixels.
-pub fn themed_width(slot: &str, native: f32) -> f32 {
-    let Some(active) = current() else {
-        return native;
-    };
-    let Some(style) = active.styles.get(slot, State::Normal) else {
-        return native;
-    };
-    // a column the theme takes out of the flow (`position: fixed` top bars,
-    // `width: 100vw`) isn't a column width Hydra can lay out: native
-    if style.positioned {
-        return native;
-    }
-    let px_of = |l: Option<Length>| match l {
-        Some(Length::Px(v)) if v <= MAX_THEMED_WIDTH => Some(v),
-        _ => None,
-    };
-    let mut w = px_of(style.width).unwrap_or(native);
-    if let Some(max) = px_of(style.max_width) {
-        w = w.min(max);
-    }
-    if let Some(min) = px_of(style.min_width) {
-        w = w.max(min);
-    }
-    w
-}
 
 /// `flex-direction` keywords as GPUI's.
 fn flex_direction(v: &str) -> Option<gpui::FlexDirection> {
@@ -759,17 +686,6 @@ fn decoration(style: &BoxStyle, native_radius: f32, id: gpui::ElementId) -> Opti
             None,
         ),
     })
-}
-
-/// Whether the theme gives `slot` a see-through background
-/// (`background: transparent`, no images).
-pub fn clear_background(slot: &str) -> bool {
-    super::with_style(slot, State::Normal, |s| {
-        s.background
-            .as_ref()
-            .is_some_and(|b| b.layers.is_empty() && b.color.is_none_or(|c| c.a <= 0.0))
-    })
-    .unwrap_or(false)
 }
 
 /// Whether the theme runs an `animation` on `slot`.
@@ -1023,9 +939,6 @@ pub fn definite(l: Length) -> gpui::DefiniteLength {
 /// The theme's box properties for `slot` that `props` allows, over the
 /// element's native ones.
 pub fn boxed<E: Styled>(mut el: E, slot: &str, props: BoxProps) -> E {
-    if native_layout() {
-        return el;
-    }
     let Some(active) = current() else { return el };
     let Some(style) = active.styles.get(slot, State::Normal) else {
         return el;
@@ -1105,9 +1018,6 @@ pub fn boxed<E: Styled>(mut el: E, slot: &str, props: BoxProps) -> E {
 /// another slot already draws (a settings row's checkbox field: the row box
 /// is the field's padding and divider).
 pub fn flex_layout<E: Styled>(mut el: E, slot: &str) -> E {
-    if native_layout() {
-        return el;
-    }
     let Some(active) = current() else { return el };
     let Some(style) = active.styles.get(slot, State::Normal) else {
         return el;
@@ -1147,12 +1057,6 @@ pub fn grid(slot: &str) -> (Option<hydra_theme::GridColumns>, Option<f32>, Optio
         (s.grid_columns, px_of(s.gap.0), px_of(s.gap.1))
     })
     .unwrap_or((None, None, None))
-}
-
-/// The slot's `order`, if the theme sets one (Hydra places the few elements
-/// themes reorder, like the sidebar's profile, itself).
-pub fn order(slot: &str) -> Option<i32> {
-    super::with_style(slot, State::Normal, |s| s.order).flatten()
 }
 
 /// Whether the theme sets `position: absolute | fixed` on `slot`.
@@ -1296,7 +1200,7 @@ pub fn pseudo_background(
 /// Whether the theme takes `slot` out of the layout (`display: none`), for
 /// a part Hydra builds without the slot's own box.
 pub fn removed(slot: &str) -> bool {
-    !native_layout() && super::with_style(slot, State::Normal, |s| s.display_none).unwrap_or(false)
+    super::with_style(slot, State::Normal, |s| s.display_none).unwrap_or(false)
 }
 
 /// Whether the theme hides `slot`'s `pseudo` (`display: none`,

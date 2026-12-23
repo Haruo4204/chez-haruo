@@ -2,6 +2,7 @@
 
 pub mod achievements;
 pub mod catalogue;
+pub mod discover;
 pub mod downloads;
 pub mod home;
 pub mod home_data;

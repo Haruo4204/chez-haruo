@@ -58,6 +58,8 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString)> {
             ("general", tr("settings.general")),
             ("content_gameplay", tr("settings.library_appearance")),
             ("downloads", tr("settings.downloads")),
+            // a page of its own
+            ("storage", tr("storage.title")),
             ("notifications", tr("settings.notifications")),
         ];
         // Wine and Proton
@@ -94,6 +96,7 @@ fn category_icon(id: &str) -> &'static str {
     match id {
         "general" => "gear",
         "downloads" => "download",
+        "storage" => "hard-drive-18",
         "download_sources" => "link",
         "notifications" => "bell",
         "content_gameplay" if !ONLINE_SERVICES => "apps",
@@ -316,6 +319,10 @@ impl SettingsPage {
     }
 
     fn select(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if id == "storage" {
+            cx.emit(NavEvent::Navigate("/storage".into()));
+            return;
+        }
         // localStorage "settings-category" follows the current category
         if crate::app::storage_get(SETTINGS_CATEGORY_KEY).as_deref() != Some(id) {
             crate::app::storage_set(SETTINGS_CATEGORY_KEY, id);

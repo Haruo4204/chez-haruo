@@ -1,8 +1,8 @@
 //! The button, in a theme and a size.
 //!
-//! padding 8px 16px, min-height 40px, radius 8px, a 1px border, every
-//! property eased over 0.2s; 0.7 opacity while pressed, 0.5 and a
-//! `not-allowed` cursor when disabled. `small`: 28px, 0 10px, 6px radius,
+//! A rounded, filled pill without a border: padding 8px 18px, min-height
+//! 40px, every property eased over 0.2s; 0.7 opacity while pressed, 0.5 and a
+//! `not-allowed` cursor when disabled. `small`: 28px, 0 12px,
 //! 12px text. Otherwise the text is 13.33px, and black on the primary
 //! button.
 
@@ -241,9 +241,9 @@ impl Button {
         let base = div()
             .id(self.id)
             .min_h(px(if small { 28. } else { 40. }))
-            .px(px(if small { 10. } else { 16. }))
+            .px(px(if small { 12. } else { 18. }))
             .when(!small, |d| d.py(px(8.)))
-            .rounded(px(if small { 6. } else { 8. }))
+            .rounded_full()
             .border_1()
             .flex()
             .flex_none()
@@ -291,10 +291,10 @@ impl Button {
                     })
                 }),
             ButtonTheme::Outline => base
-                .border_color(theme::border())
-                .bg(white(0.0))
+                .border_color(white(0.0))
+                .bg(white(0.08))
                 .when(!disabled, |d| {
-                    d.hover(move |s| apply::hover(s.bg(white(0.1)), own_slot.unwrap_or_default()))
+                    d.hover(move |s| apply::hover(s.bg(white(0.14)), own_slot.unwrap_or_default()))
                 }),
             ButtonTheme::Dark => base
                 .border_color(white(0.0))
@@ -342,7 +342,7 @@ impl Button {
         };
         let themed = match own_slot {
             Some(slot) => {
-                let radius = if small { 6. } else { 8. };
+                let radius = if small { 14. } else { 20. };
                 apply::boxed(
                     apply::text(
                         apply::surface(themed.text_color(foreground), slot, radius),
@@ -356,7 +356,7 @@ impl Button {
         };
         let el = themed.children(self.children);
         let el = match own_slot {
-            Some(slot) => apply::over(el, slot, if small { 6. } else { 8. }),
+            Some(slot) => apply::over(el, slot, if small { 14. } else { 20. }),
             None => el,
         };
         // a theme's `animation` on the button (a glow, an entrance pop): the

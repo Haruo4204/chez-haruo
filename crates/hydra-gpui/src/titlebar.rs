@@ -74,13 +74,14 @@ use gpui_elements::editable_text::{EditableTextState, StringStorage, TextChanged
 
 use crate::assets::icon;
 use crate::cloud_mark::{self, CloudMark};
+use crate::components::download_icon::DownloadIcon;
 use crate::custom_theme::{apply, slot};
 use crate::data::Shared;
 use crate::library::LibraryPage;
 use crate::nav::NavEvent;
 use crate::shell::TITLE_BAR_HEIGHT;
 use crate::theme::{self, ease, ease_out, hex, white};
-use crate::update_indicator::{self, UpdateIndicator};
+use crate::update_indicator::UpdateIndicator;
 
 /// macOS: the traffic lights' column (main.rs puts them 14px in, 20px apart),
 /// kept clear of the bar's own controls. Full screen hides the lights.
@@ -89,10 +90,8 @@ const TRAFFIC_LIGHT_GUTTER: f32 = 80.0;
 const NAV_ARROW_SIZE: f32 = 28.0;
 /// Between the back and forward arrows.
 const NAV_ARROW_GAP: f32 = 2.0;
-/// The brand area's right inset (the arrows' right edge, like the profile row's).
-const BRAND_RIGHT_INSET: f32 = 17.0;
-/// Kept clear between the update indicator and the arrows.
-const UPDATE_ARROWS_CLEARANCE: f32 = 8.0;
+/// What the update indicator may take beside the mark.
+const UPDATE_ROOM: f32 = 120.0;
 
 pub struct TitleBar {
     shared: Rc<Shared>,
@@ -105,7 +104,9 @@ pub struct TitleBar {
     /// The update indicator right of the mark, and the room it has.
     update: Entity<UpdateIndicator>,
     update_room: Rc<Cell<f32>>,
-    sidebar_width: f32,
+    /// The Downloads entry's icon: the progress, and the target a new
+    /// download flies to.
+    download_icon: DownloadIcon,
     can_back: bool,
     can_forward: bool,
     /// The field's focus as last rendered (the dropdown opens and closes with it).
@@ -178,7 +179,14 @@ impl TitleBar {
         let cloud_mark = (!cfg!(target_os = "macos")
             && crate::data::cached_user(&shared.db).is_some_and(|u| u.has_subscription))
         .then(|| cx.new(|cx| CloudMark::new(window, cx)));
-        let sidebar_width = crate::data::SidebarFilters::stored(&shared.db).width;
+        let indicator = crate::services::download_indicator::entity(cx);
+        let target = indicator
+            .as_ref()
+            .map(|i| i.read(cx).target.clone())
+            .unwrap_or_default();
+        if let Some(indicator) = indicator {
+            subs.push(cx.observe(&indicator, |_, _, cx| cx.notify()));
+        }
         let update_room = Rc::new(Cell::new(0.0));
         let update = {
             let room = update_room.clone();
@@ -193,7 +201,7 @@ impl TitleBar {
             cloud_mark,
             update,
             update_room,
-            sidebar_width,
+            download_icon: DownloadIcon::new(target),
             can_back: false,
             can_forward: false,
             was_focused: false,
@@ -220,20 +228,164 @@ impl TitleBar {
         cx.notify();
     }
 
-    /// .title-bar__brand is as wide as the sidebar.
-    fn sidebar_width(&self) -> f32 {
-        crate::custom_theme::apply::themed_width(
-            crate::custom_theme::slot::SIDEBAR,
-            self.sidebar_width,
-        )
+    /// The menu's entries: a page each, the open one on the accent's wash.
+    fn menu(
+        &mut self,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        use crate::nav::RouteName;
+        let route = crate::nav::Location::parse(&self.route).route();
+        let now = std::time::Instant::now();
+        let (shown, landed_at) = crate::services::download_indicator::entity(cx)
+            .map(|i| {
+                let i = i.read(cx);
+                (i.shown(), i.landed_at)
+            })
+            .unwrap_or((crate::services::download_indicator::IDLE, None));
+        self.download_icon.apply(shown, now);
+        if self.download_icon.running(now, landed_at) {
+            window.request_animation_frame();
+            crate::shell::animating();
+        }
+        let entries: [(&'static str, &'static str, &'static str, bool); 4] = [
+            (
+                "/library",
+                "book",
+                "sidebar.library",
+                matches!(route, RouteName::Library | RouteName::Game),
+            ),
+            (
+                "/discover",
+                "globe",
+                "discover.title",
+                route == RouteName::Discover,
+            ),
+            (
+                "/downloads",
+                "download",
+                "sidebar.downloads",
+                route == RouteName::Downloads,
+            ),
+            (
+                "/settings",
+                "gear",
+                "sidebar.settings",
+                matches!(route, RouteName::Settings | RouteName::Storage),
+            ),
+        ];
+        let entries = entries.map(|(path, glyph, label, active)| {
+            let color = hex(if active { theme::MUTED } else { theme::SUBTLE });
+            let tint = if active {
+                crate::palette::accent()
+            } else {
+                hex(theme::SUBTLE)
+            };
+            let glyph = if path == "/downloads" {
+                self.download_icon
+                    .element(tint, now, landed_at)
+                    .into_any_element()
+            } else {
+                svg()
+                    .path(icon(glyph))
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(tint)
+                    .into_any_element()
+            };
+            div()
+                .id(path)
+                .occlude()
+                .h(px(36.))
+                .px(px(if compact { 10. } else { 14. }))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .rounded_full()
+                .bg(if active {
+                    crate::palette::selected()
+                } else {
+                    white(0.0)
+                })
+                .transitions(|t| t.bg(millis(200).with_easing(ease)))
+                .when(!active, |d| d.hover(|s| s.bg(white(0.08))))
+                .cursor_pointer()
+                .map(crate::components::focus::keyboard_button)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Navigate(path.into()))))
+                .child(glyph)
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_size(px(theme::BODY_SIZE))
+                        .text_color(color)
+                        .child(crate::app::tr(label)),
+                )
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .children(entries)
+            .into_any_element()
     }
 
-    /// The sidebar's width, as its drag moves.
-    pub fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        if self.sidebar_width != width {
-            self.sidebar_width = width;
-            cx.notify();
-        }
+    /// "Install a game": filled with the accent, quieter on a game's page,
+    /// where Play is the main button.
+    fn install_button(&self, compact: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let quiet = self.route.starts_with("/game");
+        let (fill, over, ink) = if quiet {
+            (
+                crate::palette::selected(),
+                theme::mix(crate::palette::selected(), white(1.0), 0.12),
+                crate::palette::accent(),
+            )
+        } else {
+            (
+                crate::palette::accent(),
+                crate::palette::accent_hover(),
+                crate::palette::on_accent(),
+            )
+        };
+        div()
+            .id("install-a-game")
+            .occlude()
+            .h(px(36.))
+            .px(px(16.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .rounded_full()
+            .bg(fill)
+            .transitions(|t| t.bg(millis(200).with_easing(ease)))
+            .hover(move |s| s.bg(over))
+            .active(|s| s.opacity(theme::ACTIVE_OPACITY))
+            .cursor_pointer()
+            .map(crate::components::focus::keyboard_button)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Navigate("/discover".into()))))
+            .child(
+                svg()
+                    .path(icon("plus"))
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(ink),
+            )
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .text_size(px(theme::BUTTON_SIZE))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(ink)
+                    .child(crate::app::tr(if compact {
+                        "discover.install"
+                    } else {
+                        "discover.install_a_game"
+                    })),
+            )
+            .into_any_element()
     }
 }
 
@@ -483,7 +635,9 @@ impl Render for TitleBar {
         // title and the buttons, except on Hyprland, which draws no title
         let native = crate::services::prefs::native_decorations();
         let mac = cfg!(target_os = "macos");
-        let sidebar_width = self.sidebar_width();
+        let wide = window.viewport_size().width > px(1180.);
+        let menu = self.menu(!wide, window, cx);
+        let install = self.install_button(!wide, cx);
 
         let nav = div()
             .flex()
@@ -499,47 +653,26 @@ impl Render for TitleBar {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Forward))),
             );
 
-        // As wide as the sidebar: the mark's left edge on the sidebar's icon
-        // column (16px padding + 8px inside a row), the arrows' right edge
-        // inset 17px like the profile row's. macOS: the traffic lights'
-        // gutter instead of the mark.
+        // macOS: the traffic lights' gutter instead of the mark
         let left = if !mac {
-            24.
+            20.
         } else if window.is_fullscreen() {
             0.
         } else {
             TRAFFIC_LIGHT_GUTTER
         };
-        // the update indicator gets what the mark and the arrows leave, less
-        // 8px so it never touches the arrows
         let mark = !mac && (!native || crate::services::prefs::hyprland());
         // `h4 { font-size: 0 }`: the theme hides the title, so the mark
         // leaves its width to the update indicator
         let title_hidden = apply::font_size(slot::TITLE_BAR_TITLE) == Some(0.0);
-        let mark_w = if mark && !title_hidden {
-            cloud_mark::MARK_W
-        } else {
-            0.0
-        };
-        let arrows_w = NAV_ARROW_SIZE * 2.0 + NAV_ARROW_GAP;
-        self.update_room.set(
-            sidebar_width
-                - left
-                - BRAND_RIGHT_INSET
-                - mark_w
-                - update_indicator::MARGIN
-                - UPDATE_ARROWS_CLEARANCE
-                - arrows_w,
-        );
+        self.update_room.set(UPDATE_ROOM);
         let brand = div()
-            .w(px(sidebar_width))
             .h_full()
             .flex_none()
             .flex()
             .items_center()
-            .justify_between()
+            .gap(px(18.))
             .pl(px(left))
-            .pr(px(BRAND_RIGHT_INSET))
             .child(
                 div()
                     .flex()
@@ -609,23 +742,19 @@ impl Render for TitleBar {
                     })
                     .child(self.update.clone()),
             )
-            .child(nav);
+            .child(menu);
 
-        let border = if focused {
-            hex(0xdadbe1)
-        } else {
-            theme::border()
-        };
+        let border = if focused { hex(0xdadbe1) } else { white(0.0) };
         let field = div()
             .id("search-field")
             .occlude()
             .w_full()
-            .max_w(px(440.))
-            .h(px(28.))
-            .rounded(px(6.))
+            .max_w(px(340.))
+            .h(px(36.))
+            .rounded_full()
             .border_1()
             .border_color(border)
-            .bg(hex(theme::BACKGROUND))
+            .bg(white(0.06))
             .map(|d| {
                 if focused {
                     // .title-bar-search--focused
@@ -634,7 +763,7 @@ impl Render for TitleBar {
                         slot::TITLE_BAR_SEARCH,
                     )
                 } else {
-                    apply::surface(d, slot::TITLE_BAR_SEARCH, 6.)
+                    apply::surface(d, slot::TITLE_BAR_SEARCH, 18.)
                 }
             })
             .transitions(|t| {
@@ -648,7 +777,7 @@ impl Render for TitleBar {
             })
             .flex()
             .items_center()
-            .px(px(10.))
+            .px(px(14.))
             // after the native padding: the theme's padding, height and width
             // (`max-width` too) win
             .map(|d| {
@@ -761,7 +890,7 @@ impl Render for TitleBar {
             .flex()
             .flex_row()
             .items_center()
-            .bg(hex(theme::DARK_BACKGROUND))
+            .bg(hex(theme::BACKGROUND))
             .map(|d| apply::surface(d, slot::TITLE_BAR, 0.))
             .map(drag_area)
             // header.title-bar::before / ::after: the bar's first and last
@@ -779,10 +908,13 @@ impl Render for TitleBar {
                     .h_full()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .px(px(16.))
+                    .justify_end()
+                    .px(px(12.))
+                    .gap(px(8.))
+                    .child(nav)
                     .child(field),
             )
+            .child(div().flex_none().pr(px(12.)).child(install))
             .when(self.signed_in, |bar| {
                 let route = self.route.clone();
                 bar.child(feedback_button(route))
@@ -855,28 +987,14 @@ impl Render for TitleBar {
                         )),
                 )
             })
-            // border-bottom: 1px solid $border-color. macOS: under the content
-            // column only, and the sidebar's border-right runs up through the
-            // bar, so the sidebar reaches the window's top edge.
             .when(!apply::has_border(slot::TITLE_BAR), |bar| {
                 bar.child(
                     div()
                         .absolute()
-                        .left(px(if mac { sidebar_width } else { 0. }))
+                        .left_0()
                         .right_0()
                         .bottom_0()
                         .h(px(1.))
-                        .bg(theme::border()),
-                )
-            })
-            .when(mac, |bar| {
-                bar.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(sidebar_width - 1.))
-                        .w(px(1.))
-                        .h_full()
                         .bg(theme::border()),
                 )
             })

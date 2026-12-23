@@ -1187,6 +1187,29 @@ impl Render for StoragePage {
                     .gap(px(4.))
                     .child(
                         div()
+                            .id("storage-back")
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .pb(px(6.))
+                            .cursor_pointer()
+                            .text_size(px(theme::HINT_SIZE))
+                            .text_color(hex(theme::SUBTLE))
+                            .hover(|s| s.text_color(hex(theme::MUTED)))
+                            .map(focus::keyboard_button)
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(NavEvent::Navigate("/settings".into()))
+                            }))
+                            .child(
+                                svg()
+                                    .path(icon("arrow-left"))
+                                    .size(px(12.))
+                                    .text_color(hex(theme::SUBTLE)),
+                            )
+                            .child(tr("sidebar.settings")),
+                    )
+                    .child(
+                        div()
                             .text_size(px(21.))
                             .font_weight(FontWeight::BOLD)
                             .child(tr("storage.title")),

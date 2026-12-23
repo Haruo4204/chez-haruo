@@ -73,6 +73,12 @@ impl GamePage {
         cx.notify();
     }
 
+    /// Installs the game as soon as its page has loaded (its title and
+    /// artwork go to the library with it).
+    pub fn install_when_loaded(&mut self) {
+        self.install_asked = true;
+    }
+
     /// Asks Steam to install the game, and adds it to the library so that it
     /// is linked when Steam finishes.
     pub(super) fn install_from_steam(&mut self, app_id: &str, cx: &mut Context<Self>) {

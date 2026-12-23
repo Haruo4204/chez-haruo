@@ -1234,6 +1234,26 @@
     "copy_all_links": "Copy all links",
     "all_links_copied": "All links copied"
   },
+  "discover": {
+    "title": "Discover",
+    "description": "Find a game and install it, or bring in one you already have.",
+    "search": "Search the Steam store",
+    "install": "Install",
+    "install_a_game": "Install a game",
+    "in_library": "In your library",
+    "popular": "Popular on Steam",
+    "new": "New releases",
+    "offers": "On sale now",
+    "results": "Results",
+    "searching": "Searching…",
+    "loading": "Loading games…",
+    "nothing": "No games found. Check the spelling, or try a shorter name.",
+    "failed": "Couldn't reach the Steam store.",
+    "file": "Use an installer file",
+    "file_hint": "Run a setup file you downloaded, or add a game by hand",
+    "scan": "Find games on this PC",
+    "scan_hint": "Scans your drives and adds the games it finds"
+  },
   "game_page": {
     "ready": "Ready to play",
     "overview": "Overview",

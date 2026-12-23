@@ -384,17 +384,3 @@ fn catch(t: f32) -> (f32, f32, f32) {
     }
     (0.0, 1.0, 1.0)
 }
-
-/// The row's flash: its extra white at `ms` after landing (to .14
-/// at 8% ease-out, back by the end).
-pub fn flash(ms: f32) -> f32 {
-    let t = ms / FLASH_MS;
-    if !(0.0..1.0).contains(&t) {
-        return 0.0;
-    }
-    if t < 0.08 {
-        0.14 * (t / 0.08)
-    } else {
-        0.14 * (1.0 - ease_out((t - 0.08) / 0.92))
-    }
-}
