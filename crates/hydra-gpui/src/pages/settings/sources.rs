@@ -4,10 +4,11 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, MotionDurationExt,
+    AnyElement, Context, Entity, Focusable, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Transformation, Window, div,
     prelude::*, px, radians, svg,
 };
+use gpui_elements::editable_text::actions::Enter;
 use gpui_elements::editable_text::{EditableTextState, TextChanged};
 use hydra_core::download_sources::{self, AddError};
 use serde_json::Value;
@@ -15,16 +16,19 @@ use serde_json::Value;
 use super::SettingsPage;
 use crate::app::{self, tr};
 use crate::assets::icon;
+use crate::components::checkbox::checkbox;
 use crate::components::modal::{self, Confirm, ModalAnim, ModalSpec, modal_frame};
 use crate::components::text_field::{FieldTheme, text_field, text_state};
-use crate::components::{ButtonTheme, button, toast};
-use crate::nav::NavEvent;
-use crate::theme::{self, hex, white};
+use crate::components::{ButtonTheme, button, prompt, toast};
+use crate::theme::{self, hex};
 use crate::ui_thread;
 
 pub struct AddSource {
     pub anim: ModalAnim,
     field: Entity<EditableTextState>,
+    name: Entity<EditableTextState>,
+    /// The address takes the focus once.
+    focused: bool,
     error: Option<SharedString>,
     busy: bool,
     _sub: gpui::Subscription,
@@ -88,13 +92,65 @@ impl SettingsPage {
                         Ok(()) => {
                             toast::success(tr("settings.download_sources_synced_successfully"), cx)
                         }
-                        Err(error) => log::warn!("Failed to sync download sources: {error}"),
+                        Err(problem) => {
+                            toast::error(tr(&format!("sources.problem_{}", problem.key())), cx)
+                        }
                     }
                     page.refresh_sources(cx);
                 });
             },
         );
         cx.notify();
+    }
+
+    /// Downloads one source again.
+    fn sync_source(&mut self, id: String, cx: &mut Context<Self>) {
+        self.sources_syncing = true;
+        let (db, api) = (app::db(), app::api());
+        let weak = cx.entity().downgrade();
+        ui_thread::spawn(
+            "source-sync",
+            move || download_sources::sync_one(&db, &api, &id),
+            move |result, cx| {
+                match result {
+                    Ok(()) => toast::success(tr("sources.refreshed"), cx),
+                    Err(problem) => {
+                        toast::error(tr(&format!("sources.problem_{}", problem.key())), cx)
+                    }
+                }
+                let _ = weak.update(cx, |page, cx| {
+                    page.sources_syncing = false;
+                    page.refresh_sources(cx);
+                });
+            },
+        );
+        cx.notify();
+    }
+
+    fn rename_source(id: String, name: String, cx: &mut Context<Self>) {
+        let weak = cx.entity().downgrade();
+        prompt::show(
+            prompt::Prompt {
+                title: tr("sources.rename"),
+                description: None,
+                body: None,
+                label: tr("sources.name"),
+                placeholder: tr("sources.name_hint"),
+                text: name,
+                confirm_label: tr("sources.save"),
+                confirm_icon: None,
+                cancel_label: tr("settings.cancel"),
+                max_len: Some(60),
+                needs_text: false,
+                submit_on_enter: true,
+                on_submit: std::rc::Rc::new(move |name, _, cx| {
+                    download_sources::rename(&app::db(), &id, &name);
+                    prompt::close(cx);
+                    let _ = weak.update(cx, |page, cx| page.refresh_sources(cx));
+                }),
+            },
+            cx,
+        );
     }
 
     /// Removes the source `id`, or all of them (None).
@@ -140,6 +196,8 @@ impl SettingsPage {
         self.add_source = Some(AddSource {
             anim: ModalAnim::opening(),
             field,
+            name: text_state(cx),
+            focused: false,
             error: None,
             busy: false,
             _sub: sub,
@@ -160,13 +218,14 @@ impl SettingsPage {
             return;
         };
         let url = a.field.read(cx).as_str().trim().to_string();
+        let name = a.name.read(cx).as_str().trim().to_string();
         if url.is_empty() {
             a.error = Some(tr("settings.required_field"));
             cx.notify();
             return;
         }
         if !valid_url(&url) {
-            a.error = Some(tr("settings.must_be_valid_url"));
+            a.error = Some(tr("sources.bad_address"));
             cx.notify();
             return;
         }
@@ -175,7 +234,7 @@ impl SettingsPage {
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "sources-add",
-            move || download_sources::add(&db, &api, &url),
+            move || download_sources::add(&db, &api, &url, &name),
             move |result, cx| {
                 let _ = weak.update(cx, |page, cx| {
                     if let Some(a) = page.add_source.as_mut() {
@@ -183,15 +242,13 @@ impl SettingsPage {
                         match result {
                             Ok(()) => a.anim.close(),
                             Err(error) => {
-                                a.error = Some(tr(match error {
-                                    AddError::AlreadyAdded => {
-                                        "settings.download_source_already_exists"
+                                a.error = Some(match error {
+                                    AddError::AlreadyAdded => tr("settings.source_already_exists"),
+                                    AddError::BadUrl => tr("sources.bad_address"),
+                                    AddError::Failed(problem) => {
+                                        tr(&format!("sources.problem_{}", problem.key()))
                                     }
-                                    AddError::Failed(error) => {
-                                        log::warn!("Failed to add download source: {error}");
-                                        "settings.failed_add_download_source"
-                                    }
-                                }))
+                                })
                             }
                         }
                     }
@@ -211,24 +268,39 @@ impl SettingsPage {
         if self.add_source.as_ref().is_some_and(|a| a.anim.done(now)) {
             self.add_source = None;
         }
+        let a = self.add_source.as_mut()?;
+        if !std::mem::replace(&mut a.focused, true) {
+            let focus = a.field.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
         let a = self.add_source.as_ref()?;
         if a.anim.running(now) {
             window.request_animation_frame();
         }
         let body = div()
             .w(px(568.))
+            // Escape closes it from a field too, Enter in a field adds
+            .key_context("PromptDialog")
+            .on_action(
+                cx.listener(|page: &mut SettingsPage, _: &prompt::ClosePrompt, _, cx| {
+                    page.close_add_source(cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|page: &mut SettingsPage, _: &Enter, _, cx| page.submit_add_source(cx)),
+            )
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(
                 div()
                     .text_color(hex(theme::BODY))
-                    .child(tr("settings.download_source_url")),
+                    .child(tr("sources.address")),
             )
             .child(text_field(
                 "add-source-url",
                 &a.field,
-                tr("settings.insert_valid_json_url"),
+                tr("sources.address_hint"),
                 FieldTheme::Primary,
             ))
             .children(a.error.clone().map(|e| {
@@ -237,6 +309,18 @@ impl SettingsPage {
                     .text_color(hex(theme::ERROR))
                     .child(e)
             }))
+            .child(
+                div()
+                    .pt(px(8.))
+                    .text_color(hex(theme::BODY))
+                    .child(tr("sources.name")),
+            )
+            .child(text_field(
+                "add-source-name",
+                &a.name,
+                tr("sources.name_hint"),
+                FieldTheme::Primary,
+            ))
             .child(
                 div()
                     .pt(px(16.))
@@ -254,7 +338,7 @@ impl SettingsPage {
                         button("add-source-submit", ButtonTheme::Primary)
                             .disabled(a.busy)
                             .label(if a.busy {
-                                tr("settings.adding")
+                                tr("sources.checking")
                             } else {
                                 tr("settings.add_download_source")
                             })
@@ -272,7 +356,7 @@ impl SettingsPage {
                 "add-source",
                 ModalSpec {
                     title: tr("settings.add_download_source"),
-                    description: Some(tr("settings.add_download_source_description")),
+                    description: Some(tr("sources.add_description")),
                     large: false,
                     no_padding: false,
                     count: None,
@@ -287,253 +371,250 @@ impl SettingsPage {
         ))
     }
 
-    pub(super) fn sources_panel(
-        &mut self,
-        now: Instant,
-        window: &mut Window,
+    fn source_card(
+        &self,
+        index: usize,
+        source: &Value,
+        spin: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let id = download_sources::id_of(source);
+        let field = |key: &str| source.get(key).and_then(Value::as_str).unwrap_or_default();
+        let name = download_sources::name_of(source).to_string();
+        let enabled = download_sources::is_enabled(source);
+        let pending = download_sources::is_pending(source);
+        let failed = field("status") == "FAILED";
         let busy = self.sources_syncing || self.sources_removing;
-        let empty = self.sources_loaded && self.sources.is_empty();
+        let count = source
+            .get("downloadCount")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
         let i18n = app::i18n();
-        let spin = (app::now_ms() % 1000) as f32 / 1000.0 * std::f32::consts::TAU;
-        let any_pending = self.sources.iter().any(download_sources::is_pending);
-        if any_pending || busy {
-            window.request_animation_frame();
-        }
-        let _ = now;
-        let cards = self.sources.iter().enumerate().map(|(i, s)| {
-            let text = |k: &str| {
-                s.get(k)
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string()
-            };
-            let status = match text("status").as_str() {
-                "PENDING_MATCHING" => tr("settings.download_source_pending_matching"),
-                "MATCHED" => tr("settings.download_source_matched"),
-                "MATCHING" => tr("settings.download_source_matching"),
-                "FAILED" => tr("settings.download_source_failed"),
-                "DEAD" => tr("settings.download_source_dead"),
-                _ => SharedString::default(),
-            };
-            let is_pending = download_sources::is_pending(s);
-            let count = s
-                .get("downloadCount")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            let count_label: SharedString = if is_pending {
-                tr("settings.download_source_no_information")
-            } else {
-                let formatted = i18n.format_number(count);
+        let (color, status): (gpui::Rgba, SharedString) = if !enabled {
+            (hex(theme::SUBTLE), tr("sources.off"))
+        } else if pending {
+            (hex(theme::WARNING), tr("sources.checking"))
+        } else if failed {
+            let problem = field("problem");
+            (
+                hex(theme::ERROR),
+                tr(&format!(
+                    "sources.problem_{}",
+                    if problem.is_empty() {
+                        "unreachable"
+                    } else {
+                        problem
+                    }
+                )),
+            )
+        } else {
+            let number = i18n.format_number(count);
+            (
+                hex(theme::SUCCESS),
                 i18n.t_count(
-                    "settings.download_count",
+                    "sources.downloads",
                     count,
-                    &[("countFormatted", formatted.into())],
+                    &[("countFormatted", number.into())],
                 )
-                .into()
-            };
-            let id = download_sources::id_of(s);
-            let has_downloads = !is_pending && count > 0.0;
-            let opacity = if self.sources_syncing {
-                theme::DISABLED_OPACITY
-            } else if is_pending {
-                0.6
-            } else {
-                1.0
-            };
-            div()
-                .id(SharedString::from(format!("source-row-{id}")))
-                .relative()
-                .p(px(16.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(theme::border())
-                .bg(hex(theme::DARK_BACKGROUND))
-                // li.settings-download-sources__item
-                .map(|d| {
-                    crate::custom_theme::apply::surface(
-                        d,
-                        crate::custom_theme::slot::DOWNLOAD_SOURCE,
-                        8.,
-                    )
-                })
-                .map(|d| {
-                    crate::custom_theme::apply::boxed(
-                        d,
-                        crate::custom_theme::slot::DOWNLOAD_SOURCE,
-                        crate::custom_theme::apply::BoxProps::INNER,
-                    )
-                })
-                // syncing .5, pending .6 (0.2s)
-                .opacity(opacity)
-                .transitions(|t| {
-                    crate::custom_theme::apply::eased(
-                        t.opacity(gpui::millis(200).with_easing(theme::ease)),
-                        crate::custom_theme::slot::DOWNLOAD_SOURCE,
-                    )
-                })
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .pb(px(8.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_size(px(21.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(hex(theme::BODY))
-                                .map(|d| {
-                                    crate::custom_theme::apply::text(
-                                        d,
-                                        crate::custom_theme::slot::DOWNLOAD_SOURCE_TITLE,
-                                    )
-                                })
-                                .child(text("name")),
-                        )
-                        .child(
-                            div().flex().child(
-                                div()
-                                    .px(px(9.))
-                                    .py(px(5.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(white(0.2))
-                                    .bg(white(0.1))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .when(is_pending, |d| {
-                                        d.child(
-                                            svg()
-                                                .path(icon("sync-12"))
-                                                .size(px(12.))
-                                                .text_color(hex(theme::MUTED))
-                                                .with_transformation(Transformation::rotate(
-                                                    radians(spin),
-                                                )),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .text_size(px(theme::TINY_SIZE))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(hex(theme::MUTED))
-                                            .child(status),
-                                    ),
-                            ),
-                        )
-                        .child(
-                            div().flex().child(
-                                div()
-                                    .id(("source-count", i))
-                                    .text_size(px(11.67))
-                                    .text_color(hex(theme::MUTED))
-                                    // button.settings-download-sources__navigate-button > small
-                                    .map(|d| {
-                                        use crate::custom_theme::{apply, slot};
-                                        apply::text(
-                                            apply::with_hover(
-                                                apply::surface(
-                                                    d,
-                                                    slot::DOWNLOAD_SOURCE_NAVIGATE,
-                                                    0.,
-                                                ),
-                                                slot::DOWNLOAD_SOURCE_NAVIGATE,
-                                            ),
-                                            slot::DOWNLOAD_SOURCE_NAVIGATE_LABEL,
-                                        )
-                                    })
-                                    .when(has_downloads, |d| {
-                                        let id = id.clone();
-                                        d.underline().cursor_pointer().on_click(cx.listener(
-                                            move |_, _, _, cx| {
-                                                cx.emit(NavEvent::Navigate(format!(
-                                                    "/catalogue?downloadSourceId={}",
-                                                    crate::nav::encode(&id)
-                                                )))
-                                            },
-                                        ))
-                                    })
-                                    .child(count_label),
-                            ),
-                        ),
-                )
-                .child(super::field_labeled(
-                    tr("settings.download_source_url"),
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(super::path_box(text("url")))
-                        .child(
-                            button(("source-remove", i), ButtonTheme::Outline)
-                                .disabled(self.sources_removing)
-                                .glyph("no-entry", 16.)
-                                .label(tr("settings.remove_download_source"))
-                                .on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| {
-                                    page.remove_source(Some(id.clone()), cx)
-                                })),
-                        ),
-                ))
-                .into_any_element()
-        });
-        let cards: Vec<AnyElement> = cards.collect();
+                .into(),
+            )
+        };
+        let (toggle, sync, rename, remove) = (id.clone(), id.clone(), id.clone(), id.clone());
+        let shown = name.clone();
         div()
+            .id(SharedString::from(format!("source-row-{id}")))
+            .p(px(18.))
+            .rounded(px(14.))
+            .bg(hex(theme::DARK_BACKGROUND))
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .child(div().text_color(hex(theme::BODY)).child(tr("settings.download_sources_description")))
+            .gap(px(12.))
             .child(
                 div()
                     .flex()
-                    .gap(px(8.))
+                    .items_center()
+                    .gap(px(12.))
                     .child(
-                        button("sources-sync", ButtonTheme::Outline)
-                            .disabled(empty || busy)
-                            .glyph("sync", 16.)
-                            .label(tr("settings.sync_download_sources"))
-                            .on_click(cx.listener(|page: &mut SettingsPage, _, _, cx| {
-                                page.sync_sources(cx)
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::BOLD)
+                            .when(!enabled, |d| d.text_color(hex(theme::SUBTLE)))
+                            .child(name),
+                    )
+                    .child(
+                        checkbox(("source-on", index), enabled, tr("sources.use"), false).on_click(
+                            cx.listener(move |page: &mut SettingsPage, _, _, cx| {
+                                download_sources::set_enabled(&app::db(), &toggle, !enabled);
+                                page.refresh_sources(cx);
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(theme::HINT_SIZE))
+                    .text_color(hex(theme::SUBTLE))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(field("url").to_string()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(if pending && enabled {
+                        svg()
+                            .path(icon("sync-12"))
+                            .size(px(12.))
+                            .flex_none()
+                            .text_color(color)
+                            .with_transformation(Transformation::rotate(radians(spin)))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .size(px(8.))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(color)
+                            .into_any_element()
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(theme::HINT_SIZE))
+                            .child(status),
+                    )
+                    .child(
+                        button(("source-sync", index), ButtonTheme::Outline)
+                            .small(true)
+                            .disabled(busy || !enabled)
+                            .glyph("sync", 12.)
+                            .label(tr("sources.refresh"))
+                            .on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| {
+                                page.sync_source(sync.clone(), cx)
                             })),
                     )
-                    .child(div().flex_1())
                     .child(
-                        button("sources-remove-all", ButtonTheme::Danger)
-                            .disabled(empty || busy)
-                            .glyph("trash-16", 16.)
-                            .label(tr("settings.button_delete_all_sources"))
-                            .on_click(cx.listener(|_page: &mut SettingsPage, _, _, cx| {
-                                let weak = cx.entity().downgrade();
+                        button(("source-rename", index), ButtonTheme::Outline)
+                            .small(true)
+                            .glyph("pencil", 12.)
+                            .label(tr("sources.rename_short"))
+                            .on_click(cx.listener(move |_: &mut SettingsPage, _, _, cx| {
+                                Self::rename_source(rename.clone(), shown.clone(), cx)
+                            })),
+                    )
+                    .child(
+                        button(("source-remove", index), ButtonTheme::Outline)
+                            .small(true)
+                            .disabled(busy)
+                            .glyph("trash", 12.)
+                            .label(tr("settings.remove_download_source"))
+                            .on_click(cx.listener(move |_: &mut SettingsPage, _, _, cx| {
+                                let (weak, id) = (cx.entity().downgrade(), remove.clone());
                                 modal::confirm(
                                     Confirm::new(
-                                        tr("settings.title_confirmation_delete_all_sources"),
-                                        tr("settings.description_confirmation_delete_all_sources"),
-                                        tr("settings.confirm_button_confirmation_delete_all_sources"),
-                                        tr("settings.cancel_button_confirmation_delete_all_sources"),
+                                        tr("sources.remove_title"),
+                                        tr("sources.remove_description"),
+                                        tr("settings.remove_download_source"),
+                                        tr("settings.cancel"),
                                         false,
                                         move |_, cx| {
-                                            let _ = weak.update(cx, |page, cx| page.remove_source(None, cx));
+                                            let _ = weak.update(cx, |page, cx| {
+                                                page.remove_source(Some(id.clone()), cx)
+                                            });
                                         },
                                     ),
                                     cx,
                                 );
                             })),
-                    )
-                    .child(
-                        button("sources-add", ButtonTheme::Outline)
-                            .disabled(busy)
-                            .glyph("plus-circle", 16.)
-                            .label(tr("settings.add_download_source"))
-                            .on_click(cx.listener(|page: &mut SettingsPage, _, _, cx| {
-                                page.open_add_source("", cx)
-                            })),
                     ),
             )
+            .into_any_element()
+    }
+
+    pub(super) fn sources_panel(
+        &mut self,
+        _now: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let busy = self.sources_syncing || self.sources_removing;
+        let empty = self.sources_loaded && self.sources.is_empty();
+        let spin = (app::now_ms() % 1000) as f32 / 1000.0 * std::f32::consts::TAU;
+        if busy || self.sources.iter().any(download_sources::is_pending) {
+            window.request_animation_frame();
+        }
+        let cards: Vec<AnyElement> = self
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| self.source_card(index, source, spin, cx))
+            .collect();
+        let add = button("sources-add", ButtonTheme::Primary)
+            .disabled(busy)
+            .glyph("plus", 14.)
+            .label(tr("sources.add"))
+            .on_click(
+                cx.listener(|page: &mut SettingsPage, _, _, cx| page.open_add_source("", cx)),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(
+                div()
+                    .text_color(hex(theme::BODY))
+                    .child(tr("sources.description")),
+            )
+            .child(div().flex().gap(px(8.)).child(add).when(!empty, |d| {
+                d.child(
+                    button("sources-sync", ButtonTheme::Outline)
+                        .disabled(busy)
+                        .glyph("sync", 14.)
+                        .label(tr("sources.refresh_all"))
+                        .on_click(
+                            cx.listener(|page: &mut SettingsPage, _, _, cx| page.sync_sources(cx)),
+                        ),
+                )
+            }))
+            .when(empty, |d| {
+                d.child(
+                    div()
+                        .py(px(36.))
+                        .rounded(px(14.))
+                        .bg(hex(theme::DARK_BACKGROUND))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .child(tr("sources.empty")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(theme::HINT_SIZE))
+                                .text_color(hex(theme::SUBTLE))
+                                .child(tr("sources.empty_hint")),
+                        ),
+                )
+            })
             .children(cards)
+            .child(
+                div()
+                    .text_size(px(theme::HINT_SIZE))
+                    .text_color(hex(theme::SUBTLE))
+                    .child(tr("sources.format")),
+            )
             .into_any_element()
     }
 }

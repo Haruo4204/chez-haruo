@@ -123,7 +123,23 @@ pub struct GameRoute {
     pub title: String,
 }
 
+/// Starts the id of a game that no store has, only a source.
+pub const SOURCE_GAME: &str = "source-";
+
 impl GameRoute {
+    /// The page of a source's download that no store's game matches.
+    pub fn from_source(title: &str) -> Self {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for byte in title.bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+        GameRoute {
+            shop: "custom".into(),
+            object_id: format!("{SOURCE_GAME}{hash:016x}"),
+            title: title.to_string(),
+        }
+    }
+
     /// `--game steam:1091500`
     pub fn parse(arg: &str) -> Option<Self> {
         let (shop, object_id) = arg.split_once(':')?;

@@ -1,6 +1,6 @@
 //! Discover: where a game is installed from. Steam's store (its search, best
-//! sellers, new releases and offers), an installer file, or the games this PC
-//! already has. Steam does its own installs: Install opens the game's page,
+//! sellers, new releases and offers), the sources the user added, an installer
+//! file, or the games this PC already has. Steam does its own installs: Install opens the game's page,
 //! which asks Steam.
 
 use std::collections::HashMap;
@@ -29,6 +29,7 @@ use crate::ui_thread;
 const FRONT: &str = "https://store.steampowered.com/api/featuredcategories/?cc=us&l=english";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const DEBOUNCE: Duration = Duration::from_millis(350);
+const SOURCES_LIMIT: usize = 24;
 const GAP: f32 = 20.0;
 const PADDING: f32 = 32.0;
 const MAX_WIDTH: f32 = 1800.0;
@@ -62,6 +63,8 @@ pub struct DiscoverPage {
     query: String,
     front: Load<Vec<Section>>,
     found: Load<Vec<Suggestion>>,
+    /// What the user's own sources have for the query.
+    in_sources: Vec<Suggestion>,
     /// Bumped per question: an older one's answer is dropped.
     asked: u64,
     debounce: Option<Task<()>>,
@@ -137,6 +140,7 @@ impl DiscoverPage {
             query: String::new(),
             front: Load::Waiting,
             found: Load::Waiting,
+            in_sources: Vec::new(),
             asked: 0,
             debounce: None,
             images: HashMap::new(),
@@ -199,12 +203,26 @@ impl DiscoverPage {
         self.debounce = None;
         cx.notify();
         if self.query.is_empty() {
+            self.in_sources.clear();
             return;
         }
         let (asked, query) = (self.asked, self.query.clone());
         self.debounce = Some(cx.spawn(async move |page, cx| {
             cx.background_executor().timer(wait).await;
             let weak = page.clone();
+            let (sources, words) = (page.clone(), query.clone());
+            ui_thread::spawn(
+                "discover-sources",
+                move || search::from_sources(&words, SOURCES_LIMIT),
+                move |games, cx| {
+                    let _ = sources.update(cx, |page, cx| {
+                        if page.asked == asked {
+                            page.in_sources = games;
+                            cx.notify();
+                        }
+                    });
+                },
+            );
             ui_thread::spawn(
                 "discover-search",
                 move || search::fetch_steam(&query, "english"),
@@ -234,6 +252,10 @@ impl DiscoverPage {
             return image.clone();
         }
         self.images.insert(game.object_id.clone(), None);
+        // a source has no pictures
+        if game.shop != "steam" {
+            return None;
+        }
         let usual = format!(
             "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{}/header.jpg",
             game.object_id
@@ -336,6 +358,17 @@ impl DiscoverPage {
                     .w_full()
                     .h(px(width / ASPECT))
                     .bg(white(0.04))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(game.shop != "steam", |d| {
+                        d.child(
+                            svg()
+                                .path(icon("gamepad-2"))
+                                .size(px(36.))
+                                .text_color(hex(theme::SUBTLE)),
+                        )
+                    })
                     .children(picture.map(|image| {
                         img(image)
                             .size_full()
@@ -388,14 +421,14 @@ impl DiscoverPage {
             .into_any_element()
     }
 
-    /// The two ways that aren't a store.
-    fn ways(&self, width: f32) -> AnyElement {
-        let half = ((width - GAP) / 2.0).floor();
-        let half = if half < 320.0 { width } else { half };
+    /// The ways that aren't a store.
+    fn ways(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let across = ((width + GAP) / (300.0 + GAP)).floor().clamp(1.0, 3.0);
+        let each = ((width - (across - 1.0) * GAP) / across).floor();
         let way = |id: &'static str, glyph: &'static str, title: &str, text: &str| {
             div()
                 .id(id)
-                .w(px(half))
+                .w(px(each))
                 .p(px(18.))
                 .flex()
                 .items_center()
@@ -455,6 +488,15 @@ impl DiscoverPage {
                 way("way-scan", "sync", "discover.scan", "discover.scan_hint")
                     .on_click(|_, _, cx| crate::services::local_games::scan(true, cx)),
             )
+            .child(
+                way("way-sources", "link", "sources.title", "sources.add_hint").on_click(
+                    cx.listener(|_, _, _, cx| {
+                        cx.emit(NavEvent::Navigate(
+                            "/settings?tab=download_sources".to_string(),
+                        ))
+                    }),
+                ),
+            )
             .into_any_element()
     }
 
@@ -506,7 +548,15 @@ impl DiscoverPage {
                     self.grid("found", &games, width, cx)
                 }
             };
-            return vec![heading(tr("discover.results")), content];
+            let mut results = Vec::new();
+            if !self.in_sources.is_empty() {
+                let games = self.in_sources.clone();
+                results.push(heading(tr("sources.your_sources")));
+                results.push(self.grid("sources", &games, width, cx));
+            }
+            results.push(heading(tr("search.steam_store")));
+            results.push(content);
+            return results;
         }
         let sections = match &self.front {
             Load::Waiting => return vec![self.message(tr("discover.loading"), None, cx)],
@@ -573,7 +623,10 @@ impl Render for DiscoverPage {
                         FieldTheme::Primary,
                     ))),
             )
-            .when(self.query.is_empty(), |d| d.child(self.ways(width)))
+            .when(self.query.is_empty(), |d| {
+                let ways = self.ways(width, cx);
+                d.child(ways)
+            })
             .children(results);
         let body = self.scroll.render(Instant::now(), window, content);
         div()

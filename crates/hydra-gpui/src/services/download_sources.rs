@@ -43,6 +43,6 @@ pub fn init() {
 
 fn refresh(db: &hydra_db::Db, api: &hydra_core::api::HydraApi) {
     if let Err(error) = download_sources::refresh(db, api) {
-        log::warn!("[download-sources] refresh: {error}");
+        log::warn!("[download-sources] refresh: {}", error.key());
     }
 }

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufWriter, Read, Result, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,7 +17,6 @@ const FOOTER_BYTES: u64 = 8;
 
 #[derive(Serialize, Deserialize)]
 struct Footer {
-    name: String,
     /// `shop:objectId` to where its list starts and how long it is.
     games: HashMap<String, (u64, u32)>,
 }
@@ -24,6 +24,8 @@ struct Footer {
 pub struct IndexFile {
     path: PathBuf,
     contents: Footer,
+    /// The local titles, prepared at the first search.
+    titles: OnceLock<Vec<(String, String)>>,
 }
 
 fn text<'a>(item: &'a Value, key: &str) -> &'a str {
@@ -59,6 +61,7 @@ impl IndexFile {
         Ok(Self {
             path: path.to_path_buf(),
             contents: serde_json::from_slice(&footer)?,
+            titles: OnceLock::new(),
         })
     }
 
@@ -66,14 +69,12 @@ impl IndexFile {
     /// they were first seen; in the first index that is their upload date.
     pub fn write(
         path: &Path,
-        name: &str,
         games: &BTreeMap<String, Vec<&Download>>,
         previous: Option<&IndexFile>,
         now: &str,
     ) -> Result<()> {
         let mut out = BufWriter::new(File::create(path)?);
         let mut footer = Footer {
-            name: name.to_string(),
             games: HashMap::with_capacity(games.len()),
         };
         let mut offset = 0;
@@ -120,8 +121,9 @@ impl IndexFile {
             .sync_all()
     }
 
-    pub fn name(&self) -> &str {
-        &self.contents.name
+    pub fn titles(&self) -> &[(String, String)] {
+        self.titles
+            .get_or_init(|| super::local::titles(self.contents.games.keys()))
     }
 
     pub fn has(&self, game: &str) -> bool {

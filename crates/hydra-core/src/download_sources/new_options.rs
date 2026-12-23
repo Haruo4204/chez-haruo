@@ -53,12 +53,10 @@ pub fn check(db: &Db) -> bool {
         if shop.is_empty() || shop == "custom" || object_id.is_empty() {
             continue;
         }
-        let page = store.game_key(shop, object_id);
         let count = store
-            .read()
-            .indexes
-            .values()
-            .flat_map(|index| index.downloads(&page))
+            .downloads(db, shop, object_id, text(&game, "title"))
+            .into_iter()
+            .map(|(_, _, download)| download)
             .filter(|download| text(download, "createdAt") > since.as_str())
             .count();
         let known = game

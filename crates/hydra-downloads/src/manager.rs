@@ -308,7 +308,7 @@ impl Manager {
 
     /// Ok(()) or the error key/message for the toast.
     pub fn start_game_download(self: &Arc<Self>, payload: StartPayload) -> Result<(), String> {
-        if hydra_core::test_mode::block("download start") {
+        if hydra_core::test_mode::block_download("download start") {
             let _ = payload;
             return Ok(());
         }
@@ -367,7 +367,7 @@ impl Manager {
     /// Checked like a start, then queued without starting (a running queue
     /// continues with it).
     pub fn add_game_to_queue(self: &Arc<Self>, payload: StartPayload) -> Result<(), String> {
-        if hydra_core::test_mode::block("download queue add") {
+        if hydra_core::test_mode::block_download("download queue add") {
             let _ = payload;
             return Ok(());
         }
@@ -946,7 +946,7 @@ impl Manager {
         strategy: &str,
         target: Option<usize>,
     ) -> Result<bool, DlError> {
-        if hydra_core::test_mode::block("download resume") {
+        if hydra_core::test_mode::block_download("download resume") {
             let _ = (shop, object_id, strategy, target);
             return Ok(false);
         }

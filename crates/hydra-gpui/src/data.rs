@@ -527,7 +527,7 @@ pub fn card_info(group: &Presentation, prefs: &Value, i18n: &I18n) -> CardInfo {
     .iter()
     .map(|k| game.number(k).unwrap_or(0.0).max(0.0))
     .sum::<f64>();
-    let ready = game.is_installed();
+    let ready = game.is_playable();
     let achievements = game.number("achievementCount").unwrap_or(0.0).max(0.0) as i32;
     let unlocked = game
         .number("unlockedAchievementCount")

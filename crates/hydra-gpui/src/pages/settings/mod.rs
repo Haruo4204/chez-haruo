@@ -51,13 +51,14 @@ const TRACKER_LINE_HEIGHT: f32 = 18.0;
 
 /// The categories in order. Without the online
 /// services: what works on this PC alone. The debrid services
-/// (Integrations) only unlock links that come from download sources.
+/// (Integrations) stay out.
 fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString)> {
     if !ONLINE_SERVICES {
         let mut list = vec![
             ("general", tr("settings.general")),
             ("content_gameplay", tr("settings.library_appearance")),
             ("downloads", tr("settings.downloads")),
+            ("download_sources", tr("sources.title")),
             // a page of its own
             ("storage", tr("storage.title")),
             ("notifications", tr("settings.notifications")),

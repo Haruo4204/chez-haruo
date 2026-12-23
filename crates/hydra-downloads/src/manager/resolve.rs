@@ -234,6 +234,7 @@ impl Manager {
                 options.parallel_range_size = Some(GOFILE_RANGE_SIZE);
                 Some(options)
             }
+            Downloader::Direct => simple(uri.clone()),
             Downloader::PixelDrain => simple(hosters::pixeldrain::unlock(&uri).await?),
             Downloader::Datanodes => simple(hosters::datanodes::download_url(ctx, &uri).await?),
             Downloader::FuckingFast => {

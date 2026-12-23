@@ -1894,11 +1894,21 @@ impl Render for GamePage {
         }
         crate::shell::set_window_title(Some(&self.title), window);
         let now = Instant::now();
-        if self.loaded
-            && std::mem::take(&mut self.install_asked)
-            && let Some(app) = self.steam_install_target()
-        {
-            self.install_from_steam(&app, cx);
+        if self.loaded && self.download.repacks_state.is_none() && !ONLINE_SERVICES {
+            self.fetch_download_options(cx);
+        }
+        // Discover's Install: a choice when the sources have the game too
+        let looked = self
+            .download
+            .repacks_state
+            .as_ref()
+            .is_some_and(|r| r.loaded);
+        if self.loaded && looked && std::mem::take(&mut self.install_asked) {
+            if self.has_source_downloads() {
+                self.open_repacks(cx);
+            } else if let Some(app) = self.steam_install_target() {
+                self.install_from_steam(&app, cx);
+            }
         }
         if std::mem::take(&mut self.want_focus) {
             self.focus.focus(window, cx);

@@ -14,7 +14,7 @@ use hydra_core::repacks::Downloader;
 use serde_json::Value;
 
 use super::GamePage;
-use super::widgets::outline_button;
+use super::widgets::{outline_button, outline_button_in};
 use crate::app::tr;
 use crate::theme;
 
@@ -197,11 +197,13 @@ impl GamePage {
                 Some(tr("downloads.installing")),
                 border,
             )),
-            Step::Extract => outline_button(
+            Step::Extract => outline_button_in(
+                crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
                 "hero-extract",
                 Some("file-archive"),
                 Some(tr("downloads.extract")),
                 border,
+                true,
             )
             .on_click(move |_, _, cx| {
                 crate::services::downloads::extract(&format!("{shop}:{object_id}"));
@@ -209,19 +211,23 @@ impl GamePage {
             })
             .into_any_element(),
             // open the installer (a toast when it fails), then the library
-            Step::Install => outline_button(
+            Step::Install => outline_button_in(
+                crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
                 "hero-install",
                 Some("download"),
                 Some(tr("game_details.install")),
                 border,
+                true,
             )
             .on_click(move |_, _, cx| crate::services::installer::open(&shop, &object_id, cx))
             .into_any_element(),
-            Step::SelectExecutable => outline_button(
+            Step::SelectExecutable => outline_button_in(
+                crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
                 "hero-select-executable",
                 Some("file"),
                 Some(tr("downloads.select_executable")),
                 border,
+                true,
             )
             .on_click(move |_, _, cx| {
                 crate::services::installer::pick_executable(&shop, &object_id, cx)

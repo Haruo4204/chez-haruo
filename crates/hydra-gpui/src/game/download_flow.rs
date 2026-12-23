@@ -186,13 +186,14 @@ impl GamePage {
         }
         let shop = self.route.shop.clone();
         let object_id = self.route.object_id.clone();
+        let title = self.title.to_string();
         let r = self.flow();
         r.generation += 1;
         r.list.clear();
         r.loaded = false;
         r.viewed.clear();
         let generation = r.generation;
-        if shop == "custom" {
+        if shop == "custom" && !object_id.starts_with(crate::nav::SOURCE_GAME) {
             r.loaded = true;
             return;
         }
@@ -200,18 +201,13 @@ impl GamePage {
         let multipart = features::enabled("MULTIPART_HOSTER_DOWNLOADS");
         let weak = cx.entity().downgrade();
         std::thread::spawn(move || {
-            let downloads = download_sources::downloads(&db, &shop, &object_id);
+            let downloads = download_sources::downloads(&db, &shop, &object_id, &title);
             let options = repacks::filter_downloadable(downloads, multipart);
             let source_rows: Vec<(String, String)> = download_sources::stored(&db)
                 .iter()
+                .filter(|source| download_sources::is_enabled(source))
                 .map(|source| {
-                    let text = |key: &str| {
-                        source
-                            .get(key)
-                            .and_then(Value::as_str)
-                            .filter(|text| !text.is_empty())
-                    };
-                    let name = text("name").or_else(|| text("url")).unwrap_or_default();
+                    let name = download_sources::name_of(source);
                     (name.to_string(), download_sources::id_of(source))
                 })
                 .collect();
@@ -350,10 +346,12 @@ impl GamePage {
             premiumize_feature: features::downloader_enabled(Downloader::Premiumize),
             all_debrid_feature: features::downloader_enabled(Downloader::AllDebrid),
         };
-        let options = repack
+        let mut options = repack
             .as_object()
             .map(|r| repacks::download_options(r, &ctx))
             .unwrap_or_default();
+        // the services that need an account have no settings here
+        options.retain(|o| hydra_core::config::ONLINE_SERVICES || !o.not_configured);
         let available: Vec<Downloader> = options
             .iter()
             .filter(|o| o.available)
@@ -1212,8 +1210,11 @@ impl GamePage {
         Some(modal_frame(
             "repacks-modal",
             ModalSpec {
-                title: tr("game_details.download_options_title"),
-                description: Some(tr("game_details.repacks_modal_description")),
+                title: tr_with(
+                    "sources.install_title",
+                    &[("game", self.title.as_ref().into())],
+                ),
+                description: Some(tr("sources.install_description")),
                 large: false,
                 no_padding: false,
                 count: None,
@@ -1477,15 +1478,9 @@ impl GamePage {
                 .into_any_element()
         });
         let rows: Vec<AnyElement> = rows.collect();
-        let free = s.free_space.map(|free| {
-            tr_with(
-                "game_details.space_left_on_disk",
-                &[(
-                    "space",
-                    crate::data::format_bytes(free as f64).as_str().into(),
-                )],
-            )
-        });
+        let free = s
+            .free_space
+            .map(|free| SharedString::from(crate::data::format_bytes(free as f64)));
         let hint = tr("game_details.select_folder_hint").to_string();
         let (before, link, after) = (
             app::trans_part(&hint, 0),
@@ -1499,11 +1494,51 @@ impl GamePage {
             s.has_active_download,
             s.path.clone(),
         );
+        // what is about to be downloaded, how large it is and what is free
+        let field = |key: &str| {
+            s.repack
+                .get(key)
+                .and_then(Value::as_str)
+                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|text| !text.is_empty())
+        };
+        let fact = |label: SharedString, value: SharedString| {
+            div()
+                .flex()
+                .justify_between()
+                .gap(px(16.))
+                .text_size(px(theme::HINT_SIZE))
+                .child(div().text_color(hex(theme::SUBTLE)).child(label))
+                .child(div().text_color(hex(theme::MUTED)).child(value))
+        };
+        let summary = div()
+            .p(px(16.))
+            .rounded(px(12.))
+            .bg(hex(theme::DARK_BACKGROUND))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(field("title").unwrap_or_default()),
+            )
+            .child(fact(
+                tr("sources.from"),
+                field("downloadSourceName").unwrap_or_default().into(),
+            ))
+            .child(fact(
+                tr("sources.size"),
+                field("fileSize").map_or_else(|| tr("sources.size_unknown"), Into::into),
+            ))
+            .children(free.map(|free| fact(tr("sources.free"), free)));
+        let no_links = s.options.is_empty();
         let body = div()
             .w(px(568.))
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(px(20.))
+            .child(summary)
             .child(
                 div()
                     .flex()
@@ -1524,7 +1559,15 @@ impl GamePage {
                             .overflow_y_scroll()
                             .children(rows),
                     )
-                    .children(files_link),
+                    .children(files_link)
+                    .when(no_links, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(hex(theme::ERROR))
+                                .child(tr("sources.no_links")),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -1680,8 +1723,8 @@ impl GamePage {
         Some(modal_frame(
             "download-settings",
             ModalSpec {
-                title: tr("game_details.download_settings"),
-                description: free,
+                title: tr("sources.confirm_title"),
+                description: None,
                 large: false,
                 no_padding: false,
                 count: None,

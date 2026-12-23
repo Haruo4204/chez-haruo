@@ -1296,6 +1296,8 @@ impl DownloadsPage {
         };
         // resumed here and starting: Pause in place of a second Resume
         let starting = queued_group && state.resuming.contains_key(&entry.id);
+        // stopped by an error: it can be tried again
+        let failed = !finished && !starting && status == "error";
         let resumable = queued_group
             && !starting
             && (progress != 1.0 || (downloader == Some(Downloader::Epic) && status != "complete"));
@@ -1468,9 +1470,15 @@ impl DownloadsPage {
                         .justify_end()
                         .text_size(px(theme::SMALL_SIZE))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(white(0.8))
+                        .text_color(if failed {
+                            hex(theme::ERROR)
+                        } else {
+                            white(0.8)
+                        })
                         .child(if awaiting {
                             tr("downloads.waiting_for_debrid").to_string()
+                        } else if failed {
+                            tr("sources.download_failed").to_string()
                         } else {
                             format_progress(progress, 2)
                         }),
@@ -1638,7 +1646,11 @@ impl DownloadsPage {
                         downloads::resume_now(shop, object_id, cx);
                     }),
                     format!("resume-{index}"),
-                    tr("downloads.resume"),
+                    tr(if failed {
+                        "game_page.try_again"
+                    } else {
+                        "downloads.resume"
+                    }),
                     crate::components::tooltip::Place::Top,
                 )
                 .into_any_element(),

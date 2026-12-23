@@ -151,6 +151,13 @@ pub fn find_download_installer(download: Option<&Download>) -> Option<PathBuf> {
         return None;
     }
     let folder = download_folder_path(download?)?;
+    // the download can be the installer itself
+    if folder.is_file() {
+        let program = folder
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("msi"));
+        return program.then_some(folder);
+    }
     if !folder.is_dir() {
         return None;
     }

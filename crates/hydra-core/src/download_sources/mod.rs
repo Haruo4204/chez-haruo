@@ -7,6 +7,9 @@
 //! - `<source>.index`: its downloads by game ([`IndexFile`])
 //! - `titles` and `titles.json`: the catalogue's titles and their version
 //!
+//! Without the online services there are no catalogue titles: [`local`] indexes
+//! a source by its own titles and matches them to a game when it is opened.
+//!
 //! The source records (name, URL, status) are in the database. No URL, name or
 //! link of a source is sent to the API.
 
@@ -21,12 +24,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::api::HydraApi;
+use crate::config::ONLINE_SERVICES;
 use crate::library_actions::now_iso;
 
 mod catalogue;
 mod feed;
 mod fetch;
 mod index_file;
+mod local;
 mod matcher;
 pub mod new_options;
 mod segments;
@@ -39,7 +44,7 @@ use index_file::IndexFile;
 use matcher::Matcher;
 
 /// Raise this when matching changes, so that every source is matched again.
-const INDEX_VERSION: u32 = 2;
+const INDEX_VERSION: u32 = 3;
 /// The titles are about 3.5 MB and change most days.
 const TITLES_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const PARALLEL_FETCHES: usize = 4;
@@ -78,7 +83,45 @@ struct Store {
 #[derive(Debug, PartialEq)]
 pub enum AddError {
     AlreadyAdded,
-    Failed(String),
+    BadUrl,
+    Failed(Problem),
+}
+
+/// Why a source can't be used, as the user is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// No answer: the computer or the host can be offline.
+    Unreachable,
+    /// The host has no file at the address.
+    Missing,
+    /// The file isn't a download source.
+    NotASource,
+    /// A source without a usable download.
+    Empty,
+    /// This PC couldn't store it.
+    Storage,
+}
+
+impl Problem {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Unreachable => "unreachable",
+            Self::Missing => "missing",
+            Self::NotASource => "not_a_source",
+            Self::Empty => "empty",
+            Self::Storage => "storage",
+        }
+    }
+}
+
+impl From<&FetchError> for Problem {
+    fn from(error: &FetchError) -> Self {
+        match error {
+            FetchError::Unreachable(_) => Self::Unreachable,
+            FetchError::Missing(_) => Self::Missing,
+            FetchError::Invalid(_) => Self::NotASource,
+        }
+    }
 }
 
 /// A stored source's id.
@@ -97,6 +140,19 @@ fn text<'a>(source: &'a Value, key: &str) -> &'a str {
 /// Whether a source is waiting for its first or next index.
 pub fn is_pending(source: &Value) -> bool {
     matches!(text(source, "status"), "PENDING_MATCHING" | "MATCHING")
+}
+
+/// Whether the user left a source on.
+pub fn is_enabled(source: &Value) -> bool {
+    source.get("enabled").and_then(Value::as_bool) != Some(false)
+}
+
+/// The user's name for a source, else its own.
+pub fn name_of(source: &Value) -> &str {
+    match text(source, "customName") {
+        "" => text(source, "name"),
+        name => name,
+    }
 }
 
 /// The stored sources, newest first.
@@ -221,6 +277,40 @@ impl Store {
         format!("{shop}:{object_id}")
     }
 
+    /// A game's downloads in the sources that are on: the source's id and
+    /// name, and the download.
+    fn downloads(
+        &self,
+        db: &Db,
+        shop: &str,
+        object_id: &str,
+        title: &str,
+    ) -> Vec<(String, String, Value)> {
+        let mut sources = stored(db);
+        sources.retain(is_enabled);
+        // not under the lock: matching must not hold up a refresh
+        let found: Vec<(Value, Arc<IndexFile>)> = sources
+            .into_iter()
+            .filter_map(|source| Some((self.index(&id_of(&source))?, source)))
+            .map(|(index, source)| (source, index))
+            .collect();
+        let keys = if ONLINE_SERVICES {
+            vec![vec![self.game_key(shop, object_id)]; found.len()]
+        } else {
+            let indexes: Vec<&IndexFile> = found.iter().map(|(_, index)| &**index).collect();
+            local::keys_of(&indexes, shop, object_id, title)
+        };
+        found
+            .iter()
+            .zip(keys)
+            .flat_map(|((source, index), keys)| {
+                keys.into_iter()
+                    .flat_map(|key| index.downloads(&key))
+                    .map(|download| (id_of(source), name_of(source).to_string(), download))
+            })
+            .collect()
+    }
+
     /// Asks for the catalogue's titles when they are older than `max_age`.
     /// The known ones are used while the API cannot be reached.
     fn refresh_titles(&self, api: &HydraApi, max_age: Duration) -> Result<(), String> {
@@ -310,23 +400,37 @@ impl Store {
         api: &HydraApi,
         only: Option<&str>,
         titles_max_age: Duration,
-    ) -> Result<(), String> {
+    ) -> Result<(), Problem> {
         let mut sources = stored(db);
-        sources.retain(|source| only.is_none_or(|id| id_of(source) == id));
+        sources.retain(|source| match only {
+            Some(id) => id_of(source) == id,
+            None => is_enabled(source),
+        });
         if sources.is_empty() {
             return Ok(());
         }
         // not under the lock: a slow host must not hold up a source being added
         let fetched = self.fetch_all(sources);
         let _matching = self.lock();
-        self.refresh_titles(api, titles_max_age)?;
-        let titles = self.read().titles.tag.clone();
+        let titles = if ONLINE_SERVICES {
+            self.refresh_titles(api, titles_max_age).map_err(|error| {
+                log::warn!("[download-sources] {error}");
+                Problem::Unreachable
+            })?;
+            self.read().titles.tag.clone()
+        } else {
+            "local".to_string()
+        };
 
         let mut first_error = None;
-        let mut fail = |id: &str, error: String| {
+        let mut fail = |id: &str, problem: Problem, error: String| {
             log::warn!("[download-sources] {id}: {error}");
-            set_status(db, id, "FAILED");
-            first_error.get_or_insert(error);
+            update(
+                db,
+                id,
+                &json!({ "status": "FAILED", "problem": problem.key() }),
+            );
+            first_error.get_or_insert(problem);
         };
         let mut outdated = Vec::new();
         for (mut source, fetched) in fetched {
@@ -343,7 +447,7 @@ impl Store {
                     log::warn!("[download-sources] keeping the known downloads of {id}: {error}");
                 }
                 Err(error) => {
-                    fail(&id, error.to_string());
+                    fail(&id, Problem::from(&error), error.to_string());
                     continue;
                 }
             }
@@ -364,7 +468,17 @@ impl Store {
         }
 
         if !outdated.is_empty() {
-            let catalogue = self.catalogue()?;
+            let catalogue = if ONLINE_SERVICES {
+                self.catalogue().map_err(|error| {
+                    log::warn!("[download-sources] {error}");
+                    Problem::Storage
+                })?
+            } else {
+                Catalogue {
+                    steam: Vec::new(),
+                    epic: Vec::new(),
+                }
+            };
             let matcher = Matcher::new(&catalogue);
             for (id, inputs) in outdated {
                 let started = std::time::Instant::now();
@@ -376,7 +490,7 @@ impl Store {
                         update(db, &id, &fields);
                         log::info!("[download-sources] matched {id} in {:?}", started.elapsed());
                     }
-                    Err(error) => fail(&id, error),
+                    Err((problem, error)) => fail(&id, problem, error),
                 }
                 // removed while it was matched
                 if db.get_in::<Value>(keys::DOWNLOAD_SOURCES, &id).is_none() {
@@ -410,10 +524,43 @@ impl Store {
     }
 
     /// Matches a downloaded source and replaces its index.
-    fn match_source(&self, id: &str, matcher: &Matcher) -> Result<Value, String> {
-        let text = fetch::read_text(&self.feed_path(id)).map_err(|error| error.to_string())?;
-        let feed = Feed::parse(&text)?;
+    fn match_source(&self, id: &str, matcher: &Matcher) -> Result<Value, (Problem, String)> {
+        let storage = |error: std::io::Error| (Problem::Storage, error.to_string());
+        let text = fetch::read_text(&self.feed_path(id)).map_err(storage)?;
+        let feed = Feed::parse(&text).map_err(|error| (Problem::NotASource, error))?;
         drop(text);
+        if feed.downloads.is_empty() && !ONLINE_SERVICES {
+            return Err((Problem::Empty, "the source has no downloads".into()));
+        }
+        let games = if ONLINE_SERVICES {
+            self.games_by_page(&feed, matcher)
+        } else {
+            let mut titles: BTreeMap<String, Vec<&Download>> = BTreeMap::new();
+            for download in &feed.downloads {
+                if let Some(key) = local::key(download) {
+                    titles.entry(key).or_default().push(download);
+                }
+            }
+            titles
+        };
+        let part = self.path(id, "index.part");
+        let previous = self.index(id);
+        IndexFile::write(&part, &games, previous.as_deref(), &now_iso()).map_err(storage)?;
+        // no reader may use the old index with the new file
+        let mut loaded = self.write();
+        let path = self.index_path(id);
+        std::fs::rename(&part, &path).map_err(storage)?;
+        let index = IndexFile::open(&path).map_err(storage)?;
+        loaded.indexes.insert(id.to_string(), Arc::new(index));
+        Ok(json!({ "name": feed.name, "downloadCount": feed.downloads.len() }))
+    }
+
+    /// The downloads by the catalogue page they are for.
+    fn games_by_page<'a>(
+        &self,
+        feed: &'a Feed,
+        matcher: &Matcher,
+    ) -> BTreeMap<String, Vec<&'a Download>> {
         let games_of: Vec<Vec<GameId>> = matching_pool().install(|| {
             feed.downloads
                 .par_iter()
@@ -428,17 +575,7 @@ impl Store {
                 games.entry(page).or_default().push(download);
             }
         }
-        let part = self.path(id, "index.part");
-        let previous = self.index(id);
-        IndexFile::write(&part, &feed.name, &games, previous.as_deref(), &now_iso())
-            .map_err(|error| error.to_string())?;
-        // no reader may use the old index with the new file
-        let mut loaded = self.write();
-        let path = self.index_path(id);
-        std::fs::rename(&part, &path).map_err(|error| error.to_string())?;
-        let index = IndexFile::open(&path).map_err(|error| error.to_string())?;
-        loaded.indexes.insert(id.to_string(), Arc::new(index));
-        Ok(json!({ "name": feed.name, "downloadCount": feed.downloads.len() }))
+        games
     }
 
     fn delete_files(&self, id: &str) {
@@ -499,22 +636,37 @@ fn new_id() -> String {
 
 /// Downloads and matches the sources again where something changed.
 /// Blocking.
-pub fn refresh(db: &Db, api: &HydraApi) -> Result<(), String> {
+pub fn refresh(db: &Db, api: &HydraApi) -> Result<(), Problem> {
     migrate(db);
     Store::of(db).refresh(db, api, None, TITLES_MAX_AGE)
 }
 
 /// [`refresh`] at the user's request: also asks for new catalogue titles.
 /// Blocking.
-pub fn sync(db: &Db, api: &HydraApi) -> Result<(), String> {
+pub fn sync(db: &Db, api: &HydraApi) -> Result<(), Problem> {
     migrate(db);
     Store::of(db).refresh(db, api, None, Duration::ZERO)
 }
 
-/// Adds the source at `url` with its downloads. Blocking.
-pub fn add(db: &Db, api: &HydraApi, url: &str) -> Result<(), AddError> {
-    let url = fetch::normalize_url(url)
-        .ok_or_else(|| AddError::Failed("the URL cannot be a source".into()))?;
+/// Downloads one source again. Blocking.
+pub fn sync_one(db: &Db, api: &HydraApi, id: &str) -> Result<(), Problem> {
+    Store::of(db).refresh(db, api, Some(id), TITLES_MAX_AGE)
+}
+
+/// Turns a source on or off; one that is off keeps its downloads, unseen.
+pub fn set_enabled(db: &Db, id: &str, enabled: bool) {
+    update(db, id, &json!({ "enabled": enabled }));
+}
+
+/// Names a source; an empty name brings its own back.
+pub fn rename(db: &Db, id: &str, name: &str) {
+    update(db, id, &json!({ "customName": name.trim() }));
+}
+
+/// Adds the source at `url` with its downloads, under `name` unless it is
+/// empty. Blocking.
+pub fn add(db: &Db, api: &HydraApi, url: &str, name: &str) -> Result<(), AddError> {
+    let url = fetch::normalize_url(url).ok_or(AddError::BadUrl)?;
     let known = |source: &Value| {
         let stored = text(source, "url");
         fetch::normalize_url(stored).as_deref().unwrap_or(stored) == url
@@ -526,13 +678,18 @@ pub fn add(db: &Db, api: &HydraApi, url: &str) -> Result<(), AddError> {
     let source = json!({
         "id": id,
         "name": url,
+        "customName": name.trim(),
+        "enabled": true,
         "url": url,
         "status": "MATCHING",
         "downloadCount": 0,
         "createdAt": now_iso(),
     });
     db.put_in(keys::DOWNLOAD_SOURCES, &id, &source)
-        .map_err(|error| AddError::Failed(error.to_string()))?;
+        .map_err(|error| {
+            log::error!("[download-sources] store {id}: {error}");
+            AddError::Failed(Problem::Storage)
+        })?;
     Store::of(db)
         .refresh(db, api, Some(&id), TITLES_MAX_AGE)
         .map_err(|error| {
@@ -558,45 +715,65 @@ pub fn remove(db: &Db, id: Option<&str>) -> Result<(), hydra_db::Error> {
     Ok(())
 }
 
-/// A game's downloads in every source, newest first. Reads the disk.
-pub fn downloads(db: &Db, shop: &str, object_id: &str) -> Vec<Value> {
-    let store = Store::of(db);
-    let game = store.game_key(shop, object_id);
-    let mut downloads = Vec::new();
-    for source in stored(db) {
-        let id = id_of(&source);
-        let loaded = store.read();
-        let Some(index) = loaded.indexes.get(&id) else {
-            continue;
-        };
-        for mut download in index.downloads(&game) {
-            download["id"] = json!(format!(
-                "{id}:{}:{}",
-                text(&download, "uploadDate"),
-                text(&download, "title")
-            ));
-            download["downloadSourceId"] = json!(id);
-            download["downloadSourceName"] = json!(index.name());
-            download["unavailableUris"] = json!([]);
-            downloads.push(download);
-        }
-    }
+fn listed((id, name, mut download): (String, String, Value)) -> Value {
+    download["id"] = json!(format!(
+        "{id}:{}:{}",
+        text(&download, "uploadDate"),
+        text(&download, "title")
+    ));
+    download["downloadSourceId"] = json!(id);
+    download["downloadSourceName"] = json!(name);
+    download["unavailableUris"] = json!([]);
+    download
+}
+
+/// A game's downloads in every source that is on, newest first. Reads the
+/// disk.
+pub fn downloads(db: &Db, shop: &str, object_id: &str, title: &str) -> Vec<Value> {
+    let mut downloads: Vec<Value> = Store::of(db)
+        .downloads(db, shop, object_id, title)
+        .into_iter()
+        .map(listed)
+        .collect();
     downloads.sort_by(|a, b| text(b, "uploadDate").cmp(text(a, "uploadDate")));
     downloads
 }
 
-/// The names of the sources with downloads of a game.
-pub fn names(db: &Db, shop: &str, object_id: &str) -> Vec<String> {
+/// The downloads whose title has every word of `query`, for the games no
+/// store has. Reads the disk.
+pub fn search(db: &Db, query: &str, limit: usize) -> Vec<Value> {
     let store = Store::of(db);
-    let game = store.game_key(shop, object_id);
-    let mut names: Vec<String> = store
-        .read()
-        .indexes
-        .values()
-        .filter(|index| index.has(&game))
-        .map(|index| index.name().to_string())
+    let mut found = Vec::new();
+    for source in stored(db).iter().filter(|source| is_enabled(source)) {
+        let id = id_of(source);
+        let Some(index) = store.index(&id) else {
+            continue;
+        };
+        for key in local::search(&index, query, limit) {
+            for download in index.downloads(&key) {
+                found.push(listed((id.clone(), name_of(source).to_string(), download)));
+            }
+        }
+    }
+    found.sort_by(|a, b| text(a, "title").cmp(text(b, "title")));
+    found.truncate(limit);
+    found
+}
+
+/// Whether a source that is on has something to install.
+pub fn any_enabled(db: &Db) -> bool {
+    stored(db).iter().any(is_enabled)
+}
+
+/// The names of the sources with downloads of a game.
+fn names(db: &Db, shop: &str, object_id: &str, title: &str) -> Vec<String> {
+    let mut names: Vec<String> = Store::of(db)
+        .downloads(db, shop, object_id, title)
+        .into_iter()
+        .map(|(_, name, _)| name)
         .collect();
     names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
     names
 }
 
@@ -604,7 +781,12 @@ pub fn names(db: &Db, shop: &str, object_id: &str) -> Vec<String> {
 /// does not know them.
 pub fn set_names(db: &Db, games: &mut [Value]) {
     for game in games {
-        let names = names(db, text(game, "shop"), text(game, "objectId"));
+        let names = names(
+            db,
+            text(game, "shop"),
+            text(game, "objectId"),
+            text(game, "title"),
+        );
         if let Some(game) = game.as_object_mut() {
             game.insert("downloadSources".into(), json!(names));
         }
@@ -623,3 +805,6 @@ pub fn games_of(db: &Db, ids: &[String]) -> Vec<String> {
         .collect();
     games.into_iter().cloned().collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -370,6 +370,8 @@ impl GamePage {
             return link_row(
                 if download.active {
                     "game_details.download_in_progress"
+                } else if download.failed {
+                    "sources.download_failed"
                 } else {
                     "game_details.download_paused"
                 },
@@ -556,6 +558,38 @@ impl GamePage {
                     .into_any_element()
                 } else if let Some(finished) = finished_button {
                     finished
+                } else if !ONLINE_SERVICES && download.has_download {
+                    // the download's own controls: pause, go on, try again
+                    let (shop, id) = (self.route.shop.clone(), self.route.object_id.clone());
+                    let active = download.active;
+                    let (glyph, label) = if active {
+                        ("columns", "game_details.pause")
+                    } else if download.failed {
+                        ("sync", "game_page.try_again")
+                    } else {
+                        ("play", "game_details.resume")
+                    };
+                    outline_button_in(
+                        crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
+                        "hero-download-control",
+                        Some(glyph),
+                        Some(self.tr(label)),
+                        border,
+                        true,
+                    )
+                    .on_click(move |_, _, cx| {
+                        if active {
+                            crate::services::downloads::pause(&shop, &id, false);
+                        } else {
+                            crate::services::downloads::resume_now(&shop, &id, cx);
+                        }
+                    })
+                    .into_any_element()
+                } else if choose && self.has_source_downloads() {
+                    // the user's sources have it: Steam and they are one list
+                    choose_install_button(border)
+                        .on_click(open_modal)
+                        .into_any_element()
                 } else if let Some(app_id) = steam_app.clone().filter(|_| choose) {
                     {
                         let has = self.steam_has_game(&app_id);
@@ -675,6 +709,15 @@ impl GamePage {
                     )),
                 )
                 .into_any_element()
+        } else if !ONLINE_SERVICES
+            && self.has_source_downloads()
+            && !steam_app
+                .as_ref()
+                .is_some_and(|app| self.steam_has_game(app))
+        {
+            choose_install_button(border)
+                .on_click(open_modal)
+                .into_any_element()
         } else if let Some(app_id) = steam_app {
             {
                 let has = self.steam_has_game(&app_id);
@@ -753,6 +796,19 @@ impl GamePage {
     }
 }
 
+/// "Install", in Play's place: the user's sources have the game, so the
+/// dialog asks which one, or Steam.
+fn choose_install_button(border: gpui::Rgba) -> gpui::Stateful<gpui::Div> {
+    outline_button_in(
+        crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
+        "hero-install",
+        Some("download"),
+        Some(crate::app::tr("game_details.install")),
+        border,
+        true,
+    )
+}
+
 /// "Install on Steam", in Play's place.
 fn install_button(
     app_id: String,
@@ -785,12 +841,22 @@ pub(super) struct HeroDownload {
     /// active or paused and not finished
     has_download: bool,
     active: bool,
+    /// stopped by an error: it can be tried again
+    failed: bool,
     /// the live packet's progress while active, else the stored one
     shown: f64,
     show_bar: bool,
 }
 
 impl GamePage {
+    /// Whether the user's sources have downloads of the game.
+    pub(super) fn has_source_downloads(&self) -> bool {
+        self.download
+            .repacks_state
+            .as_ref()
+            .is_some_and(|r| !r.list.is_empty())
+    }
+
     fn hero_download_state(&self, cx: &gpui::App) -> HeroDownload {
         let id = format!("{}:{}", self.route.shop, self.route.object_id);
         let state = crate::services::downloads::state(cx);
@@ -803,6 +869,7 @@ impl GamePage {
             extraction,
             has_download: false,
             active: false,
+            failed: false,
             shown: 0.0,
             show_bar: false,
         };
@@ -835,7 +902,9 @@ impl GamePage {
             .and_then(|s| s.read(cx).last_packet.clone())
             .filter(|p| p.game_id == id && status == "active");
         out.shown = live.map_or(progress, |p| p.progress);
-        out.has_download = matches!(status.as_str(), "active" | "paused") && progress != 1.0;
+        out.has_download =
+            matches!(status.as_str(), "active" | "paused" | "error") && progress != 1.0;
+        out.failed = status == "error" && progress != 1.0;
         out.active = status == "active";
         out.show_bar = (status == "active" && progress < 1.0) || status == "paused";
         out

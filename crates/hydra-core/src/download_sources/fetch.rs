@@ -27,13 +27,15 @@ const TRACKING_PARAMS: [&str; 5] = ["fbclid", "gclid", "si", "ref", "ref_src"];
 pub enum FetchError {
     /// No answer: the computer or the host can be offline.
     Unreachable(String),
-    /// The host answered without a download source.
+    /// The host answered without a file: a wrong or expired address.
+    Missing(String),
+    /// The file isn't a download source.
     Invalid(String),
 }
 
 impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Self::Unreachable(message) | Self::Invalid(message)) = self;
+        let (Self::Unreachable(message) | Self::Missing(message) | Self::Invalid(message)) = self;
         f.write_str(message)
     }
 }
@@ -119,7 +121,7 @@ pub fn fetch(url: &str, etag: Option<&str>, path: &Path) -> Result<Fetched, Fetc
         return Err(FetchError::Unreachable(format!("status {status}")));
     }
     if !status.is_success() {
-        return Err(FetchError::Invalid(format!("status {status}")));
+        return Err(FetchError::Missing(format!("status {status}")));
     }
     let etag = header_text(&response, header::ETAG);
     let hash = save(response, path)?;

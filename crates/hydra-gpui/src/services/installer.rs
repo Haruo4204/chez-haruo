@@ -23,7 +23,7 @@ use hydra_downloads::layout;
 use serde_json::{Map, Value, json};
 
 use crate::app::{self, tr, tr_with};
-use crate::components::toast;
+use crate::components::{modal, toast};
 use crate::{shell, ui_thread};
 
 const UAC_DECLINED_EXIT_CODE: i32 = 1223;
@@ -526,7 +526,17 @@ fn execute_installer(path: &Path, run: &Arc<Run>) -> LaunchResult {
     /// DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     const DETACHED: u32 = 0x0000_0008 | 0x0000_0200;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut direct = hydra_core::process::command(path);
+    // Windows runs an .msi through its own installer
+    let package = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("msi"));
+    let mut direct = if package {
+        let mut msiexec = hydra_core::process::command("msiexec.exe");
+        msiexec.arg("/i").arg(path);
+        msiexec
+    } else {
+        hydra_core::process::command(path)
+    };
     direct.creation_flags(DETACHED);
     if let Some(dir) = path.parent() {
         direct.current_dir(dir);
@@ -648,9 +658,14 @@ fn execute_installer(path: &Path, run: &Arc<Run>, proton_path: Option<PathBuf>) 
 }
 
 /// The installer runs (tracked when Hydra can wait for it); a folder
-/// without one opens instead. Returns whether something was
-/// opened.
-pub(crate) fn open_game_installer(handles: Handles, shop: &str, object_id: &str) -> bool {
+/// without one opens instead. Only the installer the user `approved` runs.
+/// Returns whether something was opened.
+fn open_game_installer(
+    handles: Handles,
+    shop: &str,
+    object_id: &str,
+    approved: Option<&Path>,
+) -> bool {
     let key = keys::game(shop, object_id);
     let db = handles.db.clone();
     let download = layout::get(&db, &key);
@@ -663,7 +678,9 @@ pub(crate) fn open_game_installer(handles: Handles, shop: &str, object_id: &str)
     else {
         return true;
     };
-    if game_path.is_file() {
+    let approved = installer::find_download_installer(download.as_ref())
+        .filter(|path| Some(path.as_path()) == approved);
+    if game_path.is_file() && approved.is_none() {
         show_item_in_folder(&game_path);
         return true;
     }
@@ -684,7 +701,7 @@ pub(crate) fn open_game_installer(handles: Handles, shop: &str, object_id: &str)
         .get_or_insert_with(HashMap::new)
         .insert(key.clone(), started_at);
     stop_polling(&key);
-    let Some(installer_path) = installer::find_download_installer(download.as_ref()) else {
+    let Some(installer_path) = approved else {
         release_running(&key, started_at);
         open_path(&game_path);
         return true;
@@ -773,12 +790,55 @@ pub fn open_from_downloads(shop: &str, object_id: &str, cx: &mut App) {
     open_then(shop, object_id, true, cx);
 }
 
+/// Asks before a downloaded installer runs, naming its file and folder. A
+/// download without one opens its folder.
 fn open_then(shop: &str, object_id: &str, binary_not_found: bool, _cx: &mut App) {
+    let db = Handles::current().db;
+    let (shop, object_id) = (shop.to_string(), object_id.to_string());
+    ui_thread::spawn(
+        "find-game-installer",
+        move || {
+            let download = layout::get(&db, &keys::game(&shop, &object_id));
+            let path = installer::find_download_installer(download.as_ref());
+            (shop, object_id, path)
+        },
+        move |(shop, object_id, path), cx| {
+            let Some(path) = path else {
+                return launch_then(&shop, &object_id, None, binary_not_found);
+            };
+            let file = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            let folder = path.parent().map(|p| p.to_string_lossy().into_owned());
+            modal::confirm(
+                modal::Confirm::new(
+                    tr("search.run_title"),
+                    tr_with(
+                        "sources.run_description",
+                        &[
+                            ("file", file.unwrap_or_default().into()),
+                            ("folder", folder.unwrap_or_default().into()),
+                        ],
+                    ),
+                    tr("search.run"),
+                    tr("search.cancel"),
+                    false,
+                    move |_, _| {
+                        launch_then(&shop, &object_id, Some(path.clone()), binary_not_found)
+                    },
+                ),
+                cx,
+            );
+        },
+    );
+}
+
+fn launch_then(shop: &str, object_id: &str, approved: Option<PathBuf>, binary_not_found: bool) {
     let handles = Handles::current();
     let (shop, object_id) = (shop.to_string(), object_id.to_string());
     ui_thread::spawn(
         "open-game-installer",
-        move || open_game_installer(handles, &shop, &object_id),
+        move || open_game_installer(handles, &shop, &object_id, approved.as_deref()),
         move |launched, cx| {
             if !launched && binary_not_found && cfg!(target_os = "linux") {
                 crate::components::binary_not_found::show(cx);

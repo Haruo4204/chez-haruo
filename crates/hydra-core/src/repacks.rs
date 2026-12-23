@@ -25,11 +25,13 @@ pub enum Downloader {
     ArchiveOrg = 14,
     Epic = 15,
     FileKeeper = 16,
+    /// A link to the file itself.
+    Direct = 17,
 }
 
 impl Downloader {
     /// Every downloader, in numeric order.
-    pub const ALL: [Downloader; 16] = [
+    pub const ALL: [Downloader; 17] = [
         Downloader::RealDebrid,
         Downloader::Torrent,
         Downloader::Gofile,
@@ -46,6 +48,7 @@ impl Downloader {
         Downloader::ArchiveOrg,
         Downloader::Epic,
         Downloader::FileKeeper,
+        Downloader::Direct,
     ];
 
     pub fn from_i64(value: i64) -> Option<Self> {
@@ -71,6 +74,7 @@ impl Downloader {
             Downloader::ArchiveOrg => "Archive.org",
             Downloader::Epic => "Epic Games",
             Downloader::FileKeeper => "FileKeeper",
+            Downloader::Direct => "Direct download",
         }
     }
 }
@@ -113,7 +117,25 @@ pub fn downloaders_for_uri(uri: &str) -> Vec<Downloader> {
     if uri.starts_with("magnet:") {
         return vec![Torrent, Hydra, TorBox, RealDebrid, Premiumize, AllDebrid];
     }
+    if is_direct_file_uri(uri) {
+        return vec![Direct];
+    }
     Vec::new()
+}
+
+/// What a direct link can be: an archive or a Windows program.
+const DIRECT_FILE_EXTENSIONS: [&str; 5] = ["zip", "7z", "rar", "exe", "msi"];
+
+/// A link to a file, over a connection nobody can change it on: HTTPS, or
+/// this PC itself.
+fn is_direct_file_uri(uri: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(uri.trim()) else {
+        return false;
+    };
+    let this_pc = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    let safe = url.scheme() == "https" || (url.scheme() == "http" && this_pc);
+    let extension = url.path().rsplit_once('.').map(|(_, e)| e.to_lowercase());
+    safe && extension.is_some_and(|e| DIRECT_FILE_EXTENSIONS.contains(&e.as_str()))
 }
 
 /// The downloaders that can fetch any of the links, in first-seen order.
@@ -503,4 +525,19 @@ pub fn uri_for(repack: &Map<String, Value>, downloader: Downloader) -> Option<St
     strings(repack.get("uris"))
         .into_iter()
         .find(|uri| downloaders_for_uri(uri).contains(&downloader))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_links_are_files_over_a_safe_connection() {
+        let direct = |uri: &str| downloaders_for_uri(uri) == [Downloader::Direct];
+        assert!(direct("https://example.com/files/Game%201.0.zip?token=1"));
+        assert!(direct("http://127.0.0.1:8000/setup.exe"));
+        assert!(!direct("http://example.com/game.zip"));
+        assert!(!direct("https://example.com/game.html"));
+        assert!(!direct("https://example.com/download"));
+    }
 }

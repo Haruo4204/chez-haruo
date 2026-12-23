@@ -17,6 +17,9 @@ Based on Hydra commit b6210dc.
   own installer folders, and colour palettes.
 - **Layout:** a menu across the top instead of the sidebar, a redesigned
   game page, rounded buttons, and a Discover page that installs games.
+- **Sources:** the lists of downloads a user adds are matched to games on the
+  PC, without Hydra's server; none comes with the app. Direct file links work,
+  and a downloaded installer only runs after a confirmation.
 - **Simpler:** the options and the settings.
 - **Removed:** everything that loaded code into games or replaced their files
   (the in-game overlay, the achievement hook), and the step
@@ -208,8 +211,14 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-core/src/dominant_color.rs` (removed)
 - `crates/hydra-core/src/download_sources/catalogue.rs`
 - `crates/hydra-core/src/download_sources/feed.rs`
+- `crates/hydra-core/src/download_sources/fetch.rs`
+- `crates/hydra-core/src/download_sources/index_file.rs`
+- `crates/hydra-core/src/download_sources/local.rs` (added)
 - `crates/hydra-core/src/download_sources/matcher.rs`
+- `crates/hydra-core/src/download_sources/mod.rs`
+- `crates/hydra-core/src/download_sources/new_options.rs`
 - `crates/hydra-core/src/download_sources/segments.rs`
+- `crates/hydra-core/src/download_sources/tests.rs` (added)
 - `crates/hydra-core/src/emulation.rs` (removed)
 - `crates/hydra-core/src/file_explorer.rs` (removed)
 - `crates/hydra-core/src/installers.rs` (added)
@@ -220,6 +229,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-core/src/library_sync.rs`
 - `crates/hydra-core/src/local_games.rs` (added)
 - `crates/hydra-core/src/profile.rs`
+- `crates/hydra-core/src/repacks.rs`
 - `crates/hydra-core/src/reviews.rs`
 - `crates/hydra-core/src/riot.rs` (added)
 - `crates/hydra-core/src/scan.rs`
@@ -244,6 +254,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-downloads/src/lib.rs`
 - `crates/hydra-downloads/src/manager.rs`
 - `crates/hydra-downloads/src/manager/orchestrate.rs`
+- `crates/hydra-downloads/src/manager/resolve.rs`
 - `crates/hydra-downloads/src/manager/torrent.rs`
 - `crates/hydra-downloads/src/ps4_pkg.rs` (removed)
 - `crates/hydra-downloads/src/removal.rs`
@@ -897,6 +908,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/pages/settings/pr_builds.rs`
 - `crates/hydra-gpui/src/pages/settings/replacement.rs`
 - `crates/hydra-gpui/src/pages/settings/screenshots.rs`
+- `crates/hydra-gpui/src/pages/settings/sources.rs`
 - `crates/hydra-gpui/src/pages/storage.rs` (added)
 - `crates/hydra-gpui/src/palette.rs` (added)
 - `crates/hydra-gpui/src/retroachievements_window.rs` (removed)
@@ -931,6 +943,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/services/decky.rs`
 - `crates/hydra-gpui/src/services/deeplink.rs`
 - `crates/hydra-gpui/src/services/download_indicator.rs`
+- `crates/hydra-gpui/src/services/download_sources.rs`
 - `crates/hydra-gpui/src/services/downloads.rs`
 - `crates/hydra-gpui/src/services/electron_cleanup.rs` (removed)
 - `crates/hydra-gpui/src/services/epic_launch.rs`
@@ -945,6 +958,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/services/games.rs`
 - `crates/hydra-gpui/src/services/help.rs`
 - `crates/hydra-gpui/src/services/hoster_browser.rs`
+- `crates/hydra-gpui/src/services/installer.rs`
 - `crates/hydra-gpui/src/services/installers.rs` (added)
 - `crates/hydra-gpui/src/services/leaderboard_notifications.rs`
 - `crates/hydra-gpui/src/services/library_sync.rs`

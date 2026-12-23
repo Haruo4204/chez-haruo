@@ -506,10 +506,17 @@ impl<'a> Matcher<'a> {
         if let Some(game) = &download.game {
             return vec![game.clone()];
         }
-        if download.platform.is_some() || is_cheat_release(&download.title) {
+        if download.platform.is_some() {
+            return Vec::new();
+        }
+        self.games_of_title(&download.title)
+    }
+
+    pub fn games_of_title(&self, title: &str) -> Vec<GameId> {
+        if is_cheat_release(title) {
             return Vec::new();
         }
         let index = self.pc.get_or_init(|| PcIndex::new(self.catalogue));
-        match_pc(&download.title, index)
+        match_pc(title, index)
     }
 }

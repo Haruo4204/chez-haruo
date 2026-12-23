@@ -86,6 +86,12 @@ pub fn block(what: &str) -> bool {
     true
 }
 
+/// [`block`] for downloads: a test run against its own server on this PC sets
+/// `HYDRA_TEST_DOWNLOADS=1` to really download.
+pub fn block_download(what: &str) -> bool {
+    std::env::var_os("HYDRA_TEST_DOWNLOADS").is_none() && block(what)
+}
+
 /// An API write that reaches other people: friend requests (send, accept,
 /// ignore, cancel, remove a friend), blocks and unblocks, reports, chat
 /// messages and receipts, likes and comments on another user's screenshots
