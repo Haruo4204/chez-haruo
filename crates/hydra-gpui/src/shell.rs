@@ -54,7 +54,6 @@ pub struct Shell {
     shown: (Option<RouteName>, std::time::Instant),
     game: Option<Entity<GamePage>>,
     context_game_options: Option<Entity<GamePage>>,
-    home: Option<Entity<crate::pages::home::HomePage>>,
     /// The catalogue keeps its filters, page and mode for the session.
     catalogue: Option<Entity<crate::pages::catalogue::CataloguePage>>,
     /// A search from another page: the catalogue's title once it is up.
@@ -504,7 +503,6 @@ impl Shell {
             shown: (None, std::time::Instant::now()),
             game: None,
             context_game_options: None,
-            home: None,
             catalogue: None,
             pending_catalogue_title: None,
             discover: None,
@@ -775,9 +773,6 @@ impl Shell {
             crate::cloud_save::page::close();
             crate::cloud_save::ui::on_game_closed();
         }
-        if let Some(old) = self.home.take() {
-            old.update(cx, |h, _| h.release(window));
-        }
         if route != RouteName::Catalogue
             && let Some(catalogue) = &self.catalogue
         {
@@ -1030,18 +1025,6 @@ impl Shell {
                     self.notifications = Some(page);
                 }
             }
-        }
-        if route == RouteName::Home {
-            let page = cx.new(|cx| crate::pages::home::HomePage::new(window, cx));
-            cx.subscribe_in(
-                &page,
-                window,
-                |this: &mut Shell, _, ev: &NavEvent, window, cx| {
-                    this.on_nav(ev.clone(), window, cx)
-                },
-            )
-            .detach();
-            self.home = Some(page);
         }
         let active = location.game();
         if let Some(game) = active.clone() {
@@ -1325,9 +1308,6 @@ impl Render for Shell {
             (RouteName::Settings, _) if self.settings.is_some() => {
                 self.settings.clone().unwrap().into_any_element()
             }
-            (RouteName::Home, _) if self.home.is_some() => {
-                self.home.clone().unwrap().into_any_element()
-            }
             (route, _) => not_ported(route).into_any_element(),
         };
         let content = self.arriving(route, content, window);
@@ -1518,9 +1498,6 @@ impl Render for Shell {
             .children(crate::whats_new::entity(cx).map(|notes| {
                 crate::overlay::window_layer(window, crate::overlay::priority::MODAL, notes)
             }))
-            .children(crate::recap_takeover::entity(cx).map(|takeover| {
-                crate::overlay::window_layer(window, crate::overlay::priority::MODAL, takeover)
-            }))
             .children(crate::screenshot_ui::manage_entity(cx).map(|manage| {
                 crate::overlay::window_layer(window, crate::overlay::priority::MODAL, manage)
             }))
@@ -1531,10 +1508,6 @@ impl Render for Shell {
             )
             .children(crate::hydra_cloud::entity(cx).map(|modal| {
                 crate::overlay::window_layer(window, crate::overlay::priority::TOP_MODAL, modal)
-            }))
-            // the cloud gift notification
-            .children(crate::cloud_gift::entity(cx).map(|gift| {
-                crate::overlay::window_layer(window, crate::overlay::priority::GIFT, gift)
             }))
             .children(crate::cloud_save::entity(cx).map(|layers| {
                 crate::overlay::window_layer(window, crate::overlay::priority::CLOUD_SAVE, layers)

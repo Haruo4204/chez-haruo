@@ -12,6 +12,8 @@
     "installer_folder_hint": "Your own setup files, such as GOG's. The search bar then finds them.",
     "program": "A game already on this PC",
     "program_hint": "Choose the game's program and add it to the library.",
+    "scan": "Look for games in my folders",
+    "scan_hint": "Choose the folders or drives to search for installed games.",
     "roms": "Console games",
     "not_installed": "Couldn't open that launcher. Is it installed?",
     "installer_started": "Once the installer is done, press Scan games.",
@@ -1266,6 +1268,7 @@
     "scan_hint": "Scans your drives and adds the games it finds"
   },
   "sources": {
+    "remove_failed": "Couldn't remove that source. Please try again.",
     "title": "Sources",
     "description": "Lists of downloads you add yourself. Chez Haruo comes with none, and only reads the ones you add here. Only add sources you trust.",
     "add": "Add a source",
@@ -1311,6 +1314,7 @@
     "add_hint": "Install from lists of downloads you add yourself"
   },
   "game_page": {
+    "program_missing": "Program not found",
     "ready": "Ready to play",
     "overview": "Overview",
     "about": "About",
@@ -1836,6 +1840,7 @@
     "global_trackers_append_url": "Automatically append trackers from URL to new downloads",
     "global_trackers_manual_placeholder": "udp://tracker.example.com:6969/announce\nhttps://tracker.example.org:443/announce",
     "global_trackers_url_placeholder": "https://example.com/trackers.txt",
+    "global_trackers_invalid": "This line isn't a tracker address, so it isn't saved: {{line}}",
     "global_trackers_save_error": "Failed to save trackers. Please try again.",
     "replace_download_directory": "Replace Download Directory",
     "replace_download_directory_description": "Your download directory list is full. Choose which saved directory to replace with the new default path.",

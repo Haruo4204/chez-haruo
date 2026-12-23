@@ -647,12 +647,10 @@ impl SettingsPage {
             .unwrap_or_default()
             .to_string();
         let trimmed = url.trim().to_string();
-        let valid: Vec<Value> = logic::parse_trackers(&manual)
+        let (valid, invalid): (Vec<String>, Vec<String>) = logic::parse_trackers(&manual)
             .into_iter()
-            .filter(|t| logic::valid_tracker(t))
-            .map(Value::from)
-            .collect();
-        stored.insert("globalTrackers".into(), Value::Array(valid));
+            .partition(|t| logic::valid_tracker(t));
+        stored.insert("globalTrackers".into(), json!(valid));
         stored.insert("appendGlobalTrackers".into(), json!(append_manual));
         stored.insert("globalTrackersUrl".into(), json!(trimmed));
         stored.insert("appendGlobalTrackersUrl".into(), json!(append_url));
@@ -661,7 +659,13 @@ impl SettingsPage {
             cx.notify();
             return;
         }
-        self.trackers_error = None;
+        // a line that isn't an address would be gone at the next start
+        self.trackers_error = invalid.first().map(|line| {
+            tr_with(
+                "settings.global_trackers_invalid",
+                &[("line", line.clone().into())],
+            )
+        });
         if !append_url || trimmed.is_empty() || trimmed != previous_url {
             let _ = db.delete(hydra_db::keys::GLOBAL_TRACKERS_URL_CACHE);
         }
@@ -1340,6 +1344,12 @@ impl SettingsPage {
                             tr("settings.max_download_speed_unlimited"),
                             FieldTheme::Primary,
                         )
+                        .on_action(cx.listener(
+                            |page: &mut SettingsPage,
+                             _: &gpui_elements::editable_text::actions::Enter,
+                             _,
+                             cx| page.commit_max_speed(cx),
+                        ))
                         .into_any_element(),
                         div()
                             .text_size(px(11.67))

@@ -2287,7 +2287,7 @@ impl LibraryPage {
             && self.hovered == Some(index)
             && !self.dragging()
             && !running
-            && group.game.is_playable())
+            && crate::services::missing_programs::can_play(&group.game))
         .then(|| {
             let bottom = if info.has_achievements() && !large {
                 46.0
@@ -2347,6 +2347,9 @@ impl LibraryPage {
     fn sticker(&self, group: &Presentation, running: bool, cx: &gpui::App) -> Option<SharedString> {
         if running {
             return Some(self.shared.tr("library.running_now"));
+        }
+        if crate::services::missing_programs::is_missing(&group.game) {
+            return Some(self.shared.tr("game_page.program_missing"));
         }
         if group.game.is_playable() {
             return None;

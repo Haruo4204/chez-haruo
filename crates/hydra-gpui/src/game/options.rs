@@ -956,12 +956,22 @@ impl GamePage {
                             div()
                                 .flex()
                                 .gap(px(8.))
-                                .child(text_field(
-                                    "options-title",
-                                    &o.title_field,
-                                    tr("game_details.edit_game_modal_enter_title"),
-                                    FieldTheme::Dark,
-                                ))
+                                .child(
+                                    text_field(
+                                        "options-title",
+                                        &o.title_field,
+                                        tr("game_details.edit_game_modal_enter_title"),
+                                        FieldTheme::Dark,
+                                    )
+                                    .on_action(cx.listener(
+                                        |page: &mut GamePage,
+                                         _: &gpui_elements::editable_text::actions::Enter,
+                                         _,
+                                         cx| {
+                                            page.commit_title(cx)
+                                        },
+                                    )),
+                                )
                                 .child(
                                     outline("options-title-clear", tr("game_details.danger_reset"))
                                         .flex_none()

@@ -487,7 +487,8 @@ fn owned(item: &Suggestion) -> Option<Presentation> {
 }
 
 fn can_start(group: &Presentation, cx: &App) -> bool {
-    group.game.is_playable() && !crate::services::games::is_running(group.game.id(), cx)
+    crate::services::missing_programs::can_play(&group.game)
+        && !crate::services::games::is_running(group.game.id(), cx)
 }
 
 fn play(group: &Presentation, window: &mut Window, cx: &mut App) {

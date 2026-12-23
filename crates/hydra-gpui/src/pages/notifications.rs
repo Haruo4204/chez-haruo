@@ -368,11 +368,6 @@ impl NotificationsPage {
             }
             return;
         }
-        if text(&n, "type") == "CLOUD_GIFT_RECEIVED" && !var(&n, "giftId").is_empty() {
-            // the cloud gift modal
-            crate::cloud_gift::open_from_notification(&n, cx);
-            return;
-        }
         let destination = if text(&n, "type") == "LEADERBOARD_MISSING_PHOTO" {
             app::user_details().map(|u| format!("/profile/{}?edit=profile", text(&u, "id")))
         } else if leaderboard_text(&n).is_some() {

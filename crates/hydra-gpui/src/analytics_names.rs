@@ -843,7 +843,6 @@ const PREFIXES: &[(&str, &str)] = &[
 pub fn route(route: crate::nav::RouteName) -> &'static str {
     use crate::nav::RouteName;
     match route {
-        RouteName::Home => "home",
         RouteName::Catalogue => "catalogue",
         RouteName::Library => "library",
         RouteName::Discover => "discover",

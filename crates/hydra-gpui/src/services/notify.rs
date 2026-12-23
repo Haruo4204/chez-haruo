@@ -524,7 +524,7 @@ pub fn download_halted(game_id: &str) {
     show_async(title, body, icon, false);
 }
 
-/// An extraction finished: always shown, with the tray icon.
+/// An extraction finished: said like a finished download, with the tray icon.
 pub fn extraction_complete(game_id: &str) {
     let Some(game) = game(game_id) else { return };
     let title = crate::app::tr_string("notifications.extraction_complete");
@@ -532,7 +532,9 @@ pub fn extraction_complete(game_id: &str) {
         "notifications.game_extracted",
         &[("title", text(&game, "title").into())],
     );
-    show_async(title.clone(), body.clone(), None, true);
+    if crate::app::preference("downloadNotificationsEnabled") {
+        show_async(title.clone(), body.clone(), None, true);
+    }
     let icon = Some(text(&game, "iconUrl")).filter(|u| !u.is_empty());
     let url = format!("/game/{}/{}", text(&game, "shop"), text(&game, "objectId"));
     create_local(

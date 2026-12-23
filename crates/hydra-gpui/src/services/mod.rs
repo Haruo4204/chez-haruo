@@ -53,6 +53,7 @@ pub mod library_sync;
 pub mod local_games;
 pub mod main_window;
 pub mod mem_stats;
+pub mod missing_programs;
 pub mod network_watch;
 pub mod notifications;
 pub mod notify;

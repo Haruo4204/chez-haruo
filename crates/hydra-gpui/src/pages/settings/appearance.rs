@@ -44,6 +44,7 @@ fn palettes(cx: &mut Context<SettingsPage>) -> AnyElement {
             })
             .bg(gpui::rgb(p.surface))
             .cursor_pointer()
+            .map(crate::components::focus::keyboard_button)
             .hover(|s| s.border_color(gpui::rgb(p.accent)))
             .child(
                 div()

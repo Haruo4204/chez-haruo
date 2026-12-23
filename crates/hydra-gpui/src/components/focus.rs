@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Div, EntityId, FocusHandle, InteractiveElement, KeyBinding, MouseButton,
-    ParentElement, Pixels, Stateful, Styled, WeakFocusHandle, Window,
+    App, Bounds, Div, EntityId, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
+    MouseButton, ParentElement, Pixels, Stateful, Styled, WeakFocusHandle, Window,
 };
 
 use crate::theme::{self, hex};
@@ -80,23 +80,91 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     ]
 }
 
+thread_local! {
+    /// The dialogs on screen, the newest last (`trap`).
+    static TRAPS: RefCell<Vec<WeakFocusHandle>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Tab stays inside `dialog` while it is the top one. It fills the window.
+pub fn trap(id: impl Into<gpui::ElementId>, dialog: impl IntoElement) -> impl IntoElement {
+    Trap {
+        id: id.into(),
+        dialog: dialog.into_any_element(),
+    }
+}
+
+#[derive(IntoElement)]
+struct Trap {
+    id: gpui::ElementId,
+    dialog: gpui::AnyElement,
+}
+
+impl gpui::RenderOnce for Trap {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id, cx, |_, cx| {
+                let handle = cx.focus_handle();
+                TRAPS.with(|traps| traps.borrow_mut().push(handle.downgrade()));
+                handle
+            })
+            .read(cx)
+            .clone();
+        gpui::div()
+            .absolute()
+            .inset_0()
+            .track_focus(&handle)
+            .child(self.dialog)
+    }
+}
+
+/// The top dialog of `window`.
+fn top_trap(window: &Window) -> Option<FocusHandle> {
+    TRAPS.with(|traps| {
+        let mut traps = traps.borrow_mut();
+        traps.retain(|trap| trap.upgrade().is_some());
+        traps
+            .iter()
+            .rev()
+            .filter_map(WeakFocusHandle::upgrade)
+            .find(|trap| window.is_focus_rendered(trap))
+    })
+}
+
+/// More tab stops than a page has.
+const MOST_STOPS: usize = 2000;
+
+/// The next tab stop, or the one before; in the top dialog while one is open.
+fn step(forward: bool, window: &mut Window, cx: &mut App) {
+    let trap = top_trap(window);
+    let before = window.focused(cx);
+    for _ in 0..MOST_STOPS {
+        if forward {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        let inside = |trap: &FocusHandle| {
+            window.focused(cx).as_ref() != Some(trap) && trap.contains_focused(window, cx)
+        };
+        if trap.as_ref().is_none_or(inside) {
+            reveal(window, cx);
+            return;
+        }
+    }
+    // a dialog without a button
+    if let Some(before) = before {
+        window.focus(&before, cx);
+    }
+}
+
 /// The window root's handlers: the bindings above, and a single-line field's
 /// Tab, which it passes on to the surrounding view.
 pub fn handle_tab<E: InteractiveElement>(el: E) -> E {
-    el.on_action(|_: &FocusNext, window, cx| {
-        window.focus_next(cx);
-        reveal(window, cx);
-    })
-    .on_action(|_: &FocusPrevious, window, cx| {
-        window.focus_prev(cx);
-        reveal(window, cx);
-    })
-    .on_action(
-        |_: &gpui_elements::editable_text::actions::Tab, window, cx| {
-            window.focus_next(cx);
-            reveal(window, cx);
-        },
-    )
+    el.on_action(|_: &FocusNext, window, cx| step(true, window, cx))
+        .on_action(|_: &FocusPrevious, window, cx| step(false, window, cx))
+        .on_action(
+            |_: &gpui_elements::editable_text::actions::Tab, window, cx| step(true, window, cx),
+        )
 }
 
 /// A button's keyboard side: a tab stop (Enter / Space click it, GPUI's own
@@ -236,7 +304,8 @@ impl Opener {
         };
         // only while the layer still has the keys: something else may have
         // taken them on purpose since (a page, another layer)
-        let held = window.focused(cx).is_none_or(|f| own.contains(&&f));
+        let held = window.focused(cx).is_none()
+            || own.iter().any(|handle| handle.contains_focused(window, cx));
         if held && window.is_focus_rendered(&opener) {
             window.focus(&opener, cx);
         }

@@ -598,7 +598,8 @@ fn modal_frame_inner(
             }
         })
         .children(overlay);
-    div()
+    let trap = SharedString::from(format!("{id}-keys"));
+    let frame = div()
         .id(id)
         .absolute()
         .inset_0()
@@ -627,7 +628,8 @@ fn modal_frame_inner(
                 crate::custom_theme::slot::BACKDROP,
                 "theme-anim-backdrop",
             )
-        })
+        });
+    super::focus::trap(trap, frame).into_any_element()
 }
 
 // ---- the global confirmation modal ---------------------------------------
@@ -891,7 +893,7 @@ impl Render for Dialogs {
         if anim.running(now) {
             window.request_animation_frame();
         }
-        if !self.focus.is_focused(window) && !anim.closing {
+        if !self.focus.contains_focused(window, cx) && !anim.closing {
             self.opener.take(&self.focus, window, cx);
             window.focus(&self.focus, cx);
         }

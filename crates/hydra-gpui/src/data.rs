@@ -584,7 +584,10 @@ pub fn card_info(group: &Presentation, size: Option<u64>, prefs: &Value, i18n: &
         size_bars,
         meta: meta.join(" \u{b7} ").into(),
         id: game.id().to_string().into(),
-        title: game.title().to_string().into(),
+        title: match game.title() {
+            "" => crate::app::tr("game_details.unknown_game"),
+            title => title.to_string().into(),
+        },
         // a game never played says nothing
         show_playtime: play_ms >= 60_000.0 && !pref(prefs, "hideLibraryGameBadges"),
         playtime_long: format_play_time(i18n, play_ms, false).into(),

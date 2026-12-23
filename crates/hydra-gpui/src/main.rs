@@ -19,7 +19,6 @@ mod card;
 mod card_large;
 mod chat_window;
 mod clipboard_image;
-mod cloud_gift;
 mod cloud_mark;
 mod cloud_save;
 mod components;
@@ -49,7 +48,6 @@ mod pace;
 mod pages;
 mod palette;
 mod pixel_icons;
-mod recap_takeover;
 mod screenshot_ui;
 mod screenshots;
 mod scroll;
@@ -371,10 +369,8 @@ fn main() {
             search::install(cx);
             cloud_save::install(cx);
             hydra_cloud::install(cx);
-            cloud_gift::install(cx);
             components::content_report::install(cx);
             whats_new::install(cx);
-            recap_takeover::install(cx);
             components::feedback_modal::install(cx);
             pages::settings::integrations::install(cx);
             achievement_notification::install(cx);
@@ -431,7 +427,6 @@ fn main() {
             cx.bind_keys(search::key_bindings());
             cx.bind_keys(components::content_report::key_bindings());
             cx.bind_keys(whats_new::key_bindings());
-            cx.bind_keys(recap_takeover::key_bindings());
             cx.bind_keys(components::feedback_modal::key_bindings());
             cx.bind_keys(pages::settings::replacement::key_bindings());
             // Tab / Shift+Tab walk the tab stops
@@ -579,7 +574,6 @@ fn main() {
                 screenshots::init();
                 // the newest release's notes, once per release
                 whats_new::schedule(cx);
-                recap_takeover::schedule(cx);
             };
             match &window {
                 // a next-frame callback runs as a frame starts: the second one

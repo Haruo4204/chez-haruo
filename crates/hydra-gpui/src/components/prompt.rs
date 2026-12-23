@@ -211,7 +211,7 @@ impl Render for Prompts {
         }
         if !open.anim.closing
             && !field_focus.contains_focused(window, cx)
-            && !self.focus.is_focused(window)
+            && !self.focus.contains_focused(window, cx)
         {
             self.opener.take(&self.focus, window, cx);
             window.focus(&field_focus, cx);

@@ -13,6 +13,7 @@ use gpui::{
 use super::GamePage;
 use super::actions::LibraryAction;
 use super::widgets::{outline_button_in, skeleton};
+use crate::services::missing_programs;
 use crate::theme::{self, ease, hex, white};
 use hydra_core::config::ONLINE_SERVICES;
 
@@ -387,6 +388,8 @@ impl GamePage {
                         self.tr("game_details.playing_now"),
                         crate::palette::accent(),
                     )
+                } else if missing_programs::is_missing(member) {
+                    (self.tr("game_page.program_missing"), hex(theme::ERROR))
                 } else if member.is_playable() {
                     (self.tr("game_page.ready"), hex(theme::SUCCESS))
                 } else {
@@ -479,7 +482,7 @@ impl GamePage {
                 .into_any_element()
         } else if let Some(entry) = &self.entry {
             let operational = &entry.members[entry.operational];
-            let playable = operational.is_playable();
+            let playable = missing_programs::can_play(operational);
             let favorite = entry.game.flag("favorite");
             let pinned = entry.game.flag("isPinned");
             let show_pin = ONLINE_SERVICES

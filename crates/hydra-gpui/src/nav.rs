@@ -64,7 +64,6 @@ impl Location {
                     | "notifications"
                     | "shop"
                     | "leaderboards"
-                    | "home"
             )
         {
             return RouteName::Library;
@@ -82,7 +81,6 @@ impl Location {
             "notifications" => RouteName::Notifications,
             "shop" => RouteName::Shop,
             "leaderboards" => RouteName::Leaderboards,
-            "home" => RouteName::Home,
             // the app opens on the installed games
             _ => RouteName::Library,
         }
@@ -117,7 +115,6 @@ impl Location {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RouteName {
-    Home,
     Catalogue,
     Library,
     Discover,

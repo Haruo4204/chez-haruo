@@ -108,7 +108,7 @@ impl Lead {
     pub fn read(&mut self, groups: &[Rc<Presentation>]) {
         let mut played: Vec<(i64, Rc<Presentation>)> = groups
             .iter()
-            .filter(|g| g.game.is_playable())
+            .filter(|g| crate::services::missing_programs::can_play(&g.game))
             .filter_map(|g| Some((last_played(g)?, g.clone())))
             .collect();
         played.sort_by_key(|(at, _)| std::cmp::Reverse(*at));

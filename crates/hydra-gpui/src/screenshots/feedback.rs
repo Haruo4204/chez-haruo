@@ -1,6 +1,6 @@
 //! The screenshot's shutter and error sounds, and the capture toast.
 //!
-//! The sounds (`screenshot.mp3` / `screenshot-error.mp3`) are decoded when a
+//! The sounds (`screenshot.wav` / `screenshot-error.wav`) are decoded when a
 //! game starts (hydra_media::sound) and dropped 30s after the last game
 //! closes.
 //!
@@ -22,8 +22,8 @@ use serde_json::{Map, Value};
 
 use super::service;
 
-static CAPTURE_MP3: &[u8] = include_bytes!("../../../../resources/screenshot.mp3");
-static FAILURE_MP3: &[u8] = include_bytes!("../../../../resources/screenshot-error.mp3");
+static CAPTURE_SOUND: &[u8] = include_bytes!("../../../../resources/screenshot.wav");
+static FAILURE_SOUND: &[u8] = include_bytes!("../../../../resources/screenshot-error.wav");
 
 /// DEFAULT_CAPTURE_SOUND_VOLUME
 const DEFAULT_VOLUME: f64 = 0.15;
@@ -77,7 +77,7 @@ pub fn set_toast_presenter(presenter: Rc<dyn ToastPresenter>) {
 pub fn init() {}
 
 pub(crate) fn sound_file(name: &str, bytes: &[u8]) -> Option<PathBuf> {
-    let directory = std::env::temp_dir().join("hydra-native-sounds");
+    let directory = std::env::temp_dir().join("chez-haruo-sounds");
     std::fs::create_dir_all(&directory).ok()?;
     let path = directory.join(name);
     let current = std::fs::metadata(&path).map(|m| m.len()).ok();
@@ -95,8 +95,8 @@ fn load_sounds() -> Option<Sounds> {
             .ok()
     };
     Some(Sounds {
-        capture: load("screenshot.mp3", CAPTURE_MP3)?,
-        failure: load("screenshot-error.mp3", FAILURE_MP3)?,
+        capture: load("screenshot.wav", CAPTURE_SOUND)?,
+        failure: load("screenshot-error.wav", FAILURE_SOUND)?,
     })
 }
 

@@ -54,8 +54,6 @@ pub fn refresh_count(cx: &mut App) {
                 API_UNREAD.with(|c| c.set(count as u32));
             }
             publish(API_UNREAD.with(|c| c.get()) + local_unread(), cx);
-            // each sync looks for a pending cloud gift
-            crate::cloud_gift::find_pending(cx);
         },
     );
 }

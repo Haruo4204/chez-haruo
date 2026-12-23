@@ -332,6 +332,7 @@ impl LibraryModals {
                     .on_click(cx.listener(|m, _, _, cx| m.add_installer_folder(cx))),
             )
             .child(choice("program", "device-desktop").on_click(|_, _, cx| open_custom_game(cx)))
+            .child(choice("scan", "search").on_click(|_, _, cx| open_scan(cx)))
             .children(folders)
             .into_any_element()
     }

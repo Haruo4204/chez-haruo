@@ -165,15 +165,17 @@ impl SettingsPage {
             move |result, cx| {
                 if let Err(error) = result {
                     log::error!("Failed to remove download sources: {error}");
+                    toast::error(tr("sources.remove_failed"), cx);
+                } else {
+                    toast::success(
+                        tr(if all {
+                            "settings.removed_all_download_sources"
+                        } else {
+                            "settings.removed_download_source"
+                        }),
+                        cx,
+                    );
                 }
-                toast::success(
-                    tr(if all {
-                        "settings.removed_all_download_sources"
-                    } else {
-                        "settings.removed_download_source"
-                    }),
-                    cx,
-                );
                 let _ = weak.update(cx, |page, cx| {
                     page.sources_removing = false;
                     page.refresh_sources(cx);
