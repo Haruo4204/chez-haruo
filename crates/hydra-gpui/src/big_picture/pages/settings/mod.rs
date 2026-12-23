@@ -6,7 +6,7 @@
 //! panel out (180ms ease-out), then the next one in. The new panel's first
 //! item takes the focus a frame after it mounts.
 //!
-//! The Screenshots tab always shows: Hydra has no feature list yet.
+//! Without Hydra's servers, only the tabs that work on this PC alone show.
 
 mod account_privacy;
 mod bigpicture;
@@ -27,6 +27,8 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px,
 };
+
+use hydra_core::config::ONLINE_SERVICES;
 
 use crate::big_picture::app::BigPicture;
 use crate::big_picture::components::bumper_badge;
@@ -148,7 +150,17 @@ impl SettingsPage {
         ALL_TABS
             .iter()
             .copied()
-            .filter(|(id, _)| *id != "account-privacy" || signed_in)
+            .filter(|(id, _)| match *id {
+                "account-privacy" => ONLINE_SERVICES && signed_in,
+                "screenshots" => {
+                    ONLINE_SERVICES || crate::services::features::enabled("SCREENSHOTS")
+                }
+                // the debrid services only unlock links from download sources
+                "integrations" => ONLINE_SERVICES,
+                // Wine and Proton
+                "compatibility" => ONLINE_SERVICES || !cfg!(windows),
+                _ => true,
+            })
             .collect()
     }
 
@@ -213,7 +225,7 @@ impl SettingsPage {
             window.request_animation_frame();
         }
         // a tab's data on its first showing (on mount)
-        if self.shown.as_deref() == Some("downloads") {
+        if ONLINE_SERVICES && self.shown.as_deref() == Some("downloads") {
             if !self.downloads.requested {
                 self.downloads.requested = true;
                 downloads::refresh(cx);

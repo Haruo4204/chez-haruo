@@ -117,7 +117,7 @@ impl GamePage {
             } else {
                 drive.as_str()
             };
-            format!("{drive}{separator}Hydra Games")
+            format!("{drive}{separator}{} Games", hydra_brand::NAME)
         } else if !f.path.trim().is_empty() {
             f.path.trim().to_string()
         } else {
@@ -242,9 +242,30 @@ impl GamePage {
         if executable.is_empty() {
             return None;
         }
+        // the storage manager knows which games their launcher has to move
+        if !hydra_core::config::ONLINE_SERVICES {
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(12.))
+                    .child(header(Some(tr("game_simple.move_in_storage"))))
+                    .child(
+                        button("options-open-storage", ButtonTheme::Outline)
+                            .glyph("hard-drive-14", 14.)
+                            .label(tr("sidebar.storage"))
+                            .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
+                                page.close_options(cx);
+                                crate::shell::navigate("/storage", cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
         let f = &o.transfer;
         let label = if size > 0.0 {
-            format!("{title} ({})", transfer::format_size(size))
+            format!("{title} ({})", crate::data::format_bytes(size))
         } else {
             title.to_string()
         };
@@ -509,9 +530,9 @@ fn drive_card(
                                 })
                                 .child(format!(
                                     "{} {} / {}",
-                                    transfer::format_size(drive.free as f64),
+                                    crate::data::format_bytes(drive.free as f64),
                                     tr("game_details.transfer_free"),
-                                    transfer::format_size(drive.total as f64)
+                                    crate::data::format_bytes(drive.total as f64)
                                 )),
                         ),
                 )
@@ -652,8 +673,8 @@ fn progress(state: game_transfer::State, size: f64, cx: &mut Context<GamePage>) 
                 .opacity(0.7)
                 .child(format!(
                     "{} / {}",
-                    transfer::format_size(size * state.progress),
-                    transfer::format_size(size)
+                    crate::data::format_bytes(size * state.progress),
+                    crate::data::format_bytes(size)
                 ))
                 .child(speed),
         )

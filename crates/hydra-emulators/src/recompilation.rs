@@ -1845,7 +1845,7 @@ fn identify_linked_version(api: Arc<HydraApi>, r: Ref, install: PathBuf, executa
 
 fn hydra_store_client() -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
-        .user_agent("Hydra")
+        .user_agent(hydra_brand::ID)
         .build()
         .unwrap_or_default()
 }

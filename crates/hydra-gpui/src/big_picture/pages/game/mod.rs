@@ -34,6 +34,7 @@ use gpui::{
 use hydra_bp_data::Obj;
 use hydra_bp_data::game_details::{self as details, GameDetailsInput, GameDetailsView, Identity};
 use hydra_bp_data::running_games::RunningGamesStore;
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library::LibraryGame;
 use serde_json::Value;
 
@@ -59,7 +60,6 @@ pub(super) mod ids {
     pub const HERO_OPEN_CLOUD_SAVE_ID: &str = "game-hero-open-cloud-save";
     pub const HERO_TOGGLE_FAVORITE_ID: &str = "game-hero-toggle-favorite";
     pub const MEDIA_CAROUSEL_REGION_ID: &str = "game-media-carousel";
-    pub const SIDEBAR_STATS_ID: &str = "game-sidebar-stats";
 }
 
 /// `HYDRA_BP_DEV_OPEN=<name>`: a test opens a state that only a press
@@ -289,10 +289,11 @@ impl Targets {
 
 /// The description body's direction actions while it has the focus: up /
 /// down step the page until the description's edge shows, then leave;
-/// left to Home, right to the sidebar's stats.
+/// left to the app's sidebar, right to the page's.
 fn description_actions(
     up: FocusOverrideTarget,
     down: Option<FocusOverrideTarget>,
+    right: FocusOverrideTarget,
 ) -> nav::ScreenActionSet {
     use hydra_bp_nav::screen_actions::ScreenActionDefinition as Def;
     let vertical = |down: bool, leave: Option<FocusOverrideTarget>| {
@@ -318,10 +319,10 @@ fn description_actions(
     actions.direction.up = vertical(false, Some(up));
     actions.direction.down = vertical(true, down);
     actions.direction.left = Some(Def::Handler(nav::Handler::new(|window, _| {
-        nav::set_focus(nav_ids::sidebar_item_ids::HOME, window);
+        nav::set_focus(crate::big_picture::layout::sidebar::first_item_id(), window);
     })));
-    actions.direction.right = Some(Def::Handler(nav::Handler::new(|window, _| {
-        nav::set_focus(ids::SIDEBAR_STATS_ID, window);
+    actions.direction.right = Some(Def::Handler(nav::Handler::new(move |window, _| {
+        description::focus_target(&right, window);
     })));
     actions
 }
@@ -543,6 +544,11 @@ impl GamePage {
             }
         }
 
+        // the rest comes from Hydra's servers
+        if !ONLINE_SERVICES {
+            return;
+        }
+
         // My Screenshots: the pending local ones and the user's uploads,
         // then the community's top ones when there are none of either
         load_my_screenshots(shop.clone(), id.clone(), generation, 0, Vec::new());
@@ -695,7 +701,7 @@ impl GamePage {
                 .as_ref()
                 .map(|g| g.title().to_string())
                 .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "Download Game".to_string())
+                .unwrap_or_else(|| exact("Game").to_string())
         };
         if self.title.as_deref() != Some(title.as_str()) {
             nav::set_history_top_title(&title);
@@ -766,9 +772,13 @@ impl GamePage {
                             similar_ready,
                             has_comments,
                         );
+                        let sidebar_entry =
+                            sidebar::entry(shop, shop_details, data.achievements.as_deref());
                         let hero = hero::render(
                             &mut self.hero,
                             hero::HeroProps {
+                                shop,
+                                object_id,
                                 shop_details,
                                 game: display_game,
                                 operational: view.game.as_ref(),
@@ -776,7 +786,7 @@ impl GamePage {
                                 is_game_running: view.is_game_running,
                                 can_add_to_library: shop != "custom",
                                 down: targets.below_hero(),
-                                sidebar_entry: nav::get_item_focus_target(ids::SIDEBAR_STATS_ID),
+                                sidebar_entry: sidebar_entry.clone(),
                                 cloud: cloud_button(&view),
                                 on_download: open_download_modal(download_props.clone()),
                                 on_open_settings: open_settings_modal(view.game.clone()),
@@ -794,7 +804,7 @@ impl GamePage {
                                 on_extract: extract_handler(view.download_game.as_ref()),
                                 on_install: install_handler(view.download_game.as_ref()),
                                 on_select_executable: select_executable_handler(
-                                    view.download_game.as_ref(),
+                                    view.download_game.as_ref().or(view.game.as_ref()),
                                 ),
                             },
                             window,
@@ -807,13 +817,13 @@ impl GamePage {
                             - 64.
                             - SIDEBAR_W)
                             .max(1.);
-                        let sidebar_entry = nav::get_item_focus_target(ids::SIDEBAR_STATS_ID);
                         if has_description && nav::is_focused(description::BODY_ID) {
                             nav::screen_actions(
                                 "game-description-body",
                                 description_actions(
                                     targets.description_up(),
                                     targets.similar.clone().or_else(|| targets.comments.clone()),
+                                    sidebar_entry.clone(),
                                 ),
                             );
                         }
@@ -842,7 +852,7 @@ impl GamePage {
                         });
                         // the similar games: hidden for custom games, loading (skeleton),
                         // empty, ready
-                        let similar = (shop != "custom").then(|| match similar_games {
+                        let similar = (ONLINE_SERVICES && shop != "custom").then(|| match similar_games {
                             Some(games) if similar_ready => similar::render(
                                 &mut self.similar_state,
                                 similar::SimilarProps {
@@ -875,7 +885,7 @@ impl GamePage {
                                 ))
                                 .child(similar)
                             })
-                            .when(shop != "custom", |d| {
+                            .when(ONLINE_SERVICES && shop != "custom", |d| {
                                 let (list, total) = data
                                     .reviews
                                     .as_ref()
@@ -1205,6 +1215,9 @@ impl GamePage {
     /// state, opened for this game). While it refreshes the page polls it, so
     /// its updates redraw.
     fn sync_cloud_save(&mut self, view: &GameDetailsView, cx: &mut Context<BigPicture>) {
+        if !ONLINE_SERVICES {
+            return;
+        }
         let target = view
             .game
             .as_ref()
@@ -1479,7 +1492,13 @@ fn toggle_favorite_handler(
                     crate::big_picture::components::toast::show_error(
                         "Failed to update favorites",
                         hydra_bp_data::toast::ToastOptions {
-                            message: Some(format!("{title} couldn't be updated right now.")),
+                            message: Some(
+                                crate::app::tr_with(
+                                    "big_picture.item_not_updated",
+                                    &[("game", title.into())],
+                                )
+                                .to_string(),
+                            ),
                             ..Default::default()
                         },
                         cx,
@@ -1958,6 +1977,9 @@ fn has_media(shop_details: &Obj) -> bool {
 /// saves.
 fn cloud_button(view: &GameDetailsView) -> Option<(&'static str, SharedString)> {
     use hydra_cloud_save::presentation::{Icon, PresentationInput, presentation};
+    if !ONLINE_SERVICES {
+        return None;
+    }
     let game = view.game.as_ref()?;
     if !hydra_cloud_save::eligibility::is_v2_eligible(
         game.shop(),
@@ -2129,7 +2151,7 @@ fn playtime_bar(
     let subtitle = if is_game_running {
         let session = running_session_ms.unwrap_or(0.) / 1000.;
         let label = if session < 60. {
-            "less than a minute".to_string()
+            exact("less than a minute").to_string()
         } else {
             format_play_time(session)
         };
@@ -2151,10 +2173,19 @@ fn playtime_bar(
     } else if seconds > 0. {
         None
     } else {
-        Some(line(div()).child(format!(
-            "You haven't played {} yet",
-            displayed.map(|g| g.title()).unwrap_or_default()
-        )))
+        Some(
+            line(div()).child(crate::app::tr_with(
+                "game_details.not_played_yet",
+                &[(
+                    "title",
+                    displayed
+                        .map(|g| g.title())
+                        .unwrap_or_default()
+                        .to_string()
+                        .into(),
+                )],
+            )),
+        )
     };
     div()
         .flex()

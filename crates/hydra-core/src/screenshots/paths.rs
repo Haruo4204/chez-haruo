@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use super::preferences::truncate_utf16;
 
 /// The default screenshots folder: <Pictures>/Hydra.
-pub const SCREENSHOTS_FOLDER_NAME: &str = "Hydra";
+pub const SCREENSHOTS_FOLDER_NAME: &str = hydra_brand::NAME;
 const MANUAL_SCREENSHOT_EXTENSION: &str = "jpeg";
 const ACHIEVEMENT_SCREENSHOT_EXTENSION: &str = "jpeg";
 const MAX_SEGMENT_UTF16: usize = 120;

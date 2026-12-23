@@ -1115,7 +1115,7 @@ fn prefer_existing(directories: Vec<PathBuf>) -> Vec<PathBuf> {
 
 /// The folder a Wii save is exported to: `<downloads>/Hydra Wii Saves`.
 pub fn wii_export_directory(downloads: &Path) -> PathBuf {
-    downloads.join("Hydra Wii Saves")
+    downloads.join(concat!(hydra_brand::name!(), " Wii Saves"))
 }
 
 /// Where a file save can be restored (the metadata must be valid).

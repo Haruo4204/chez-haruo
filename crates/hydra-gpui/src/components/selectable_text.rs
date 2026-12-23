@@ -62,7 +62,7 @@ impl SelectableText {
         text_area(id)
             .state(self.state.downgrade())
             .text_highlights(highlights)
-            .selection_color(theme::hsla(gpui::rgba(theme::TEXT_SELECTION)))
+            .selection_color(theme::hsla(theme::with_alpha(crate::palette::accent(), 0.4)))
             .caret_color(theme::hsla(gpui::rgba(theme::HIDDEN_CARET)))
             .caret_w(px(0.))
     }

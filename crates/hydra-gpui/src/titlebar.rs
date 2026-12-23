@@ -583,7 +583,7 @@ impl Render for TitleBar {
                                             .text_color(white(1.0))
                                             .map(|d| apply::text(d, slot::TITLE_BAR_TITLE))
                                             .when(title_hidden, |d| d.hidden())
-                                            .child("Hydra"),
+                                            .child(hydra_brand::NAME),
                                     )
                                 })
                                 .when(!as_text, |d| {
@@ -710,7 +710,9 @@ impl Render for TitleBar {
             .child(
                 text_input("title-bar-search")
                     .state(search.downgrade())
-                    .placeholder(if self.on_library {
+                    .placeholder(if !hydra_core::config::ONLINE_SERVICES {
+                        self.shared.tr("search.placeholder")
+                    } else if self.on_library {
                         self.shared.tr("header.search_library")
                     } else {
                         self.shared.tr("header.search")

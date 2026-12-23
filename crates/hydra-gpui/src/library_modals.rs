@@ -25,11 +25,14 @@ use crate::components::scroll_area::{Thumb, scrollbar_track};
 use crate::components::smooth_wheel::SmoothWheel;
 use crate::components::text_field::{FieldTheme, text_field, text_state};
 use crate::components::{ButtonTheme, button, checkbox::checkbox, toast};
+use crate::services::installers;
 use crate::theme::{self, ease, hex, white};
 use crate::ui_thread;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
+    /// "How do you want to add a game?"
+    Add,
     CustomGame,
     Scan,
 }
@@ -52,6 +55,8 @@ struct Scan {
 
 pub struct LibraryModals {
     kind: Option<(Kind, ModalAnim)>,
+    /// The saved folders of installers, as "Add a game" lists them.
+    installer_folders: Vec<String>,
     /// The custom game's executable (the title follows it until edited).
     custom_path: String,
     custom_title: Entity<EditableTextState>,
@@ -76,6 +81,7 @@ pub fn install(cx: &mut App) {
         });
         LibraryModals {
             kind: None,
+            installer_folders: Vec::new(),
             custom_path: String::new(),
             custom_title: title,
             custom_adding: false,
@@ -97,7 +103,17 @@ pub fn entity(cx: &App) -> Option<Entity<LibraryModals>> {
     cx.try_global::<LibraryModalsGlobal>().map(|g| g.0.clone())
 }
 
-/// The library's "Add game".
+/// The library's "Add game": asks where the game comes from.
+pub fn open_add(cx: &mut App) {
+    let Some(entity) = entity(cx) else { return };
+    entity.update(cx, |m, cx| {
+        m.installer_folders = installers::folders();
+        m.kind = Some((Kind::Add, ModalAnim::opening()));
+        cx.notify();
+    });
+}
+
+/// Adds a game from its program.
 pub fn open_custom_game(cx: &mut App) {
     let Some(entity) = entity(cx) else { return };
     entity.update(cx, |m, cx| {
@@ -233,6 +249,7 @@ impl LibraryModals {
             return;
         }
         match *kind {
+            Kind::Add => {}
             Kind::CustomGame => {
                 self.custom_path.clear();
                 self.auto_title.clear();
@@ -245,6 +262,229 @@ impl LibraryModals {
         }
         anim.close();
         cx.notify();
+    }
+
+    // ---- How to add a game -----------------------------------------------------------
+
+    fn render_add(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let folders = self.render_installer_folders(window, cx);
+        let choice = |id: &'static str, glyph: &'static str| {
+            div()
+                .id(id)
+                .map(crate::components::focus::keyboard_button)
+                .w_full()
+                .p(px(16.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme::border())
+                .bg(hex(theme::DARK_BACKGROUND))
+                .hover(|s| s.bg(white(0.1)))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .child(
+                    svg()
+                        .path(icon(glyph))
+                        .size(px(24.))
+                        .flex_none()
+                        .text_color(hex(theme::MUTED)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .text_size(px(theme::BODY_SIZE))
+                                .text_color(hex(theme::MUTED))
+                                .child(tr(&format!("add_game.{id}"))),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(theme::BODY_SIZE))
+                                .text_color(hex(theme::BODY))
+                                .child(tr(&format!("add_game.{id}_hint"))),
+                        ),
+                )
+        };
+        div()
+            .w(px(500.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                choice("steam", "steam-logo")
+                    .on_click(cx.listener(|m, _, _, cx| m.open_store("steam://open/games", cx))),
+            )
+            .child(choice("epic", "epic-logo").on_click(
+                cx.listener(|m, _, _, cx| m.open_store("com.epicgames.launcher://apps", cx)),
+            ))
+            .child(
+                choice("installer", "download-24")
+                    .on_click(cx.listener(|m, _, _, cx| m.run_installer(cx))),
+            )
+            .child(
+                choice("installer_folder", "file-directory-24")
+                    .on_click(cx.listener(|m, _, _, cx| m.add_installer_folder(cx))),
+            )
+            .child(choice("program", "device-desktop").on_click(|_, _, cx| open_custom_game(cx)))
+            .child(
+                choice("roms", "gamepad-2").on_click(cx.listener(|m, _, _, cx| {
+                    m.close(cx);
+                    crate::shell::navigate("/settings?tab=emulation", cx);
+                })),
+            )
+            .children(folders)
+            .into_any_element()
+    }
+
+    /// The saved folders of installers, each with its remove button.
+    fn render_installer_folders(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.installer_folders.is_empty() {
+            return None;
+        }
+        let rows: Vec<AnyElement> = self
+            .installer_folders
+            .iter()
+            .enumerate()
+            .map(|(i, folder)| {
+                let remove = folder.clone();
+                let group = SharedString::from(format!("installer-folder-{i}"));
+                let button = div()
+                    .id(("installer-folder-remove", i))
+                    .map(crate::components::focus::keyboard_button)
+                    .group(group.clone())
+                    .size(px(22.))
+                    .flex_none()
+                    .rounded(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(theme::border()))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |m, _, _, cx| {
+                        installers::remove_folder(&remove, cx);
+                        m.installer_folders = installers::folders();
+                        cx.notify();
+                    }))
+                    .child(
+                        svg()
+                            .path(icon("x-14"))
+                            .size(px(14.))
+                            .text_color(hex(theme::MUTED))
+                            .group_hover(group, |s| s.text_color(hex(theme::BODY))),
+                    );
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(hex(theme::BODY))
+                            .child(folder.clone()),
+                    )
+                    .child(crate::components::title_tip::title(
+                        button,
+                        tr("add_game.installer_folder_remove"),
+                    ))
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .pt(px(8.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(theme::BODY_SIZE))
+                        .text_color(hex(theme::MUTED))
+                        .child(tr("add_game.installer_folders")),
+                )
+                .child(list_box("installer-folders", 160., 8., rows, window, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// Saves a folder of installers the user picks, for the title bar's
+    /// search.
+    fn add_installer_folder(&mut self, cx: &mut Context<Self>) {
+        let weak = cx.entity().downgrade();
+        ui_thread::spawn(
+            "pick-installer-folder",
+            || {
+                // HYDRA_DEV_PICK_FOLDERS answers the dialog in scripted runs
+                if let Some(paths) = std::env::var_os("HYDRA_DEV_PICK_FOLDERS") {
+                    return std::env::split_paths(&paths).next();
+                }
+                crate::services::file_dialog::FileDialog::new().pick_folder()
+            },
+            move |picked, cx| {
+                let Some(picked) = picked else { return };
+                let folder = installers::add_folder(&picked, cx);
+                let _ = weak.update(cx, |m, cx| {
+                    m.installer_folders = installers::folders();
+                    cx.notify();
+                });
+                installers::refresh(move |found, cx| {
+                    let count = found
+                        .iter()
+                        .filter(|installer| installer.path.starts_with(&folder))
+                        .count();
+                    let text = app::tr_count("add_game.installers_found", count as f64, &[]);
+                    toast::success(text, cx);
+                });
+            },
+        );
+    }
+
+    /// Opens a store's own launcher, which installs its games and asks for
+    /// the drive.
+    fn open_store(&mut self, url: &'static str, cx: &mut Context<Self>) {
+        self.close(cx);
+        ui_thread::spawn(
+            "open-store",
+            move || crate::services::checkout::open_external_checked(url),
+            |result, cx| {
+                if let Err(error) = result {
+                    log::error!("Couldn't open the store: {error}");
+                    toast::error(tr("add_game.not_installed"), cx);
+                }
+            },
+        );
+    }
+
+    /// Runs an installer the user picks; the next scan finds the game.
+    fn run_installer(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
+        let label = tr("add_game.installer").to_string();
+        ui_thread::spawn(
+            "run-installer",
+            move || {
+                let picked = crate::services::file_dialog::FileDialog::new()
+                    .add_filter(&label, &["exe", "msi"])
+                    .pick_file()?;
+                let path = picked.to_string_lossy().into_owned();
+                Some(crate::services::checkout::open_external_checked(&path))
+            },
+            |started, cx| {
+                if let Some(started) = started {
+                    installers::report(started, cx);
+                }
+            },
+        );
     }
 
     // ---- Add game ------------------------------------------------------------------
@@ -1172,10 +1412,12 @@ impl Render for LibraryModals {
             window.focus(&self.focus, cx);
         }
         let body = match kind {
+            Kind::Add => self.render_add(window, cx),
             Kind::CustomGame => self.render_custom(cx),
             Kind::Scan => self.render_scan(window, cx),
         };
         let (title, description) = match kind {
+            Kind::Add => (tr("add_game.title"), Some(tr("add_game.description"))),
             Kind::CustomGame => (
                 tr("sidebar.custom_game_modal"),
                 Some(tr("sidebar.custom_game_modal_description")),

@@ -985,8 +985,7 @@ impl Render for GameLauncher {
 }
 
 /// `HYDRA_DEV_GAME_LAUNCHER=<shop>:<objectId>`: the window for a library
-/// game, nothing launched (`HYDRA_DEV_ACHIEVEMENT_EXPORT=<executable>` runs
-/// the achievements export for it).
+/// game, nothing launched.
 pub fn dev_open(cx: &mut App) {
     let Ok(target) = std::env::var("HYDRA_DEV_GAME_LAUNCHER") else {
         return;
@@ -1012,5 +1011,4 @@ pub fn dev_open(cx: &mut App) {
         Ok("achievements") => status(&key, "generating_achievements", None),
         _ => {}
     }
-    crate::services::achievement_export::dev_run(&key);
 }

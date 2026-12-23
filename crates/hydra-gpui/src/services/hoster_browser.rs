@@ -96,7 +96,7 @@ fn with_webview(job: impl FnOnce(Option<&Host>) + 'static, cx: &mut App) {
 
 fn create(cx: &mut App) {
     let spec = Spec {
-        title: "Hydra".into(),
+        title: hydra_brand::NAME.into(),
         size: (800.0, 600.0),
         hidden: true,
         overlay: false,

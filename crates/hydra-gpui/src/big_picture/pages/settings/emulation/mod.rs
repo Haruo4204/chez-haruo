@@ -325,23 +325,17 @@ struct CardData {
     last_scan_at: Option<f64>,
 }
 
-/// A relative time, in English (not the locale's).
+/// A relative time, in the app's language.
 pub(super) fn format_relative(ts: Option<f64>) -> String {
     let Some(ts) = ts else {
-        return "Never".into();
+        return crate::big_picture::components::exact("Never").to_string();
     };
     let minutes = ((config::now_ms() - ts) / 60_000.).floor() as i64;
     if minutes < 1 {
-        return "Just now".into();
+        return crate::big_picture::components::exact("Just now").to_string();
     }
-    if minutes < 60 {
-        return format!("{minutes}m ago");
-    }
-    let hours = minutes / 60;
-    if hours < 24 {
-        return format!("{hours}h ago");
-    }
-    format!("{}d ago", hours / 24)
+    let language = crate::app::i18n().language().to_string();
+    hydra_bp_data::format::format_distance(&language, ts as i64, config::now_ms() as i64, true)
 }
 
 /// An octicon at `size` (its exported file), drawn pixel exact.

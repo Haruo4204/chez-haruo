@@ -110,11 +110,7 @@ pub fn save(window: &Window) {
 
 /// The first page of a new main window.
 pub fn start_path() -> String {
-    if prefs::flag(&prefs::get(), "launchToLibraryPage") {
-        "/library".into()
-    } else {
-        "/".into()
-    }
+    "/library".into()
 }
 
 /// The window's close button: save the bounds, then quit

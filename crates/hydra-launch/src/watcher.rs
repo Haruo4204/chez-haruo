@@ -368,8 +368,6 @@ impl Watcher {
             executables::ensure_games(api, unlocated, false);
         }
         let list = processes::list();
-        #[cfg(windows)]
-        crate::achievement_hook::attach_running(&list, &games);
         let map = processes::process_map(&list);
         let wine_map = processes::wine_prefix_map(&list);
         let linux = cfg!(target_os = "linux");

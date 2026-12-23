@@ -77,8 +77,21 @@ fn table(code: &str) -> Option<&'static Table> {
         // The `big_picture` namespace, for the languages Big Picture has a
         // locale file for
         big_picture::add_format_resources(code, &mut table.strings);
+        for text in table.strings.values_mut() {
+            *text = brand(text);
+        }
         table
     }))
+}
+
+/// The translations say "Hydra"; this app has its own name. "Hydra Cloud" is
+/// the official paid service, so it keeps its name.
+fn brand(text: &str) -> String {
+    const CLOUD: &str = "Hydra Cloud";
+    text.split(CLOUD)
+        .map(|part| part.replace("Hydra", hydra_brand::NAME))
+        .collect::<Vec<_>>()
+        .join(CLOUD)
 }
 
 fn parse(json: &str) -> Table {

@@ -5,7 +5,8 @@
 //! trigger (`header-search-input`), takes the keyboard, and closes on B,
 //! Escape, a press outside, or the focus leaving it. Typing outside the
 //! catalogue opens `/catalogue?title=...`; on the catalogue it rewrites
-//! `?title=` in place.
+//! `?title=` in place. Without Hydra's servers there is no catalogue: it
+//! filters the library.
 
 use std::time::Instant;
 
@@ -17,9 +18,10 @@ use gpui::{
 use gpui_elements::editable_text::text_input;
 use hydra_bp_nav::screen_actions::{ScreenActionDefinition, ScreenActions};
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::config::ONLINE_SERVICES;
 
 use crate::big_picture::app::BigPicture;
-use crate::big_picture::components::{icon, input::InputState};
+use crate::big_picture::components::{exact, icon, input::InputState};
 use crate::big_picture::motion::{Tween, css_ease_in_out, ease_in_out};
 use crate::big_picture::nav::{self, Handler, elements::FocusItem, elements::Group, layout as ids};
 use crate::big_picture::theme;
@@ -225,7 +227,8 @@ impl BigPicture {
     }
 
     /// The search text changed: on the catalogue it updates `?title=`,
-    /// elsewhere a non-blank text opens the catalogue.
+    /// elsewhere a non-blank text opens the catalogue. Without Hydra's
+    /// servers it filters the library.
     pub(in crate::big_picture) fn header_search_changed(
         &mut self,
         value: String,
@@ -236,6 +239,10 @@ impl BigPicture {
             self.header.search.set_value(&next, cx);
             return;
         }
+        if !ONLINE_SERVICES {
+            self.search_library(&next, cx);
+            return;
+        }
         if self.is_on_catalogue() {
             self.set_catalogue_title(&next, cx);
             return;
@@ -244,6 +251,24 @@ impl BigPicture {
             let query = super::super::router::encode_search(&[("title", &next)]);
             self.navigate(&format!("/catalogue?{query}"), false, cx);
         }
+    }
+
+    fn is_on_library(&self) -> bool {
+        ids::normalize_big_picture_pathname(self.pathname()) == "/library"
+    }
+
+    /// Filters the library by `text`; a non-blank text opens the library.
+    fn search_library(&mut self, text: &str, cx: &mut Context<Self>) {
+        if !self.is_on_library() {
+            if text.trim().is_empty() {
+                return;
+            }
+            self.navigate("/library", false, cx);
+            // the search keeps the focus
+            self.clear_pending_route_focus();
+        }
+        self.pages.library.set_search(text, cx);
+        cx.notify();
     }
 
     /// Sets the catalogue's `?title=`, in place of the current entry.
@@ -267,12 +292,22 @@ impl BigPicture {
     }
 
     /// The search was submitted: it closes, and outside the catalogue a
-    /// non-blank text opens the catalogue.
+    /// non-blank text opens the catalogue. Without Hydra's servers the
+    /// focus goes to the library's first result.
     pub(in crate::big_picture) fn submit_search(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !ONLINE_SERVICES {
+            let value = self.header.search.value(cx);
+            self.dismiss_search(window, cx);
+            self.search_library(&value, cx);
+            if self.is_on_library() && !value.trim().is_empty() {
+                self.pages.library.focus_results();
+            }
+            return;
+        }
         if self.is_on_catalogue() {
             self.dismiss_search(window, cx);
             return;
@@ -326,6 +361,13 @@ impl BigPicture {
             && !self.header.dismissed_while_focused
         {
             self.open_search(window, cx);
+        }
+        // on the library the field follows the page's own search
+        if !ONLINE_SERVICES && self.is_on_library() {
+            let text = self.pages.library.search_text(cx);
+            if self.header.search.value(cx) != text {
+                self.header.search.set_value(&text, cx);
+            }
         }
         // on the catalogue the field follows ?title=
         if self.is_on_catalogue() {
@@ -385,10 +427,11 @@ impl BigPicture {
         }
 
         // the current page's title, through the exact-text translation as
-        // every Big Picture literal ("Downloads" shows as "Download" in
-        // English)
+        // every Big Picture literal
         let title: SharedString = crate::big_picture::components::exact(
-            &nav::history_top_title().unwrap_or_else(|| "Home".into()),
+            &nav::history_top_title().unwrap_or_else(|| {
+                if ONLINE_SERVICES { "Home" } else { "Library" }.into()
+            }),
         );
         let back_visible = nav::is_focus_visible(HEADER_BACK_BUTTON_ID);
         let trigger_visible = nav::is_focus_visible(HEADER_SEARCH_INPUT_ID);
@@ -522,7 +565,11 @@ impl BigPicture {
                             .grayscale_text()
                             .accepts_input(open)
                             .state(header.search.text.downgrade())
-                            .placeholder("Looking for anything in particular?")
+                            .placeholder(exact(if ONLINE_SERVICES {
+                                "Looking for anything in particular?"
+                            } else {
+                                "Search library"
+                            }))
                             .placeholder_color(white(0.5 * input_t * input_t))
                             .selection_color(hsla(rgba8(0x3e, 0x62, 0xc0, input_t)))
                             .caret_color(hsla(crate::big_picture::theme::white(input_t)))

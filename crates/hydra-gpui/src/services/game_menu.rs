@@ -227,8 +227,12 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
                 tr("game_details.close")
             } else if playable {
                 tr("game_details.play")
-            } else {
+            } else if hydra_core::config::ONLINE_SERVICES {
                 tr("game_details.download")
+            } else if game.shop() == "steam" {
+                tr("game_simple.install_on_steam")
+            } else {
+                tr("game_simple.choose_program")
             },
             if running {
                 "x"
@@ -415,6 +419,18 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
                         || (!hydra_available && steam_pending),
                 ),
         );
+    }
+    if !hydra_core::config::ONLINE_SERVICES {
+        // these need an account or a download source
+        const ONLINE_ONLY: [&str; 5] = [
+            "collection",
+            "pin-game",
+            "hide-game",
+            "conceal-game",
+            "download-options",
+        ];
+        list.retain(|item| !ONLINE_ONLY.contains(&item.id.as_str()));
+        manage.retain(|item| !ONLINE_ONLY.contains(&item.id.as_str()));
     }
     list.push(
         Item::new("manage", tr("game_details.options"), "gear")
@@ -685,6 +701,11 @@ fn activated(id: &str, window: &mut Window, cx: &mut App) {
                 // classics launch through their emulator
                 games::play(game.shop(), game.object_id(), cx);
             } else {
+                if !hydra_core::config::ONLINE_SERVICES {
+                    // its page has the install button
+                    crate::shell::navigate(route.path(), cx);
+                    return;
+                }
                 // the game page with the repacks modal
                 crate::game::open_page_with(route, crate::game::PageModal::Repacks, cx);
             }

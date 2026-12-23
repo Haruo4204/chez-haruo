@@ -1,9 +1,11 @@
 //! The Big Picture settings tab: Startup (launch in Big Picture, open it on
 //! the library), Audio (navigation sounds), Input (the virtual keyboard)
 //! and Diagnostics (the overlay and its position). Local preferences only.
+//! Without Hydra's servers there is no Home to start on, and no Diagnostics.
 
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, Window, div, px};
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::config::ONLINE_SERVICES;
 use serde_json::{Map, Value};
 
 use super::section::{settings_section, text};
@@ -92,34 +94,40 @@ pub fn render(width: f32, window: &mut Window) -> AnyElement {
         prefer_remembered_focus: None,
     };
 
-    let startup = group(
-        "big-picture-startup-section-region",
-        vec![
-            checkbox(
-                LAUNCH_IN_BIG_PICTURE,
-                "settings_launch_in_big_picture",
-                launch_in,
-                header,
-                item(LAUNCH_TO_LIBRARY_PAGE),
-                "launchInBigPicture",
-            ),
-            checkbox(
-                LAUNCH_TO_LIBRARY_PAGE,
-                "settings_launch_big_picture_in_library_page",
-                to_library,
-                item(LAUNCH_IN_BIG_PICTURE),
-                item(ENABLE_SOUNDS),
-                "bigPictureLaunchToLibraryPage",
-            ),
-        ],
-    );
+    let mut startup_items = vec![checkbox(
+        LAUNCH_IN_BIG_PICTURE,
+        "settings_launch_in_big_picture",
+        launch_in,
+        header,
+        item(if ONLINE_SERVICES {
+            LAUNCH_TO_LIBRARY_PAGE
+        } else {
+            ENABLE_SOUNDS
+        }),
+        "launchInBigPicture",
+    )];
+    if ONLINE_SERVICES {
+        startup_items.push(checkbox(
+            LAUNCH_TO_LIBRARY_PAGE,
+            "settings_launch_big_picture_in_library_page",
+            to_library,
+            item(LAUNCH_IN_BIG_PICTURE),
+            item(ENABLE_SOUNDS),
+            "bigPictureLaunchToLibraryPage",
+        ));
+    }
+    let startup = group("big-picture-startup-section-region", startup_items);
     let audio = group(
         "big-picture-audio-section-region",
         vec![checkbox(
             ENABLE_SOUNDS,
             "settings_enable_big_picture_sounds",
             sounds,
-            item(LAUNCH_TO_LIBRARY_PAGE),
+            item(if ONLINE_SERVICES {
+                LAUNCH_TO_LIBRARY_PAGE
+            } else {
+                LAUNCH_IN_BIG_PICTURE
+            }),
             item(ENABLE_VIRTUAL_KEYBOARD),
             "bigPictureSoundsEnabled",
         )],
@@ -131,64 +139,70 @@ pub fn render(width: f32, window: &mut Window) -> AnyElement {
             "settings_enable_virtual_keyboard",
             keyboard,
             item(ENABLE_SOUNDS),
-            item(ENABLE_DIAGNOSTICS),
+            if ONLINE_SERVICES {
+                item(ENABLE_DIAGNOSTICS)
+            } else {
+                FocusOverrideTarget::Block
+            },
             "bigPictureVirtualKeyboardEnabled",
         )],
     );
-    let mut diagnostics_items = vec![checkbox(
-        ENABLE_DIAGNOSTICS,
-        "settings_enable_diagnostics",
-        diagnostics,
-        item(ENABLE_VIRTUAL_KEYBOARD),
-        if diagnostics {
-            item(POSITION_SELECT_ID)
-        } else {
-            FocusOverrideTarget::Block
-        },
-        "bigPictureDiagnosticsEnabled",
-    )];
-    // the position select is always there, disabled while diagnostics are
-    // off (`bigPictureDiagnosticsEnabled`), with its label
-    {
-        let options: Vec<DropdownOption> = [
-            "top-left",
-            "top-center",
-            "top-right",
-            "bottom-left",
-            "bottom-center",
-            "bottom-right",
-        ]
-        .iter()
-        .map(|p| {
-            DropdownOption::new(
-                *p,
-                crate::app::tr(&format!(
-                    "big_picture.settings_diagnostics_position_{}",
-                    p.replace('-', "_")
-                )),
-            )
-        })
-        .collect();
-        diagnostics_items.push(
-            DropdownSelect::new(POSITION_SELECT_ID, position, options, |value, _, cx| {
-                set(
-                    "bigPictureDiagnosticsPosition",
-                    Value::String(value.to_string()),
-                    cx,
+    let diagnostics_group = ONLINE_SERVICES.then(|| {
+        let mut diagnostics_items = vec![checkbox(
+            ENABLE_DIAGNOSTICS,
+            "settings_enable_diagnostics",
+            diagnostics,
+            item(ENABLE_VIRTUAL_KEYBOARD),
+            if diagnostics {
+                item(POSITION_SELECT_ID)
+            } else {
+                FocusOverrideTarget::Block
+            },
+            "bigPictureDiagnosticsEnabled",
+        )];
+        // the position select is always there, disabled while diagnostics are
+        // off (`bigPictureDiagnosticsEnabled`), with its label
+        {
+            let options: Vec<DropdownOption> = [
+                "top-left",
+                "top-center",
+                "top-right",
+                "bottom-left",
+                "bottom-center",
+                "bottom-right",
+            ]
+            .iter()
+            .map(|p| {
+                DropdownOption::new(
+                    *p,
+                    crate::app::tr(&format!(
+                        "big_picture.settings_diagnostics_position_{}",
+                        p.replace('-', "_")
+                    )),
                 )
             })
-            .label(crate::app::tr("big_picture.settings_diagnostics_position"))
-            .disabled(!diagnostics)
-            .width(width)
-            .navigation_overrides(
-                FocusOverrides::new()
-                    .with(FocusDirection::Up, item(ENABLE_DIAGNOSTICS))
-                    .with(FocusDirection::Down, FocusOverrideTarget::Block),
-            )
-            .render(window),
-        );
-    }
-    let diagnostics_group = group("big-picture-diagnostics-section-region", diagnostics_items);
+            .collect();
+            diagnostics_items.push(
+                DropdownSelect::new(POSITION_SELECT_ID, position, options, |value, _, cx| {
+                    set(
+                        "bigPictureDiagnosticsPosition",
+                        Value::String(value.to_string()),
+                        cx,
+                    )
+                })
+                .label(crate::app::tr("big_picture.settings_diagnostics_position"))
+                .disabled(!diagnostics)
+                .width(width)
+                .navigation_overrides(
+                    FocusOverrides::new()
+                        .with(FocusDirection::Up, item(ENABLE_DIAGNOSTICS))
+                        .with(FocusDirection::Down, FocusOverrideTarget::Block),
+                )
+                .render(window),
+            );
+        }
+        group("big-picture-diagnostics-section-region", diagnostics_items)
+    });
 
     let section = |title: &str, description: &str, content: AnyElement| {
         settings_section(
@@ -217,10 +231,12 @@ pub fn render(width: f32, window: &mut Window) -> AnyElement {
             "settings_input_section_description",
             input,
         ))
-        .child(section(
-            "settings_diagnostics_section_title",
-            "settings_diagnostics_section_description",
-            diagnostics_group,
-        ))
+        .children(diagnostics_group.map(|group| {
+            section(
+                "settings_diagnostics_section_title",
+                "settings_diagnostics_section_description",
+                group,
+            )
+        }))
         .into_any_element()
 }

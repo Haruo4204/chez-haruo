@@ -195,7 +195,7 @@ mod imp {
     pub fn init() {
         // no native menu: a right-click opens the app's own (tray_menu.rs)
         let tray = TrayIconBuilder::new()
-            .with_tooltip("Hydra Launcher")
+            .with_tooltip(hydra_brand::NAME)
             .with_menu_on_left_click(false);
         let tray = match icon() {
             Some(icon) => tray.with_icon(icon),
@@ -417,7 +417,7 @@ mod imp {
         }
 
         fn title(&self) -> String {
-            "Hydra Launcher".into()
+            hydra_brand::NAME.into()
         }
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
@@ -426,7 +426,7 @@ mod imp {
 
         fn tool_tip(&self) -> ksni::ToolTip {
             ksni::ToolTip {
-                title: "Hydra Launcher".into(),
+                title: hydra_brand::NAME.into(),
                 ..Default::default()
             }
         }

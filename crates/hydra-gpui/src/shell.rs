@@ -60,6 +60,7 @@ pub struct Shell {
     /// A search from another page: the catalogue's title once it is up.
     pending_catalogue_title: Option<String>,
     /// The speed history lives in the download slice for the session.
+    storage: Option<Entity<crate::pages::storage::StoragePage>>,
     downloads: Option<Entity<crate::pages::downloads::DownloadsPage>>,
     settings: Option<Entity<crate::pages::settings::SettingsPage>>,
     notifications: Option<Entity<crate::pages::notifications::NotificationsPage>>,
@@ -84,8 +85,7 @@ pub struct Shell {
     sidebar_width: f32,
 }
 
-/// The path the window opens on: `--game`, `--path`, else the Library with
-/// `launchToLibraryPage` on, Home with it off.
+/// The path the window opens on: `--game`, `--path`, else the Library.
 fn start_path(args: &Args) -> String {
     if let Some(game) = &args.game {
         return game.path();
@@ -93,11 +93,7 @@ fn start_path(args: &Args) -> String {
     if let Some(path) = &args.path {
         return path.clone();
     }
-    if crate::app::preference("launchToLibraryPage") {
-        "/library".into()
-    } else {
-        "/".into()
-    }
+    "/library".into()
 }
 
 /// Lets any code navigate (notifications, deep links, menus in other views).
@@ -178,9 +174,9 @@ thread_local! {
 }
 
 /// The window title: "Hydra — <game>" on a game page with its title, else
-/// "Hydra". Set only when it changes.
+/// the app's name. Set only when it changes.
 pub fn set_window_title(game: Option<&str>, window: &mut Window) {
-    let base = "Hydra";
+    let base = hydra_brand::NAME;
     let title = match game.filter(|g| !g.is_empty()) {
         Some(game) => format!("{base} — {game}"),
         None => base.to_string(),
@@ -273,9 +269,15 @@ pub fn submit_search(query: String, on_library: bool, cx: &mut gpui::App) {
         let (window, shell) = (handle.window, handle.shell.clone());
         let _ = window.update(cx, |_, window, cx| {
             let Some(shell) = shell.upgrade() else { return };
-            if on_library {
+            // without the online catalogue, every search is the library's
+            if on_library || !hydra_core::config::ONLINE_SERVICES {
                 let page = shell.read(cx).page.clone();
                 page.update(cx, |p, cx| p.set_query(query, cx));
+                if !on_library {
+                    shell.update(cx, |s, cx| {
+                        s.on_nav(NavEvent::Navigate("/library".into()), window, cx)
+                    });
+                }
                 return;
             }
             shell.update(cx, |s, cx| {
@@ -550,6 +552,7 @@ impl Shell {
             home: None,
             catalogue: None,
             pending_catalogue_title: None,
+            storage: None,
             downloads: None,
             settings: None,
             notifications: None,
@@ -746,7 +749,9 @@ impl Shell {
         if !first {
             crate::services::features::account_changed(cx);
         }
-        if std::env::var("HYDRA_PREFETCH").is_ok_and(|v| v == "0") {
+        if !hydra_core::config::ONLINE_SERVICES
+            || std::env::var("HYDRA_PREFETCH").is_ok_and(|v| v == "0")
+        {
             return;
         }
         // the catalogue's filter lists and first results, whoever is signed in
@@ -852,6 +857,22 @@ impl Shell {
             )
             .detach();
             self.downloads = Some(page);
+        }
+        // the storage manager reads the drives each time it opens
+        if let Some(page) = self.storage.take() {
+            page.update(cx, |p, _| p.release(window));
+        }
+        if route == RouteName::Storage {
+            let page = cx.new(crate::pages::storage::StoragePage::new);
+            cx.subscribe_in(
+                &page,
+                window,
+                |this: &mut Shell, _, ev: &NavEvent, window, cx| {
+                    this.on_nav(ev.clone(), window, cx)
+                },
+            )
+            .detach();
+            self.storage = Some(page);
         }
         if route != RouteName::Downloads
             && let Some(page) = &self.downloads
@@ -1108,7 +1129,9 @@ impl Shell {
                 page.update(cx, |p, cx| p.scroll_to_reviews_later(cx));
             }
             // a random game on every game page; the button with fromRandomizer
-            page.update(cx, |p, cx| p.load_random_game(cx));
+            if hydra_core::config::ONLINE_SERVICES {
+                page.update(cx, |p, cx| p.load_random_game(cx));
+            }
             if location
                 .param("fromRandomizer")
                 .is_some_and(|v| !v.is_empty())
@@ -1335,6 +1358,9 @@ impl Render for Shell {
             (RouteName::Library, _) => self.page.clone().into_any_element(),
             (RouteName::Downloads, _) if self.downloads.is_some() => {
                 self.downloads.clone().unwrap().into_any_element()
+            }
+            (RouteName::Storage, _) if self.storage.is_some() => {
+                self.storage.clone().unwrap().into_any_element()
             }
             (RouteName::Catalogue, _) if self.catalogue.is_some() => {
                 self.catalogue.clone().unwrap().into_any_element()

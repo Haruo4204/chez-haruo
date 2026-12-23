@@ -25,6 +25,7 @@ use gpui_elements::editable_text::{EditableTextState, TextChanged};
 use hydra_core::cloud_save_visibility::{
     self as visibility, AccessAction, CategoryAvailability, EMULATION_SAVES_CATEGORY,
 };
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library_actions;
 use hydra_db::keys;
 use serde_json::{Map, Value, json};
@@ -163,9 +164,15 @@ fn categories(shop: &str, object_id: &str) -> Vec<(&'static str, &'static str, S
         "image",
         tr("game_details.settings_category_customization"),
     ));
+    // no cloud saves without Hydra's servers
+    let cloud = if ONLINE_SERVICES {
+        visibility::cloud_categories(cloud_availability(shop, object_id))
+    } else {
+        Vec::new()
+    };
     // the cloud categories (both Hydra Cloud categories are labelled
     // "Hydra Cloud": a game never has both)
-    for id in visibility::cloud_categories(cloud_availability(shop, object_id)) {
+    for id in cloud {
         if id == "epic_cloud" {
             list.push(("epic_cloud", "epic-integration-logo", "Epic Games".into()));
         } else {
@@ -184,7 +191,7 @@ fn categories(shop: &str, object_id: &str) -> Vec<(&'static str, &'static str, S
             tr("game_details.settings_category_compatibility"),
         ));
     }
-    if shop != "custom" {
+    if ONLINE_SERVICES && shop != "custom" {
         list.push((
             "downloads",
             "download",
@@ -507,33 +514,6 @@ impl GamePage {
                 toast::error(tr("game_details.steam_playtime_tracking_error"), cx);
             }
         }
-        cx.notify();
-    }
-
-    fn toggle_overlay(&mut self, cx: &mut Context<Self>) {
-        let Some(o) = self.options.as_ref() else {
-            return;
-        };
-        let k = key(&o.shop, &o.object_id);
-        let enabled = !hydra_launch::overlay::enabled_for(Some(&record(&k)));
-        let _ = library_actions::update_game_record(&app::db(), &k, |game| {
-            game.insert("overlayEnabled".into(), json!(enabled));
-        });
-        cx.notify();
-    }
-
-    fn toggle_achievement_hook(&mut self, cx: &mut Context<Self>) {
-        let Some(o) = self.options.as_ref() else {
-            return;
-        };
-        let k = key(&o.shop, &o.object_id);
-        let enabled = !hydra_launch::achievement_hook::enabled_for(Some(&record(&k)));
-        let _ = library_actions::update_game_record(&app::db(), &k, |game| {
-            game.insert(
-                hydra_launch::achievement_hook::ENABLED_FIELD.into(),
-                json!(enabled),
-            );
-        });
         cx.notify();
     }
 
@@ -893,7 +873,11 @@ impl GamePage {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .bg(if active { white(0.1) } else { white(0.0) })
+                            .bg(if active {
+                                crate::palette::selected()
+                            } else {
+                                white(0.0)
+                            })
                             .map(|d| {
                                 apply::boxed(
                                     apply::text(apply::surface(d, slot, 4.), slot),
@@ -904,7 +888,9 @@ impl GamePage {
                             .transitions(move |t| {
                                 apply::eased(t.bg(millis(100).with_easing(ease)), slot)
                             })
-                            .hover(move |st| apply::hover(st.bg(white(0.15)), slot))
+                            .hover(move |st| {
+                                apply::hover(st.bg(crate::palette::row_hover(active)), slot)
+                            })
                             .cursor_pointer()
                             .on_click(cx.listener(move |page: &mut GamePage, _, _, cx| {
                                 if let Some(o) = page.options.as_mut()
@@ -1032,7 +1018,7 @@ impl GamePage {
                                     FieldTheme::Dark,
                                 ))
                                 .child(
-                                    outline("options-title-clear", tr("game_details.clear"))
+                                    outline("options-title-clear", tr("game_details.danger_reset"))
                                         .flex_none()
                                         .disabled(o.title_busy)
                                         .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
@@ -1139,58 +1125,6 @@ impl GamePage {
                                             ),
                                         )
                                     }),
-                            )
-                            .into_any_element(),
-                    );
-                }
-                if cfg!(any(windows, target_os = "linux")) {
-                    sections.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.))
-                            .child(general_header(
-                                tr("game_details.overlay_title"),
-                                Some(tr("game_details.overlay_description")),
-                            ))
-                            .child(
-                                checkbox(
-                                    "options-overlay",
-                                    hydra_launch::overlay::enabled_for(Some(&game)),
-                                    tr("game_details.overlay_enable"),
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    |page: &mut GamePage, _, _, cx| page.toggle_overlay(cx),
-                                )),
-                            )
-                            .into_any_element(),
-                    );
-                }
-                if cfg!(any(windows, target_os = "linux"))
-                    && hydra_launch::achievement_hook::applies_to(&game)
-                {
-                    sections.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.))
-                            .child(general_header(
-                                tr("game_details.achievement_hook_title"),
-                                Some(tr("game_details.achievement_hook_description")),
-                            ))
-                            .child(
-                                checkbox(
-                                    "options-achievement-hook",
-                                    hydra_launch::achievement_hook::enabled_for(Some(&game)),
-                                    tr("game_details.achievement_hook_enable"),
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    |page: &mut GamePage, _, _, cx| {
-                                        page.toggle_achievement_hook(cx)
-                                    },
-                                )),
                             )
                             .into_any_element(),
                     );
@@ -1458,6 +1392,8 @@ impl GamePage {
                     tr("game_details.danger_files_downloading")
                 } else if !remove_target {
                     tr("game_details.danger_files_none")
+                } else if !has_files {
+                    tr("game_simple.steam_files_description")
                 } else {
                     tr("game_details.danger_files_description")
                 };
@@ -1488,7 +1424,7 @@ impl GamePage {
                         ),
                     ),
                 ];
-                if !custom {
+                if ONLINE_SERVICES && !custom {
                     rows.push(danger_row(
                         tr("game_details.danger_achievements_label"),
                         achievements_description,
@@ -1502,6 +1438,8 @@ impl GamePage {
                             |page: &mut GamePage, _, _, cx| page.open_reset_achievements(cx),
                         )),
                     ));
+                }
+                if !custom {
                     rows.push(danger_row(
                         tr("game_details.danger_files_label"),
                         files_description,
@@ -1565,7 +1503,7 @@ impl GamePage {
             }
         };
         let body = div()
-            .min_h(px(520.))
+            .h(px(520.))
             .flex()
             .child(sidebar)
             .child(
@@ -1573,6 +1511,8 @@ impl GamePage {
                     .id("options-panel")
                     .flex_1()
                     .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
                     .p(px(20.))
                     .child(panel),
             )

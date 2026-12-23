@@ -27,6 +27,7 @@ use hydra_bp_data::Obj;
 use hydra_bp_data::toast::ToastOptions;
 use hydra_bp_nav::{FocusOverrideTarget, FocusOverrides};
 use hydra_core::artwork::ArtworkItem;
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library::LibraryGame;
 use serde_json::Value;
 
@@ -532,7 +533,8 @@ impl CustomizationState {
         }
         let content = nav::elements::in_scroll(SCROLL_ID, || {
             let preview = self.preview_box(access, game, window);
-            let picker = (!custom).then(|| self.artwork_picker(access, game, width, window));
+            // SteamGridDB's artwork comes through Hydra's servers
+            let picker = (ONLINE_SERVICES && !custom).then(|| self.artwork_picker(access, game, width, window));
             div()
                 .id(SCROLL_ID)
                 .relative()

@@ -43,9 +43,10 @@ pub struct Slot {
 
 impl Slot {
     /// Shows the modal once while `due`, unless it was dismissed. Returns
-    /// whether it opened.
+    /// whether it opened. Without the online services it never opens on its
+    /// own: the pages explain themselves.
     pub fn trigger(&mut self, due: bool) -> bool {
-        if !due || self.triggered || dismissed() {
+        if !hydra_core::config::ONLINE_SERVICES || !due || self.triggered || dismissed() {
             return false;
         }
         self.triggered = true;

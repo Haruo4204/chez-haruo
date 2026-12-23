@@ -273,7 +273,7 @@ impl Render for BigPicture {
             Some(game) => {
                 ids::get_big_picture_sidebar_library_game_focus_id(&game.shop, &game.object_id)
             }
-            None => ids::get_big_picture_sidebar_item_id_from_pathname(&pathname, layout::IS_DEV)
+            None => layout::sidebar::route_item_id(&pathname)
                 .unwrap_or(ids::sidebar_item_ids::LIBRARY)
                 .to_string(),
         };

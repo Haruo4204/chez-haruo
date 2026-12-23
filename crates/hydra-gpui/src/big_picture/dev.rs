@@ -684,7 +684,10 @@ pub(in crate::big_picture) fn lab_toast(kind: &str, cx: &mut App) {
         "error" => toast::show_error(
             "Unable to sync cloud save",
             opts(
-                "Hydra couldn't reach the cloud right now. Try again in a few minutes.",
+                concat!(
+                    hydra_brand::name!(),
+                    " couldn't reach the cloud right now. Try again in a few minutes."
+                ),
                 false,
             ),
             cx,

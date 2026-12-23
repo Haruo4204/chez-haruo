@@ -167,6 +167,23 @@ fn remove(path: &Path, directory: bool) -> Result<(), String> {
     ))
 }
 
+/// Only something below the download's own folder, and never a drive, a
+/// library or a folder of the user's or Windows'.
+fn is_removable(download: &Map<String, Value>, folder: &Path) -> bool {
+    let root = PathBuf::from(text(download, "downloadPath").unwrap_or_default());
+    let checked = hydra_core::storage::Download {
+        root: root.clone(),
+        name: text(download, "folderName").unwrap_or_default(),
+        epic: false,
+    };
+    if checked.path().is_none() {
+        return false;
+    }
+    !cfg!(windows)
+        || folder.is_file()
+        || hydra_core::storage::Environment::read(vec![root]).is_game_folder(folder)
+}
+
 /// Removes a Hydra download's files (Epic installs are a TODO).
 pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Result<(), String> {
     // a PS4 PKG extraction of these files stops first
@@ -181,6 +198,9 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
     }
     let folder = folder_path(&download);
     if let Some(folder) = &folder {
+        if folder.exists() && !is_removable(&download, folder) {
+            return Err(format!("{} isn't a download's folder", folder.display()));
+        }
         remove(folder, true)?;
         remove(Path::new(&format!("{}.meta", folder.display())), false)?;
     }

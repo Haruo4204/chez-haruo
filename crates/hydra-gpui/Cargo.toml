@@ -11,6 +11,7 @@ name = "hydra"
 path = "src/main.rs"
 
 [dependencies]
+hydra-brand = { path = "../hydra-brand" }
 # Big Picture's language picker: locale-aware sorting and the search's accent
 # folding
 icu_collator = "2"
@@ -116,7 +117,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [target.'cfg(target_os = "linux")'.dependencies]
 serde.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "time"] }
-gpui_wgpu = { package = "gpui_ce_wgpu", version = "0.3.0", features = ["offscreen-renderer"] }
 # The Linux tray: a StatusNotifierItem over D-Bus, served from its own thread
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
 # the chat badge on the launcher (the Unity LauncherEntry signal)
@@ -134,5 +134,6 @@ raw-window-handle = "0.6"
 x11rb = { version = "0.13.2", default-features = false, features = ["randr"] }
 
 [build-dependencies]
+hydra-brand = { path = "../hydra-brand" }
 # the Windows exe's icon and version info (resources/hydra.*)
 embed-resource = "3"

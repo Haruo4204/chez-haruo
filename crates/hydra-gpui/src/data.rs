@@ -685,7 +685,8 @@ pub fn card_info(group: &Presentation, prefs: &Value, i18n: &I18n) -> CardInfo {
         size_bars,
         id: game.id().to_string().into(),
         title: game.title().to_string().into(),
-        show_playtime: !pref(prefs, "hideLibraryGameBadges"),
+        // a game never played says nothing
+        show_playtime: play_ms >= 60_000.0 && !pref(prefs, "hideLibraryGameBadges"),
         playtime_long: format_play_time(i18n, play_ms, false).into(),
         playtime_short: format_play_time(i18n, play_ms, true).into(),
         manual_playtime: game.flag("hasManuallyUpdatedPlaytime"),

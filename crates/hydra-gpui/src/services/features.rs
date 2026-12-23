@@ -10,6 +10,15 @@ use serde_json::Value;
 
 use crate::{app, ui_thread};
 
+/// The features on without Hydra's servers: the user's own download services
+/// and the write check before a download.
+const LOCAL_FEATURES: [&str; 4] = [
+    "PREMIUMIZE",
+    "ALLDEBRID",
+    "TORBOX",
+    "CHECK_DOWNLOAD_WRITE_PERMISSION",
+];
+
 thread_local! {
     static FEATURES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static LOADING: Cell<bool> = const { Cell::new(false) };
@@ -31,6 +40,9 @@ fn cached() -> Vec<String> {
 
 /// Whether a flag is on (the cached flags until the request returns).
 pub fn enabled(name: &str) -> bool {
+    if !hydra_core::config::ONLINE_SERVICES {
+        return LOCAL_FEATURES.contains(&name);
+    }
     FEATURES.with(|f| {
         let mut f = f.borrow_mut();
         f.get_or_insert_with(cached).iter().any(|n| n == name)
@@ -49,6 +61,9 @@ pub fn account_changed(cx: &mut App) {
 
 /// GET /features, then cache it; windows redraw.
 pub fn load(_cx: &mut App) {
+    if !hydra_core::config::ONLINE_SERVICES {
+        return;
+    }
     if LOADING.with(|l| l.replace(true)) {
         return;
     }

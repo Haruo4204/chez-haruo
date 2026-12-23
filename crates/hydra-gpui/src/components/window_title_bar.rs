@@ -120,7 +120,7 @@ pub fn window_title_bar(
                         .text_size(px(theme::SMALL_SIZE))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hex(theme::MUTED))
-                        .child("Hydra"),
+                        .child(hydra_brand::NAME),
                 ),
         )
         .child(

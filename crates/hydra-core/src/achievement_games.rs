@@ -165,7 +165,7 @@ const AES_BLOCK_BYTES: usize = 16;
 
 const ACHIEVEMENT_HOOK_APP_IDS: [&str; 6] =
     ["1174180", "271590", "3240220", "2668510", "12210", "204100"];
-const ACHIEVEMENT_HOOK_FOLDER: [&str; 2] = ["hydra-neo", "achievement-hook"];
+const ACHIEVEMENT_HOOK_FOLDER: [&str; 2] = [hydra_brand::DATA_FOLDER, "achievement-hook"];
 const ACHIEVEMENT_HOOK_FILE: &str = "achievements.json";
 
 pub fn holds_game_progress(source: AchievementSource) -> bool {

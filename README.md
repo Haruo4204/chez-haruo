@@ -1,3 +1,15 @@
+# Chez Haruo
+
+A personal, modified version of [Hydra](https://github.com/hydralauncher/hydra).
+It is not made, endorsed or supported by the Hydra team. The name is set
+in `crates/hydra-brand/src/lib.rs`. What differs
+from Hydra is in [FORK.md](FORK.md). It may be used, changed and shared, but
+not sold ([LICENSE](LICENSE)).
+
+Hydra's original README follows.
+
+---
+
 <div align="center">
 
 [<img src="resources/icon.png" width="144"/>](https://hydralauncher.gg)

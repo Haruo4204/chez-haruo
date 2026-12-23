@@ -140,7 +140,7 @@ fn default_folder() -> PathBuf {
     dirs::picture_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Pictures")))
         .unwrap_or_default()
-        .join("Hydra")
+        .join(hydra_brand::NAME)
 }
 
 /// An absolute preference, normalized, else the default.
@@ -157,7 +157,7 @@ pub fn folder(p: &Map<String, Value>) -> PathBuf {
 fn open_folder() {
     let mut candidates = vec![folder(&prefs::get()), default_folder()];
     if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join("Pictures").join("Hydra"));
+        candidates.push(home.join("Pictures").join(hydra_brand::NAME));
     }
     candidates.dedup();
     for directory in candidates {

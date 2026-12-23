@@ -314,7 +314,11 @@ impl GamePage {
             );
         }
         self.classics = Some(ClassicsHero {
-            title: classics.title,
+            title: if classics.title.is_empty() {
+                self.title.to_string()
+            } else {
+                classics.title
+            },
             label: label
                 .map(SharedString::from)
                 .or(classics.platform.map(SharedString::from)),
@@ -433,16 +437,19 @@ impl GamePage {
                 .flex()
                 .items_center()
                 .gap(px(40.))
-                .child(
-                    div()
-                        .w(px(200.))
-                        .h(px(240.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .children(cover_box),
-                )
+                // no box art: the title takes its place
+                .when(classics.cover.is_some(), |d| {
+                    d.child(
+                        div()
+                            .w(px(200.))
+                            .h(px(240.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(cover_box),
+                    )
+                })
                 .child(
                     div()
                         .flex_1()

@@ -32,7 +32,6 @@ mod friends_window;
 mod frost;
 mod game;
 mod game_launcher;
-mod game_overlay;
 mod geom;
 mod gifs;
 mod gradients;
@@ -49,6 +48,7 @@ mod nav;
 mod overlay;
 mod pace;
 mod pages;
+mod palette;
 mod recap_takeover;
 mod retroachievements_window;
 mod screenshot_ui;
@@ -173,7 +173,9 @@ fn parse_args() -> Args {
             "--error-report" => {
                 it.next();
             }
-            link if link.starts_with("hydralauncher://") => args.link = Some(link.to_string()),
+            link if link.starts_with(concat!(hydra_brand::id!(), "://")) => {
+                args.link = Some(link.to_string())
+            }
             other => eprintln!("unknown argument {other:?}"),
         }
     }
@@ -433,6 +435,7 @@ fn main() {
                 log::error!("fonts: {e}");
             }
             // the active custom theme
+            palette::init();
             custom_theme::init(cx);
             cx.bind_keys(
                 gpui_elements::editable_text::actions::default_bindings().as_keybindings(Some(
@@ -492,7 +495,7 @@ fn main() {
             let mut options = WindowOptions::new()
                 .window_bounds(Some(window_bounds))
                 .titlebar(Some(TitlebarOptions {
-                    title: Some("Hydra".into()),
+                    title: Some(hydra_brand::NAME.into()),
                     appears_transparent: true,
                     // macOS: the lights centered on the 40px title bar, the
                     // first dot 14px in (the origin is the 16px-tall button
@@ -602,16 +605,15 @@ fn main() {
                 // the library's account sync (upload + merge, the sources)
                 services::library_sync::init(cx);
                 services::download_sources::init();
+                // the games installed on this PC, found offline
+                services::local_games::scan(false, cx);
                 // the Steam library watch (installs and uninstalls Steam makes)
                 services::steam_install_watch::watch_libraries();
                 // the screenshots (the hotkey, captures, uploads)
                 screenshots::init();
-                game_overlay::start(cx);
                 // the newest release's notes, once per release
                 whats_new::schedule(cx);
                 recap_takeover::schedule(cx);
-                // the Electron app, uninstalled once this one runs (Windows)
-                services::electron_cleanup::start();
             };
             match &window {
                 // a next-frame callback runs as a frame starts: the second one

@@ -380,7 +380,7 @@ pub fn render(
         for (index, item) in items.iter().enumerate() {
             let id = item_id(index);
             let left = if index == 0 {
-                nav::get_item_focus_target(nav_ids::sidebar_item_ids::HOME)
+                nav::get_item_focus_target(crate::big_picture::layout::sidebar::first_item_id())
             } else {
                 FocusOverrideTarget::item(item_id(index - 1))
             };

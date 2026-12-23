@@ -316,15 +316,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ash-layer"
-version = "0.0.2+v0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aedca11308198ffa300ad1a981c10ee176e44c8ff6ee7c6883a062608b9779a5"
-dependencies = [
- "ash",
-]
-
-[[package]]
 name = "ashpd"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3277,7 +3268,6 @@ dependencies = [
  "gpui_ce_collections",
  "gpui_ce_render",
  "gpui_ce_util",
- "image",
  "js-sys",
  "log",
  "metal",
@@ -3642,15 +3632,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hydra-achievement-hook"
-version = "0.1.0"
-dependencies = [
- "minhook",
- "serde_json",
- "windows 0.62.2",
-]
-
-[[package]]
 name = "hydra-analytics"
 version = "0.1.0"
 dependencies = [
@@ -3699,6 +3680,10 @@ name = "hydra-bp-nav"
 version = "0.1.0"
 
 [[package]]
+name = "hydra-brand"
+version = "0.1.0"
+
+[[package]]
 name = "hydra-capture"
 version = "0.1.0"
 dependencies = [
@@ -3709,7 +3694,6 @@ dependencies = [
  "pipewire",
  "serde",
  "serde_json",
- "sysinfo 0.40.5",
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "x11rb",
@@ -3762,6 +3746,7 @@ dependencies = [
  "dom_query",
  "flate2",
  "hydra-anim",
+ "hydra-brand",
  "hydra-db",
  "icu_collator",
  "icu_locale_core",
@@ -3786,6 +3771,7 @@ dependencies = [
  "url",
  "uuid",
  "windows-sys 0.61.2",
+ "winreg",
  "zstd",
 ]
 
@@ -3793,6 +3779,7 @@ dependencies = [
 name = "hydra-db"
 version = "0.1.0"
 dependencies = [
+ "hydra-brand",
  "log",
  "rusty-leveldb",
  "serde",
@@ -3808,6 +3795,7 @@ dependencies = [
  "form_urlencoded",
  "fs2",
  "hydra-archive",
+ "hydra-brand",
  "hydra-core",
  "hydra-db",
  "log",
@@ -3838,6 +3826,7 @@ dependencies = [
  "gethostname",
  "hmac 0.12.1",
  "hydra-archive",
+ "hydra-brand",
  "hydra-cloud-save",
  "hydra-core",
  "hydra-db",
@@ -3905,7 +3894,6 @@ dependencies = [
  "gpui-ce",
  "gpui_ce_elements",
  "gpui_ce_platform",
- "gpui_ce_wgpu",
  "gpui_ce_windows",
  "gtk",
  "hydra-analytics",
@@ -3913,6 +3901,7 @@ dependencies = [
  "hydra-archive",
  "hydra-bp-data",
  "hydra-bp-nav",
+ "hydra-brand",
  "hydra-capture",
  "hydra-cloud-save",
  "hydra-core",
@@ -3975,6 +3964,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "fixed_decimal",
+ "hydra-brand",
  "icu_decimal",
  "icu_locale_core",
  "icu_plurals",
@@ -3986,22 +3976,18 @@ dependencies = [
 name = "hydra-launch"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "hydra-brand",
  "hydra-capture",
  "hydra-core",
  "hydra-db",
- "hydra-overlay-host",
  "libc",
  "log",
  "reqwest",
- "serde",
  "serde_json",
  "sha2 0.10.9",
  "sysinfo 0.40.5",
  "tar",
- "uuid",
  "windows-sys 0.61.2",
- "zip",
 ]
 
 [[package]]
@@ -4019,54 +4005,6 @@ dependencies = [
  "reqwest",
  "rustls-native-certs",
  "windows 0.62.2",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "hydra-overlay-hook"
-version = "0.1.0"
-dependencies = [
- "hydra-overlay-protocol",
- "hydra-overlay-targets",
- "minhook",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "hydra-overlay-host"
-version = "0.1.0"
-dependencies = [
- "hydra-overlay-protocol",
- "hydra-overlay-targets",
- "libc",
- "serde_json",
- "thiserror 2.0.21",
- "windows 0.62.2",
- "winreg",
-]
-
-[[package]]
-name = "hydra-overlay-protocol"
-version = "0.1.0"
-
-[[package]]
-name = "hydra-overlay-targets"
-version = "0.1.0"
-dependencies = [
- "hydra-overlay-protocol",
- "thiserror 2.0.21",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "hydra-overlay-vulkan"
-version = "0.1.0"
-dependencies = [
- "ash",
- "ash-layer",
- "hydra-overlay-protocol",
- "libc",
- "parking_lot",
  "windows-sys 0.61.2",
 ]
 
@@ -4091,6 +4029,7 @@ name = "hydra-store"
 version = "0.1.0"
 dependencies = [
  "dom_query",
+ "hydra-brand",
  "pulldown-cmark",
  "reqwest",
  "rustls",
@@ -5185,16 +5124,6 @@ name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
-
-[[package]]
-name = "minhook"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "455e088cb1600ffa5f1524c9702c9eeb0ba3604e0f4932efa165b99973272a8d"
-dependencies = [
- "cc",
- "tracing",
-]
 
 [[package]]
 name = "minimal-lexical"

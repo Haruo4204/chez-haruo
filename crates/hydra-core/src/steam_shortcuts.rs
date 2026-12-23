@@ -253,7 +253,7 @@ pub fn write_shortcuts(steam: &Path, user: &str, shortcuts: &[Node]) -> Result<(
     std::fs::write(&path, write(shortcuts)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// `hydralauncher://run?shop=…&objectId=…`, the values form-encoded.
+/// `<scheme>://run?shop=…&objectId=…`, the values form-encoded.
 pub fn run_deep_link(shop: &str, object_id: &str) -> String {
     let encode = |text: &str| -> String {
         text.bytes()
@@ -267,7 +267,8 @@ pub fn run_deep_link(shop: &str, object_id: &str) -> String {
             .collect()
     };
     format!(
-        "hydralauncher://run?shop={}&objectId={}",
+        "{}://run?shop={}&objectId={}",
+        hydra_brand::PROTOCOL,
         encode(shop),
         encode(object_id)
     )

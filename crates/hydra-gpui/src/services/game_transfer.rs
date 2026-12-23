@@ -99,7 +99,14 @@ pub fn start(
             },
         )
     });
-    let _ = cx;
+    if crate::services::games::is_running(&key, cx) {
+        log::error!("Game transfer refused: {key} is running");
+        if let Some(done) = ACTIVE.with(|a| a.borrow_mut().remove(&key).and_then(|e| e.done)) {
+            done(Err(Failure::Other("the game is running".into())), cx);
+        }
+        return;
+    }
+    let find_folder = crate::pages::storage::movable_folder(&key);
     // the core lives on the UI thread
     let db = app::db();
     let game_key = keys::game(shop, object_id);
@@ -107,7 +114,22 @@ pub fn start(
     // a thread of its own: a move takes minutes
     ui_thread::spawn(
         "game-transfer",
-        move || run(&db, &worker_key, &game_key, Path::new(&dest_parent), cancel),
+        move || {
+            if hydra_core::test_mode::block("game move") {
+                return Err(Failure::Other("test run".into()));
+            }
+            // the storage page's rules, for every caller: no launcher's
+            // game, no shared folder, no link
+            let folder = find_folder().ok_or(Failure::RootNotFound)?;
+            run(
+                &db,
+                &worker_key,
+                &game_key,
+                &folder,
+                Path::new(&dest_parent),
+                cancel,
+            )
+        },
         move |result, cx| {
             let done = ACTIVE.with(|a| a.borrow_mut().remove(&key).and_then(|e| e.done));
             if result.is_ok() {
@@ -140,6 +162,7 @@ fn run(
     db: &hydra_db::Db,
     key: &str,
     game_key: &str,
+    game_root: &Path,
     dest_parent: &Path,
     cancel: Arc<AtomicBool>,
 ) -> Result<String, Failure> {
@@ -152,12 +175,12 @@ fn run(
         .filter(|p| !p.is_empty())
         .ok_or(Failure::GameNotFound)?
         .to_string();
-    let game_root = hydra_cloud_save::game_root::find_game_root_from_exe(&executable)
-        .map(PathBuf::from)
-        .ok_or(Failure::RootNotFound)?;
+    if !Path::new(&executable).starts_with(game_root) {
+        return Err(Failure::RootNotFound);
+    }
     let folder = game_root.file_name().unwrap_or_default().to_os_string();
     let target_root = dest_parent.join(&folder);
-    transfer::validate_destination(&game_root, &target_root)?;
+    transfer::validate_destination(game_root, &target_root)?;
     report(
         key,
         Progress {
@@ -168,7 +191,7 @@ fn run(
             total: 0,
         },
     );
-    let size = hydra_downloads::extraction::directory_size(&game_root);
+    let size = hydra_downloads::extraction::directory_size(game_root);
     transfer::check_space(dest_parent, size)?;
     std::fs::create_dir_all(dest_parent).map_err(|e| {
         log::error!("Game transfer failed to create the destination: {e}");
@@ -182,19 +205,25 @@ fn run(
         .map(Duration::from_millis);
     let moved = Mover::new(size, cancel, &reporter)
         .throttle(throttle)
-        .move_game(&game_root, &target_root);
-    if let Err(message) = moved {
-        // a failed or cancelled move leaves nothing at the destination
-        let _ = std::fs::remove_dir_all(&target_root);
-        return Err(if message == "cancelled" {
+        .move_game(game_root, &target_root);
+    // a failed or cancelled move leaves nothing at the destination
+    let removed = moved.map_err(|message| {
+        if message == "cancelled" {
             Failure::Cancelled
         } else {
             log::error!("Game transfer failed: {message}");
             Failure::Other(message)
+        }
+    })?;
+    if !removed {
+        let old = game_root.display().to_string();
+        ui_thread::invoke(move |cx| {
+            let text = app::tr_with("storage.old_files_left", &[("folder", old.into())]);
+            crate::components::toast::warning(text, cx);
         });
     }
     let relative = Path::new(&executable)
-        .strip_prefix(&game_root)
+        .strip_prefix(game_root)
         .map(Path::to_path_buf)
         .unwrap_or_else(|_| PathBuf::from(Path::new(&executable).file_name().unwrap_or_default()));
     let new_exe = target_root.join(relative).to_string_lossy().into_owned();

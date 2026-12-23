@@ -6,6 +6,7 @@
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, Window, div, px};
 use hydra_bp_data::toast::ToastOptions;
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::config::ONLINE_SERVICES;
 use serde_json::Value;
 
 use super::section::{
@@ -59,40 +60,57 @@ fn library_section(flag: &dyn Fn(&str, bool) -> bool) -> AnyElement {
         key,
         after: None,
     };
-    let items = vec![
+    let mut items = vec![
         check(
             DOWNLOAD_NOTIFICATIONS,
             "Enable download notifications",
             "downloadNotificationsEnabled",
             false,
         ),
-        check(
-            REPACK_NOTIFICATIONS,
-            "Enable download option notifications",
-            "repackUpdatesNotificationsEnabled",
-            false,
-        ),
-        check(
-            FRIEND_REQUEST_NOTIFICATIONS,
-            "Enable friend request notifications",
-            "friendRequestNotificationsEnabled",
-            false,
-        ),
-        check(
-            FRIEND_START_GAME_NOTIFICATIONS,
-            "Enable friend start game notifications",
-            "friendStartGameNotificationsEnabled",
-            true,
-        ),
     ];
+    // the rest comes from Hydra's servers
+    if ONLINE_SERVICES {
+        items.extend([
+            check(
+                REPACK_NOTIFICATIONS,
+                "Enable download option notifications",
+                "repackUpdatesNotificationsEnabled",
+                false,
+            ),
+            check(
+                FRIEND_REQUEST_NOTIFICATIONS,
+                "Enable friend request notifications",
+                "friendRequestNotificationsEnabled",
+                false,
+            ),
+            check(
+                FRIEND_START_GAME_NOTIFICATIONS,
+                "Enable friend start game notifications",
+                "friendStartGameNotificationsEnabled",
+                true,
+            ),
+        ]);
+    }
     settings_section(
-        "Library",
-        text("Choose which library activity notifications Hydra should show."),
+        if ONLINE_SERVICES {
+            "Library"
+        } else {
+            "Downloads"
+        },
+        text(concat!(
+            "Choose which library activity notifications ",
+            hydra_brand::name!(),
+            " should show."
+        )),
         Some(checkbox_list(
             LIBRARY_REGION_ID,
             items,
             header_return(),
-            item(ACHIEVEMENT_NOTIFICATIONS),
+            if ONLINE_SERVICES {
+                item(ACHIEVEMENT_NOTIFICATIONS)
+            } else {
+                FocusOverrideTarget::Block
+            },
         )),
     )
 }
@@ -172,7 +190,7 @@ fn achievements_section(
                 .with(FocusDirection::Right, item(TEST_BUTTON_ID)),
         )
         .render(window);
-        let test = Button::new(TEST_BUTTON_ID, "Test Notification")
+        let test = Button::new(TEST_BUTTON_ID, exact("Test Notification"))
             .variant(Variant::Secondary)
             .size(Size::Medium)
             .full_width()
@@ -239,6 +257,9 @@ pub fn render(width: f32, window: &mut Window) -> AnyElement {
         .gap(px(theme::spacing(8.)))
         .w_full()
         .child(library_section(&flag))
-        .child(achievements_section(&flag, &position, width, window))
+        // an unlock needs the server's list of the game's achievements
+        .children(
+            ONLINE_SERVICES.then(|| achievements_section(&flag, &position, width, window)),
+        )
         .into_any_element()
 }

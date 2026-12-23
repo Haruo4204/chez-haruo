@@ -205,8 +205,9 @@ fn card(
             ),
         )
     } else {
+        // the card's chip already says "Setup needed"
         (
-            t("setup_required"),
+            SharedString::default(),
             tw(
                 "setup_required_hint",
                 &[("system", title.to_string().into())],
@@ -574,25 +575,27 @@ impl SettingsPage {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            svg()
-                                .path(icon("alert-14"))
-                                .size(px(14.))
-                                .text_color(hex(theme::BODY)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(theme::HINT_SIZE))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(hex(theme::BODY))
-                                .child(card.hint.0),
-                        ),
-                )
+                .when(!card.hint.0.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                svg()
+                                    .path(icon("alert-14"))
+                                    .size(px(14.))
+                                    .text_color(hex(theme::BODY)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(theme::HINT_SIZE))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(hex(theme::BODY))
+                                    .child(card.hint.0),
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .text_size(px(theme::SMALL_SIZE))

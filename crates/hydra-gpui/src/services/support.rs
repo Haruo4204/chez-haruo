@@ -156,7 +156,8 @@ pub fn friend() -> UserFriend {
 /// "Need help?" shows: signed in with a subscription, or with a support
 /// conversation already going.
 pub fn available() -> bool {
-    app::api().is_logged_in()
+    !hydra_core::support::base_url().is_empty()
+        && app::api().is_logged_in()
         && (super::library_sync::has_active_subscription() || has_conversation())
 }
 

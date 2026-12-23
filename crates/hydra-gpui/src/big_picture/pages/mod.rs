@@ -27,7 +27,7 @@ use super::theme;
 pub struct Pages {
     #[allow(dead_code)]
     root: WeakEntity<BigPicture>,
-    library: library::LibraryPage,
+    pub(in crate::big_picture) library: library::LibraryPage,
     downloads: downloads::DownloadsPage,
     pub(in crate::big_picture) game: game::GamePage,
     pub(in crate::big_picture) lab: component_lab::ComponentLab,

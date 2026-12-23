@@ -94,10 +94,10 @@ pub fn render(state: &mut HeroState, props: HeroProps, window: &mut Window) -> A
     );
     let game = props.game;
     let assets = resolve_preferred_game_assets(game.map(|g| &*g.0), None);
-    let (layers, dominant) = background_layers(state, &assets.hero_src, device_w, device_h, window);
+    let (layers, _) = background_layers(state, &assets.hero_src, device_w, device_h, window);
     let overlay = overlay_gradient(device_h);
 
-    let content = content(&props, &assets.logo_src, dominant, window);
+    let content = content(&props, &assets.logo_src, window);
     div()
         .id("library-hero")
         .relative()
@@ -447,13 +447,16 @@ fn piecewise(stops: &[(f32, f32)], t: f32) -> f32 {
     stops[stops.len() - 1].1
 }
 
+/// The outer corners a stat box rounds.
+#[derive(Clone, Copy)]
+enum Corners {
+    Left,
+    Right,
+    All,
+}
+
 /// The hero's content.
-fn content(
-    props: &HeroProps,
-    logo_src: &str,
-    dominant: Option<Rgba>,
-    window: &mut Window,
-) -> AnyElement {
+fn content(props: &HeroProps, logo_src: &str, window: &mut Window) -> AnyElement {
     let game = props.game;
     let scale = window.scale_factor();
     let logo = (!logo_src.is_empty()).then(|| {
@@ -535,22 +538,17 @@ fn content(
     let actions = Group::horizontal(ids::HERO_ACTIONS_REGION_ID)
         .navigation_overrides(FocusOverrides::new().with(FocusDirection::Down, down.clone()))
         .scope(|| {
-            let mut launch = Button::new(
-                ids::HERO_LAUNCH_BUTTON_ID,
-                exact(if playable {
-                    "Launch Game"
-                } else {
-                    "Download Game"
-                }),
-            )
-            .icon(
-                if playable {
-                    "play-fill"
-                } else {
-                    "download-simple"
-                },
-                24.,
-            )
+            let launch = match game.and_then(crate::big_picture::local_games::action) {
+                // it can't be launched yet
+                Some(action) => action.button(ids::HERO_LAUNCH_BUTTON_ID),
+                None if playable => {
+                    Button::new(ids::HERO_LAUNCH_BUTTON_ID, exact("Launch Game"))
+                        .icon("play-fill", 24.)
+                }
+                None => Button::new(ids::HERO_LAUNCH_BUTTON_ID, exact("Download Game"))
+                    .icon("download-simple", 24.),
+            }
+            .accent()
             .disabled(game.is_none())
             .on_click(props.on_primary.clone())
             .navigation_overrides(
@@ -562,7 +560,6 @@ fn content(
                     )
                     .with(FocusDirection::Down, down.clone()),
             );
-            launch.color = dominant;
             let options = Button::new(
                 ids::HERO_OPEN_SETTINGS_BUTTON_ID,
                 crate::app::tr("game_details.options"),
@@ -624,7 +621,7 @@ fn content(
     };
     let playtime =
         hydra_bp_data::library_page::hero_playtime_label(game.map(|g| g.displayed_play_time()));
-    let stat = |icon_name: &'static str, value: String, label: &'static str, left: bool| {
+    let stat = |icon_name: &'static str, value: String, label: &'static str, corners: Corners| {
         let r = px(theme::spacing(2.));
         div()
             .flex()
@@ -643,12 +640,10 @@ fn content(
                     .text_size(px(28.))
                     .font_weight(FontWeight::BOLD)
                     .line_height(px(28.))
-                    .map(|d| {
-                        if left {
-                            d.rounded_tl(r)
-                        } else {
-                            d.rounded_tr(r)
-                        }
+                    .map(|d| match corners {
+                        Corners::Left => d.rounded_tl(r),
+                        Corners::Right => d.rounded_tr(r),
+                        Corners::All => d.rounded_t(r),
                     })
                     .child(icon(icon_name, 28., theme::text()))
                     .child(value),
@@ -665,24 +660,35 @@ fn content(
                     .text_color(theme::text_secondary())
                     .text_size(px(16.))
                     .line_height(px(16.))
-                    .map(|d| {
-                        if left {
-                            d.rounded_bl(r)
-                        } else {
-                            d.rounded_br(r)
-                        }
+                    .map(|d| match corners {
+                        Corners::Left => d.rounded_bl(r),
+                        Corners::Right => d.rounded_br(r),
+                        Corners::All => d.rounded_b(r),
                     })
                     .child(exact(label)),
             )
     };
+    // no achievements without Hydra's servers
+    let show_achievements = hydra_core::config::ONLINE_SERVICES || total > 0.;
     let stats = div()
         .grid()
-        .grid_cols(2)
+        .grid_cols(if show_achievements { 2 } else { 1 })
         .gap(px(theme::spacing(1.)))
-        .w(px(336.))
+        .w(px(if show_achievements { 336. } else { 168. }))
         .flex_none()
-        .child(stat("trophy", achievements, "Achievements", true))
-        .child(stat("clock", playtime, "Hours Played", false));
+        .when(show_achievements, |d| {
+            d.child(stat("trophy", achievements, "Achievements", Corners::Left))
+        })
+        .child(stat(
+            "clock",
+            playtime,
+            "Hours Played",
+            if show_achievements {
+                Corners::Right
+            } else {
+                Corners::All
+            },
+        ));
 
     // the content is its own layer (it overlaps the animated hero
     // picture), so all its text is drawn grayscale, the opaque buttons'

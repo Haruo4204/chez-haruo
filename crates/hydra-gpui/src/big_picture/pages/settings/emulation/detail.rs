@@ -1345,7 +1345,8 @@ pub fn render(state: &EmulationState, system: &str, width: f32, window: &mut Win
             });
 
             // the cloud saves section (PS1 / PS2, PSP, Dolphin)
-            let cloud_section = (memory_cards || system == "psp" || system == "dolphin")
+            let cloud_section = (hydra_core::config::ONLINE_SERVICES
+                && (memory_cards || system == "psp" || system == "dolphin"))
                 .then(|| {
                     super::cloud_saves::render_section(state, system, width, RESCAN_ID, window)
                 })
@@ -1414,7 +1415,13 @@ fn install_all_cores(cx: &mut App) {
             if failed == 0 {
                 toast_success("All cores installed", cx);
             } else {
-                toast_error(&format!("Failed to install {failed} core(s)"), cx);
+                toast_error(
+                    &crate::app::tr_with(
+                        "big_picture.cores_install_failed",
+                        &[("total", failed.to_string().into())],
+                    ),
+                    cx,
+                );
             }
         },
     );

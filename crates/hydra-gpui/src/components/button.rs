@@ -108,7 +108,7 @@ impl Button {
     fn native_foreground(theme: ButtonTheme, disabled: bool) -> gpui::Rgba {
         match theme {
             ButtonTheme::Primary if disabled => rgba8(16, 16, 16, 0.3),
-            ButtonTheme::Primary => hex(0x000000),
+            ButtonTheme::Primary | ButtonTheme::Danger => crate::palette::on_accent(),
             _ => hex(theme::MUTED),
         }
     }
@@ -279,15 +279,17 @@ impl Button {
                 }
             });
         let themed = match theme {
-            ButtonTheme::Primary => {
-                base.border_color(white(0.0))
-                    .bg(hex(theme::MUTED))
-                    .when(!disabled, |d| {
-                        d.hover(move |s| {
-                            apply::hover(s.bg(hex(0xdadbe1)), own_slot.unwrap_or_default())
-                        })
+            ButtonTheme::Primary => base
+                .border_color(white(0.0))
+                .bg(crate::palette::accent())
+                .when(!disabled, |d| {
+                    d.hover(move |s| {
+                        apply::hover(
+                            s.bg(crate::palette::accent_hover()),
+                            own_slot.unwrap_or_default(),
+                        )
                     })
-            }
+                }),
             ButtonTheme::Outline => base
                 .border_color(theme::border())
                 .bg(white(0.0))

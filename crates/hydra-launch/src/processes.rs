@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+#[cfg(not(windows))]
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::linux_match::LinuxProcess;
@@ -42,6 +43,86 @@ impl ProcessInfo {
     }
 }
 
+/// The process snapshot, then each process's path through a handle that can
+/// only query basic information (PROCESS_QUERY_LIMITED_INFORMATION). sysinfo
+/// isn't used here: it asks every process, games included, for read access
+/// to its memory, which anti-cheats watch for.
+#[cfg(windows)]
+pub fn list() -> Vec<ProcessInfo> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut processes = Vec::new();
+    // SAFETY: plain Win32 calls; the snapshot handle is ours and closed.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            log::warn!(
+                "Process snapshot unavailable: {}",
+                std::io::Error::last_os_error()
+            );
+            return processes;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            let length = entry
+                .szExeFile
+                .iter()
+                .position(|unit| *unit == 0)
+                .unwrap_or(entry.szExeFile.len());
+            processes.push(ProcessInfo {
+                pid: entry.th32ProcessID,
+                parent_pid: (entry.th32ParentProcessID != 0).then_some(entry.th32ParentProcessID),
+                name: String::from_utf16_lossy(&entry.szExeFile[..length]),
+                exe: image_path(entry.th32ProcessID),
+                ..ProcessInfo::default()
+            });
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    processes.sort_by(|a, b| a.pid.cmp(&b.pid).then_with(|| a.name.cmp(&b.name)));
+    processes
+}
+
+/// The process's executable, None when it can't be opened (system processes).
+#[cfg(windows)]
+fn image_path(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    /// The longest path Windows takes.
+    const MAX_PATH_UNITS: usize = 32_768;
+    if pid == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u16; MAX_PATH_UNITS];
+    let mut length = buffer.len() as u32;
+    // SAFETY: `length` is the buffer's size; the handle is ours and closed.
+    let found = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let found = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            buffer.as_mut_ptr(),
+            &mut length,
+        );
+        CloseHandle(handle);
+        found != 0
+    };
+    (found && length > 0).then(|| String::from_utf16_lossy(&buffer[..length as usize]))
+}
+
+#[cfg(not(windows))]
 pub fn list() -> Vec<ProcessInfo> {
     let mut system = match System::new() {
         Ok(system) => system,
@@ -50,13 +131,11 @@ pub fn list() -> Vec<ProcessInfo> {
             return Vec::new();
         }
     };
-    // Windows matches on the exe; elsewhere the watcher also needs the cwd.
-    let mut kind = ProcessRefreshKind::nothing()
+    // The watcher matches on the exe and the cwd.
+    let kind = ProcessRefreshKind::nothing()
         .with_exe(UpdateKind::OnlyIfNotSet)
+        .with_cwd(UpdateKind::Always)
         .without_tasks();
-    if !cfg!(windows) {
-        kind = kind.with_cwd(UpdateKind::Always);
-    }
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
     let mut processes: Vec<ProcessInfo> = system
         .processes()

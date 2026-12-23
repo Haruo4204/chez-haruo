@@ -250,7 +250,7 @@ impl HydraApi {
     }
 
     pub fn user_agent() -> String {
-        format!("Hydra Launcher v{}", config::app_version())
+        format!("{} v{}", hydra_brand::NAME, config::app_version())
     }
 
     /// Reads the stored `auth` session again (after sign-in wrote it).
@@ -289,11 +289,18 @@ impl HydraApi {
         self.auth_generation() == generation
     }
 
+    /// Whether there is a server to ask (`config::ONLINE_SERVICES`).
+    pub fn is_online(&self) -> bool {
+        !self.base.is_empty()
+    }
+
     pub fn is_logged_in(&self) -> bool {
-        self.auth
-            .lock()
-            .map(|a| !a.auth_token.is_empty())
-            .unwrap_or(false)
+        self.is_online()
+            && self
+                .auth
+                .lock()
+                .map(|a| !a.auth_token.is_empty())
+                .unwrap_or(false)
     }
 
     /// The auth window's redirect signed in: store the session.
@@ -405,10 +412,19 @@ impl HydraApi {
         }
     }
 
+    /// Fails before anything is sent or logged when there is no server.
+    fn require_online(&self) -> Result<(), ApiError> {
+        if self.is_online() {
+            Ok(())
+        } else {
+            Err(ApiError::Network("online services are off".into()))
+        }
+    }
+
     /// Logged in, and a fresh token.
     fn validate(&self, options: Options) -> Result<(), ApiError> {
         if !options.needs_auth {
-            return Ok(());
+            return self.require_online();
         }
         if !self.is_logged_in() {
             return Err(ApiError::NotLoggedIn);
@@ -662,6 +678,7 @@ impl HydraApi {
         path: &str,
         if_none_match: Option<&str>,
     ) -> Result<Option<(Vec<u8>, Option<String>)>, ApiError> {
+        self.require_online()?;
         let options = Options {
             needs_auth: false,
             timeout: Some(LARGE_DOCUMENT_TIMEOUT),

@@ -306,7 +306,11 @@ impl BigPicture {
         let menu_modal = Modal {
             layer_id: LAYER_ID.into(),
             title: exact("Power"),
-            description: Some(exact("Choose what to do with Hydra or your system.")),
+            description: Some(exact(concat!(
+                "Choose what to do with ",
+                hydra_brand::name!(),
+                " or your system."
+            ))),
             initial_focus_id: Some(EXIT_ID.into()),
             on_close: handler(BigPicture::power_close),
             close_on_backdrop: false,

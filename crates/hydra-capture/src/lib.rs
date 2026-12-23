@@ -31,7 +31,6 @@ pub mod screenshot_input;
 
 pub mod foreground;
 pub mod frame;
-pub mod processes;
 #[cfg(target_os = "linux")]
 pub mod wayland;
 pub mod window_capture;

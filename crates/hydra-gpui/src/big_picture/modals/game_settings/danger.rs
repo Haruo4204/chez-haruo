@@ -14,6 +14,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
 use hydra_bp_data::toast::ToastOptions;
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library::LibraryGame;
 use hydra_core::screenshots::my_game::{self as shots_logic, Deletion};
 use serde_json::Value;
@@ -271,7 +272,7 @@ impl DangerState {
                     )
                     .into_any_element(),
                 );
-                if !custom {
+                if ONLINE_SERVICES && !custom {
                     flow.advance(16.);
                     let achievements = game.number("achievementCount").unwrap_or(0.) > 0.;
                     let reset = button(
@@ -300,6 +301,8 @@ impl DangerState {
                         )
                         .into_any_element(),
                     );
+                }
+                if !custom {
                     flow.advance(16.);
                     let (section_title, description) = match &target {
                         Some(Target::Steam(_, steam_title)) => (

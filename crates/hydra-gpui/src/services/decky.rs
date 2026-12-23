@@ -97,7 +97,12 @@ fn run_privileged(command: &str) -> Result<(), String> {
     use std::process::Command;
     let output = if Path::new("/usr/bin/kdesudo").exists() {
         hydra_core::process::command("/usr/bin/kdesudo")
-            .args(["-d", "--comment", "Hydra wants to make changes.", "--"])
+            .args([
+                "-d",
+                "--comment",
+                concat!(hydra_brand::name!(), " wants to make changes."),
+                "--",
+            ])
             .args(["/bin/bash", "-c", command])
             .output()
     } else if Path::new("/usr/bin/pkexec").exists() {

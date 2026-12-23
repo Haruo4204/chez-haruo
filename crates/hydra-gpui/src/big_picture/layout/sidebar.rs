@@ -17,6 +17,7 @@ use gpui::{
 };
 use hydra_bp_nav::item_actions::{FocusItemActions, FocusItemPrimaryAction};
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library::{LibraryGame, compare_titles, parse_iso_millis};
 
 use crate::big_picture::app::BigPicture;
@@ -139,7 +140,7 @@ fn routes() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
         ),
         (
             ids::sidebar_item_ids::DOWNLOADS,
-            "Download",
+            "Downloads",
             "/downloads",
             "download-simple",
         ),
@@ -150,6 +151,12 @@ fn routes() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             "gear",
         ),
     ];
+    // both show the store's games
+    if !ONLINE_SERVICES {
+        routes.retain(|route| {
+            route.0 != ids::sidebar_item_ids::HOME && route.0 != ids::sidebar_item_ids::CATALOGUE
+        });
+    }
     if super::IS_DEV {
         routes.push((
             ids::sidebar_item_ids::COMPONENT_LAB,
@@ -159,6 +166,31 @@ fn routes() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
         ));
     }
     routes
+}
+
+/// The first route's focus id: Home, or the library without Hydra's servers.
+pub fn first_item_id() -> &'static str {
+    if ONLINE_SERVICES {
+        ids::sidebar_item_ids::HOME
+    } else {
+        ids::sidebar_item_ids::LIBRARY
+    }
+}
+
+/// The sidebar item of a path: always one the sidebar shows (`None` on a
+/// game page).
+pub fn route_item_id(pathname: &str) -> Option<&'static str> {
+    let id = ids::get_big_picture_sidebar_item_id_from_pathname(pathname, super::IS_DEV)?;
+    let hidden = [
+        ids::sidebar_item_ids::HOME,
+        ids::sidebar_item_ids::CATALOGUE,
+        ids::BIG_PICTURE_SIDEBAR_PROFILE_ID,
+    ];
+    Some(if !ONLINE_SERVICES && hidden.contains(&id) {
+        first_item_id()
+    } else {
+        id
+    })
 }
 
 fn date_ms(game: &LibraryGame, key: &str) -> Option<i64> {
@@ -278,11 +310,17 @@ fn game_status(game: &LibraryGame, cx: &gpui::App) -> Option<SharedString> {
     if truthy("extracting") || status == "extracting" {
         let progress =
             live_extraction.or_else(|| field("extractionProgress").and_then(|v| v.as_f64()));
-        return Some(format!("Extracting - {}", format_progress(progress)).into());
+        return Some(crate::app::tr_with(
+            "big_picture.status_extracting",
+            &[("progress", format_progress(progress).into())],
+        ));
     }
     if status == "active" {
         let progress = live_packet.or_else(|| field("progress").and_then(|v| v.as_f64()));
-        return Some(format!("Downloading - {}", format_progress(progress)).into());
+        return Some(crate::app::tr_with(
+            "big_picture.status_downloading",
+            &[("progress", format_progress(progress).into())],
+        ));
     }
     if status == "seeding" {
         return Some(exact("Seeding"));
@@ -311,6 +349,16 @@ fn sidebar_launch_or_download(
     game: &LibraryGame,
     cx: &mut Context<BigPicture>,
 ) {
+    if let Some(action) = crate::big_picture::local_games::action(game) {
+        if action.opens_settings() {
+            let modal = &mut root.sidebar.settings_modal;
+            modal.open(game, cx);
+            modal.set_unmount_on_close(true);
+        } else {
+            action.run(game, cx);
+        }
+        return;
+    }
     if !hydra_bp_data::library_page::is_playable(game) {
         // the download modal
         let modal = &mut root.sidebar.download_modal;
@@ -456,9 +504,14 @@ pub(in crate::big_picture) fn removed_toast(
         .or_else(|| game.str("iconUrl"))
         .map(str::to_string);
     (
-        format!("{title} was removed from your library"),
+        crate::app::tr_with(
+            "big_picture.removed_from_library",
+            &[("game", title.into())],
+        )
+        .to_string(),
         hydra_bp_data::toast::ToastOptions {
-            message: Some(exact("You can add it back anytime from the catalogue.").to_string()),
+            message: ONLINE_SERVICES
+                .then(|| exact("You can add it back anytime from the catalogue.").to_string()),
             image_url: image,
             ..Default::default()
         },
@@ -902,9 +955,15 @@ impl BigPicture {
                 exact("Remove from library?")
             },
             description: if action.remove_files {
-                format!("Remove downloaded files for {title}?").into()
+                crate::app::tr_with(
+                    "big_picture.remove_files_confirmation",
+                    &[("game", title.into())],
+                )
             } else {
-                format!("Remove {title} from library?").into()
+                crate::app::tr_with(
+                    "big_picture.remove_from_library_confirmation",
+                    &[("game", title.into())],
+                )
             },
             confirm_label: exact("Remove"),
             cancel_label: exact("Cancel"),
@@ -1062,8 +1121,7 @@ impl BigPicture {
             window.request_animation_frame();
         }
         let pathname = self.pathname().to_string();
-        let active_item =
-            ids::get_big_picture_sidebar_item_id_from_pathname(&pathname, super::IS_DEV);
+        let active_item = route_item_id(&pathname);
         let content_entry =
             ids::get_big_picture_content_sidebar_return_target_from_pathname(&pathname);
         let item_overrides = FocusOverrides::new()
@@ -1071,118 +1129,121 @@ impl BigPicture {
             .with(FocusDirection::Right, content_entry.clone());
 
         let sidebar = Group::vertical(ids::BIG_PICTURE_SIDEBAR_REGION_ID).scope(|| {
-            // ---- the profile
-            let session = crate::app::session(cx).read(cx);
-            let signed_in = !session.user_id.is_empty();
-            let name: SharedString = if signed_in {
-                session.display_name.clone()
-            } else {
-                exact("Sign in")
-            };
-            let friend_code: SharedString = if signed_in {
-                session.user_id.clone()
-            } else {
-                exact("Not signed in")
-            };
-            // the dropdown's unread count
-            let notification_count = self.sidebar.notifications.unread_count();
-            let avatar_url = session
-                .details
-                .as_ref()
-                .and_then(|d| d.get("profileImageUrl"))
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            let avatar_px = (48. * window.scale_factor()).ceil() as u32;
-            let avatar = avatar_url.as_ref().and_then(|url| {
-                self.sidebar.avatar.set_wanted(HashSet::from([url.clone()]));
-                self.sidebar.avatar.request(
-                    url,
-                    Recipe::ChromiumSquare { px: avatar_px },
-                    avatar_px,
-                );
-                self.sidebar.avatar.get(url).map(|art| art.image.clone())
-            });
-            let profile_click = {
-                let this = this.clone();
-                Handler::new(move |_, cx| {
-                    let _ = this.update(cx, |root, cx| root.sidebar_profile_pressed(cx));
-                })
-            };
-            let notifications_click = {
-                let this = this.clone();
-                Handler::new(move |_, cx| {
-                    let _ = this.update(cx, |root, cx| {
-                        let open = root.sidebar.notifications.open;
-                        root.notifications_set_open(!open, cx);
-                    });
-                })
-            };
-            let copy = {
-                let this = this.clone();
-                let code = friend_code.to_string();
-                Handler::new(move |_, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
-                    let _ = this.update(cx, |root, cx| {
-                        root.sidebar.copied = true;
-                        cx.notify();
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = this.update(cx, |root, cx| {
-                                root.sidebar.copied = false;
-                                cx.notify();
-                            });
-                        })
-                        .detach();
-                    });
-                })
-            };
-            let mut profile_overrides = FocusOverrides::new()
-                .with(FocusDirection::Up, FocusOverrideTarget::Block)
-                .with(
-                    FocusDirection::Down,
-                    get_item_focus_target(ids::sidebar_item_ids::HOME),
-                );
-            if expanded {
-                profile_overrides.set(
-                    FocusDirection::Right,
-                    Some(get_item_focus_target(
-                        ids::BIG_PICTURE_SIDEBAR_NOTIFICATIONS_ID,
-                    )),
-                );
-            }
-            let profile = UserProfile {
-                image: avatar,
-                has_image: avatar_url.is_some(),
-                name,
-                friend_code,
-                profile_focus_id: ids::BIG_PICTURE_SIDEBAR_PROFILE_ID,
-                notifications_focus_id: ids::BIG_PICTURE_SIDEBAR_NOTIFICATIONS_ID,
-                notifications_focusable: expanded,
-                profile_overrides,
-                notifications_overrides: FocusOverrides::new()
+            // ---- the profile, with the bell
+            let profile = ONLINE_SERVICES.then(|| {
+                let session = crate::app::session(cx).read(cx);
+                let signed_in = !session.user_id.is_empty();
+                let name: SharedString = if signed_in {
+                    session.display_name.clone()
+                } else {
+                    exact("Sign in")
+                };
+                let friend_code: SharedString = if signed_in {
+                    session.user_id.clone()
+                } else {
+                    exact("Not signed in")
+                };
+                // the dropdown's unread count
+                let notification_count = self.sidebar.notifications.unread_count();
+                let avatar_url = session
+                    .details
+                    .as_ref()
+                    .and_then(|d| d.get("profileImageUrl"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                let avatar_px = (48. * window.scale_factor()).ceil() as u32;
+                let avatar = avatar_url.as_ref().and_then(|url| {
+                    self.sidebar.avatar.set_wanted(HashSet::from([url.clone()]));
+                    self.sidebar.avatar.request(
+                        url,
+                        Recipe::ChromiumSquare { px: avatar_px },
+                        avatar_px,
+                    );
+                    self.sidebar.avatar.get(url).map(|art| art.image.clone())
+                });
+                let profile_click = {
+                    let this = this.clone();
+                    Handler::new(move |_, cx| {
+                        let _ = this.update(cx, |root, cx| root.sidebar_profile_pressed(cx));
+                    })
+                };
+                let notifications_click = {
+                    let this = this.clone();
+                    Handler::new(move |_, cx| {
+                        let _ = this.update(cx, |root, cx| {
+                            let open = root.sidebar.notifications.open;
+                            root.notifications_set_open(!open, cx);
+                        });
+                    })
+                };
+                let copy = {
+                    let this = this.clone();
+                    let code = friend_code.to_string();
+                    Handler::new(move |_, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
+                        let _ = this.update(cx, |root, cx| {
+                            root.sidebar.copied = true;
+                            cx.notify();
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(2000))
+                                    .await;
+                                let _ = this.update(cx, |root, cx| {
+                                    root.sidebar.copied = false;
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        });
+                    })
+                };
+                let mut profile_overrides = FocusOverrides::new()
                     .with(FocusDirection::Up, FocusOverrideTarget::Block)
                     .with(
-                        FocusDirection::Left,
-                        get_item_focus_target(ids::BIG_PICTURE_SIDEBAR_PROFILE_ID),
-                    )
-                    .with(FocusDirection::Right, content_entry.clone())
-                    .with(
                         FocusDirection::Down,
-                        get_item_focus_target(ids::sidebar_item_ids::HOME),
-                    ),
-                notification_count,
-                on_profile_click: profile_click,
-                on_notifications_click: notifications_click,
-                on_copy: copy,
-                copied: self.sidebar.copied,
-                collapsed,
-            }
-            .render();
-            // the notifications dropdown: a portal
-            let dropdown = self.render_notifications_dropdown(window, cx);
-            self.portals.extend(dropdown);
+                        get_item_focus_target(first_item_id()),
+                    );
+                if expanded {
+                    profile_overrides.set(
+                        FocusDirection::Right,
+                        Some(get_item_focus_target(
+                            ids::BIG_PICTURE_SIDEBAR_NOTIFICATIONS_ID,
+                        )),
+                    );
+                }
+                let profile = UserProfile {
+                    image: avatar,
+                    has_image: avatar_url.is_some(),
+                    name,
+                    friend_code,
+                    profile_focus_id: ids::BIG_PICTURE_SIDEBAR_PROFILE_ID,
+                    notifications_focus_id: ids::BIG_PICTURE_SIDEBAR_NOTIFICATIONS_ID,
+                    notifications_focusable: expanded,
+                    profile_overrides,
+                    notifications_overrides: FocusOverrides::new()
+                        .with(FocusDirection::Up, FocusOverrideTarget::Block)
+                        .with(
+                            FocusDirection::Left,
+                            get_item_focus_target(ids::BIG_PICTURE_SIDEBAR_PROFILE_ID),
+                        )
+                        .with(FocusDirection::Right, content_entry.clone())
+                        .with(
+                            FocusDirection::Down,
+                            get_item_focus_target(first_item_id()),
+                        ),
+                    notification_count,
+                    on_profile_click: profile_click,
+                    on_notifications_click: notifications_click,
+                    on_copy: copy,
+                    copied: self.sidebar.copied,
+                    collapsed,
+                }
+                .render();
+                // the notifications dropdown: a portal
+                let dropdown = self.render_notifications_dropdown(window, cx);
+                self.portals.extend(dropdown);
+                profile
+            });
 
             // ---- the routes
             let routes = routes();
@@ -1192,7 +1253,10 @@ impl BigPicture {
                 .map(|(index, &(item_id, label, path, glyph))| {
                     let up = match index.checked_sub(1).and_then(|i| routes.get(i)) {
                         Some(previous) => get_item_focus_target(previous.0),
-                        None => get_item_focus_target(ids::BIG_PICTURE_SIDEBAR_PROFILE_ID),
+                        None if ONLINE_SERVICES => {
+                            get_item_focus_target(ids::BIG_PICTURE_SIDEBAR_PROFILE_ID)
+                        }
+                        None => FocusOverrideTarget::Block,
                     };
                     let down = match routes.get(index + 1) {
                         Some(next) => get_item_focus_target(next.0),
@@ -1358,15 +1422,19 @@ impl BigPicture {
                     }
                 })
                 // the profile
-                .child(
-                    div()
-                        .compositing_layer()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .child(profile),
-                )
-                .child(divider::horizontal(32., theme::spacing(3.5)))
+                .map(|d| match profile {
+                    Some(profile) => d
+                        .child(
+                            div()
+                                .compositing_layer()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .child(profile),
+                        )
+                        .child(divider::horizontal(32., theme::spacing(3.5))),
+                    None => d.child(div().flex_none().h(px(theme::spacing(6.)))),
+                })
                 .child(router)
                 .child(divider::horizontal(32., theme::spacing(3.5)))
                 .child(library)

@@ -189,6 +189,10 @@ pub struct LibraryPage {
     download_modal: DownloadGameModal,
     /// The game settings modal.
     settings_modal: crate::big_picture::modals::game_settings::GameSettingsModal,
+    /// The header's search changed: the results scroll into view.
+    reveal_results: bool,
+    /// The header's search was submitted: the first result takes the focus.
+    focus_results: bool,
     /// The page's window origin (last frame).
     origin: Rc<std::cell::Cell<gpui::Point<Pixels>>>,
 }
@@ -234,7 +238,51 @@ impl LibraryPage {
                 settings_explorer_access,
                 "sidebar-modal-library-game-settings",
             ),
+            reveal_results: false,
+            focus_results: false,
             origin: Rc::new(std::cell::Cell::new(point(px(88.), px(0.)))),
+        }
+    }
+
+    /// The header's search: the page's own search text, its results shown.
+    pub(in crate::big_picture) fn set_search(&mut self, text: &str, cx: &mut gpui::App) {
+        if self.search.value(cx) == text {
+            return;
+        }
+        self.search.set_value(text, cx);
+        self.reveal_results = !text.is_empty();
+    }
+
+    pub(in crate::big_picture) fn search_text(&self, cx: &gpui::App) -> String {
+        self.search.value(cx)
+    }
+
+    /// The first result takes the focus once the content has settled.
+    pub(in crate::big_picture) fn focus_results(&mut self) {
+        self.focus_results = true;
+    }
+
+    /// Scrolls to the filters after a search from the header, and gives the
+    /// first result the focus once it was submitted.
+    fn follow_search(&mut self, first_item: Option<&str>, window: &mut Window) {
+        if self.reveal_results && nav::scroll::offsets(SCROLL_ID).is_some() {
+            self.reveal_results = false;
+            nav::scroll::animate(
+                SCROLL_ID,
+                hydra_bp_nav::auto_scroll::ScrollOffsets {
+                    left: 0.,
+                    top: (hero::HERO_HEIGHT - theme::HEADER_HEIGHT).into(),
+                },
+                window,
+            );
+        }
+        // the old results fade out first
+        if self.focus_results && !matches!(self.phase, Phase::Exit(_)) {
+            self.focus_results = false;
+            nav::request_focus_when_available(
+                first_item.unwrap_or(ids::FILTERS_SEARCH_INPUT_ID),
+                window,
+            );
         }
     }
 
@@ -291,7 +339,7 @@ impl LibraryPage {
     /// Fetches the game collections (signed in only; a failure keeps the tab
     /// row to the built-in tabs).
     fn request_collections(&mut self) {
-        if self.collections_requested {
+        if !hydra_core::config::ONLINE_SERVICES || self.collections_requested {
             return;
         }
         self.collections_requested = true;
@@ -543,6 +591,7 @@ impl LibraryPage {
                     ViewMode::Grid => ids::grid_item_id(row.game.id()),
                     ViewMode::List => ids::list_item_id(row.game.id()),
                 });
+                self.follow_search(first_item.as_deref(), window);
                 let this = self.this.clone();
                 let featured = self
                     .data
@@ -687,12 +736,16 @@ impl LibraryPage {
     fn render_empty(&self, searching: bool, window: &mut Window) -> AnyElement {
         crate::big_picture::components::empty_state::EmptyState::new(exact(if searching {
             "No results found"
+        } else if data::is_builtin_tab(&self.tab) {
+            "No games here yet"
         } else {
             "Empty collection"
         }))
         .icon("folder-open-bold")
         .description(exact(if searching {
             "Try adjusting your search terms or filters."
+        } else if data::is_builtin_tab(&self.tab) {
+            "No games match the current filters."
         } else {
             "Add games to this collection to see them here."
         }))
@@ -958,7 +1011,13 @@ pub(in crate::big_picture::pages) fn favorite_handler(game: &LibraryGame) -> Han
                     crate::big_picture::components::toast::show_error(
                         "Failed to update favorites",
                         hydra_bp_data::toast::ToastOptions {
-                            message: Some(format!("{title} couldn't be updated right now.")),
+                            message: Some(
+                                crate::app::tr_with(
+                                    "big_picture.item_not_updated",
+                                    &[("game", title.into())],
+                                )
+                                .to_string(),
+                            ),
                             ..Default::default()
                         },
                         cx,
@@ -977,6 +1036,20 @@ pub(in crate::big_picture::pages) fn launch_or_download(
 ) -> Handler {
     if hydra_bp_data::library_page::is_playable(game) {
         return launch_handler(game);
+    }
+    if let Some(action) = crate::big_picture::local_games::action(game) {
+        let game = game.clone();
+        return Handler::new(move |_, cx| {
+            if !action.opens_settings() {
+                action.run(&game, cx);
+            } else if let Some(root) = crate::big_picture::root() {
+                root.update(cx, |root, cx| {
+                    let modal = &mut root.pages.library.settings_modal;
+                    modal.open(&game, cx);
+                    modal.set_unmount_on_close(true);
+                });
+            }
+        });
     }
     let restore = restore_focus.map(str::to_string);
     let props = DownloadGame {

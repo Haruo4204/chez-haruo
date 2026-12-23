@@ -4,7 +4,7 @@
 use gpui::App;
 use serde_json::Value;
 
-pub const PROTOCOL: &str = "hydralauncher";
+pub const PROTOCOL: &str = hydra_brand::PROTOCOL;
 
 /// Hosts that work without bringing the window up (a running app).
 const RUNNING_BACKGROUND_HOSTS: [&str; 2] = ["run", "screenshot"];

@@ -63,7 +63,7 @@ pub fn user_agent(app_version: &str) -> String {
     } else {
         "Linux"
     };
-    format!("Hydra/{app_version} ({platform})")
+    format!("{}/{app_version} ({platform})", hydra_brand::ID)
 }
 
 /// The login2 answer: `{ Success, User, Token }`.

@@ -199,14 +199,14 @@ pub fn to_match_foreground(window: &ForegroundWindow) -> Foreground {
 
 /// The running processes.
 pub fn processes() -> Vec<Process> {
-    hydra_capture::processes::list()
+    hydra_launch::processes::list()
         .into_iter()
         .map(|p| Process {
             pid: p.pid,
             parent_pid: p.parent_pid,
             exe: p.exe,
             cwd: p.cwd,
-            environ: p.environ,
+            environ: (!p.environ.is_empty()).then_some(p.environ),
         })
         .collect()
 }

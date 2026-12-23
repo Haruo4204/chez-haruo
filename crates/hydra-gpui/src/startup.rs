@@ -21,7 +21,7 @@ pub fn fatal(message: &str) {
         "{message}\n\nLog: {}",
         logs.map(|p| p.display().to_string()).unwrap_or_default()
     );
-    let title = "Hydra";
+    let title = hydra_brand::NAME;
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};

@@ -500,6 +500,14 @@ impl LibraryPage {
             "hidden-loading"
         } else if has_games && hidden_selected && self.hidden_failed {
             "hidden-failed"
+        } else if no_results
+            && self.filters.category == Category::Classics
+            && !self
+                .groups
+                .iter()
+                .any(|group| group.game.shop() == "launchbox")
+        {
+            "no-classics"
         } else if no_results {
             "no-results"
         } else {
@@ -1066,7 +1074,12 @@ impl LibraryPage {
         shell::animating();
     }
 
-    fn toolbar(&mut self, now: Instant, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn toolbar(
+        &mut self,
+        now: Instant,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let tr = |k: &str| self.shared.tr(k);
         let category = self.filters.category;
         let option = |i: usize,
@@ -1087,7 +1100,7 @@ impl LibraryPage {
                 .rounded(px(6.))
                 .border_1()
                 .border_color(theme::mix(white(0.0), theme::border(), t))
-                .bg(white(0.04 * t))
+                .bg(theme::with_alpha(crate::palette::selected(), t))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -1099,22 +1112,15 @@ impl LibraryPage {
                         cx.notify();
                     }
                 }))
-                .child(if glyph == "classics" {
-                    // The classics icon carries its own gradient stroke.
-                    img(icon(glyph))
-                        .size(px(16.))
-                        .flex_none()
-                        .into_any_element()
-                } else {
+                .child(
                     svg()
                         .path(icon(glyph))
                         .size(px(14.))
                         .flex_none()
                         .text_color(fg)
                         .transitions(|t| t.text_color(millis(150).with_easing(ease)))
-                        .group_hover(group.clone(), move |s| s.text_color(fg_active))
-                        .into_any_element()
-                })
+                        .group_hover(group.clone(), move |s| s.text_color(fg_active)),
+                )
                 .child(
                     div()
                         .text_size(px(theme::HINT_SIZE))
@@ -1169,7 +1175,7 @@ impl LibraryPage {
             .child(option(
                 2,
                 "cat-classics",
-                "classics",
+                "gamepad-2",
                 tr("library.category_classics"),
                 Category::Classics,
                 t[2],
@@ -1335,7 +1341,7 @@ impl LibraryPage {
             .flex()
             .items_center()
             .justify_center()
-            .on_click(|_, _, cx| crate::library_modals::open_custom_game(cx))
+            .on_click(|_, _, cx| crate::library_modals::open_add(cx))
             .child(svg().path(icon("plus")).size(px(16.)).text_color(
                 crate::custom_theme::apply::icon_color(action_slot).unwrap_or(hex(theme::MUTED)),
             ));
@@ -1345,8 +1351,10 @@ impl LibraryPage {
             tr("sidebar.add_custom_game_tooltip"),
             crate::components::tooltip::Place::Bottom,
         );
-        let scan_fg = crate::custom_theme::apply::text_color(action_slot).unwrap_or(hex(0x000000));
-        let scanning = crate::library_modals::is_scanning(cx);
+        let scan_fg = crate::custom_theme::apply::text_color(action_slot)
+            .unwrap_or(crate::palette::on_accent());
+        let scanning =
+            crate::services::local_games::scanning() || crate::library_modals::is_scanning(cx);
         if scanning {
             self.needs_frame = true;
         }
@@ -1361,17 +1369,19 @@ impl LibraryPage {
             .h(px(40.))
             .px(px(17.))
             .rounded(px(8.))
-            .bg(hex(theme::MUTED))
+            .bg(crate::palette::accent())
             .map(|d| crate::custom_theme::apply::surface(d, action_slot, 8.))
             .transitions(move |t| {
                 crate::custom_theme::apply::eased(t.bg(millis(200).with_easing(ease)), action_slot)
             })
-            .hover(move |s| crate::custom_theme::apply::hover(s.bg(hex(0xdadbe1)), action_slot))
+            .hover(move |s| {
+                crate::custom_theme::apply::hover(s.bg(crate::palette::accent_hover()), action_slot)
+            })
             .cursor_pointer()
             .flex()
             .items_center()
             .gap(px(8.))
-            .on_click(|_, _, cx| crate::library_modals::open_scan(cx))
+            .on_click(|_, _, cx| crate::services::local_games::scan(true, cx))
             .child(
                 svg()
                     .path(icon("sync"))
@@ -1393,7 +1403,8 @@ impl LibraryPage {
         let actions: Vec<gpui::AnyElement> = if SCAN_SUPPORTED {
             vec![add.into_any_element(), scan.into_any_element()]
         } else {
-            let fg = crate::custom_theme::apply::text_color(action_slot).unwrap_or(hex(0x000000));
+            let fg = crate::custom_theme::apply::text_color(action_slot)
+                .unwrap_or(crate::palette::on_accent());
             vec![
                 div()
                     .id("add-game")
@@ -1416,7 +1427,7 @@ impl LibraryPage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .on_click(|_, _, cx| crate::library_modals::open_custom_game(cx))
+                    .on_click(|_, _, cx| crate::library_modals::open_add(cx))
                     .child(svg().path(icon("plus")).size(px(16.)).text_color(fg))
                     .child(
                         div()
@@ -1431,6 +1442,12 @@ impl LibraryPage {
         };
         // the category switch, Filters and Sort show with games or when signed in
         let show_controls = !self.groups.is_empty() || crate::app::session(cx).read(cx).signed_in;
+        let played: f64 = self
+            .shown
+            .iter()
+            .flat_map(|group| &group.members)
+            .map(|game| game.displayed_play_time())
+            .sum();
         // div.library__toolbar
         div()
             .w_full()
@@ -1449,15 +1466,41 @@ impl LibraryPage {
                 div()
                     .flex()
                     .items_center()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .gap(px(8.))
                     .when(show_controls, |d| {
                         d.child(category_filter).child(filters_trigger)
+                    })
+                    // the hours of the games shown
+                    .when(played > 0.0 && width > 900.0, |d| {
+                        d.child(
+                            div()
+                                .pl(px(8.))
+                                .text_size(px(theme::BODY_SIZE))
+                                .text_color(hex(theme::BODY))
+                                .whitespace_nowrap()
+                                .child(crate::app::tr_with(
+                                    "library.total_played",
+                                    &[(
+                                        "time",
+                                        crate::data::format_play_time(
+                                            &crate::app::i18n(),
+                                            played,
+                                            false,
+                                        )
+                                        .into(),
+                                    )],
+                                )),
+                        )
                     }),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .flex_none()
                     .gap(px(8.))
                     .when(show_controls, |d| d.child(sort_trigger))
                     .children(actions),
@@ -1822,7 +1865,7 @@ impl Render for LibraryPage {
         // ---- the toolbar (collapses on the first wheel down)
         let header_t = self.header.value(now);
         let opacity = self.header_opacity.value(now);
-        let toolbar = self.toolbar(now, cx);
+        let toolbar = self.toolbar(now, grid.inner_w, cx);
         let header = (opacity > 0.001).then(|| {
             // div.library__page-header
             let d = div()
@@ -1980,6 +2023,11 @@ impl Render for LibraryPage {
                     "library.no_games_title",
                     "library.no_games_description",
                 ),
+                "no-classics" => (
+                    "gamepad-2",
+                    "library.no_classics_title",
+                    "library.no_classics_description",
+                ),
                 "favorites" => (
                     "heart-24",
                     "library.empty_favorites_title",
@@ -2078,8 +2126,9 @@ impl Render for LibraryPage {
 
         let menu = self.display_menu(now, cx).map(|m| m.into_any_element());
         let filters_menu = self.filters_menu(now, window, cx);
-        self.classics_onboarding
-            .trigger(self.filters.category == Category::Classics);
+        self.classics_onboarding.trigger(
+            hydra_core::config::ONLINE_SERVICES && self.filters.category == Category::Classics,
+        );
         let classics_onboarding =
             self.classics_onboarding
                 .render("library-classics-onboarding", window, cx, |page| {
@@ -2713,10 +2762,14 @@ impl LibraryPage {
             cx,
         );
         let create_at = entries.len();
-        entries.push((
-            tr("sidebar.create_collection"),
-            menu_keys::MenuAction::CreateCollection,
-        ));
+        // a collection needs an account
+        let collections = hydra_core::config::ONLINE_SERVICES;
+        if collections {
+            entries.push((
+                tr("sidebar.create_collection"),
+                menu_keys::MenuAction::CreateCollection,
+            ));
+        }
         let create = item(
             create_at,
             "collection-create".into(),
@@ -2931,7 +2984,7 @@ impl LibraryPage {
         let body = body
             .child(label(tr("library.collections")))
             .child(collection_list)
-            .child(create)
+            .when(collections, |d| d.child(create))
             .when_some(sources, |d, rows| {
                 d.child(separator())
                     .child(label(tr("sidebar.libraries_label")))

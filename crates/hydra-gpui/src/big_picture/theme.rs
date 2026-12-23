@@ -103,11 +103,11 @@ pub const WINDOW_BACKGROUND: u32 = 0x0a0a0a;
 
 /// `--primary`
 pub fn primary() -> Rgba {
-    rgba8(255, 255, 255, 1.0)
+    gpui::rgb(crate::palette::active().text)
 }
 /// `--secondary`
 pub fn secondary() -> Rgba {
-    rgba8(20, 20, 20, 1.0)
+    gpui::rgb(crate::palette::active().raised)
 }
 /// `--tertiary`
 pub fn tertiary() -> Rgba {
@@ -115,7 +115,7 @@ pub fn tertiary() -> Rgba {
 }
 /// `--success`
 pub fn success() -> Rgba {
-    rgba8(138, 235, 19, 1.0)
+    gpui::rgb(crate::palette::active().online)
 }
 /// `--alert`
 pub fn alert() -> Rgba {
@@ -123,7 +123,7 @@ pub fn alert() -> Rgba {
 }
 /// `--error`
 pub fn error() -> Rgba {
-    rgba8(225, 29, 72, 1.0)
+    gpui::rgb(crate::palette::active().error)
 }
 /// `--sucess-secondary` (sic)
 pub fn success_secondary() -> Rgba {
@@ -151,23 +151,23 @@ pub fn error_background() -> Rgba {
 }
 /// `--background`
 pub fn background() -> Rgba {
-    rgba8(8, 8, 8, 1.0)
+    gpui::rgb(crate::palette::active().bg)
 }
 /// `--surface`
 pub fn surface() -> Rgba {
-    rgba8(14, 14, 14, 1.0)
+    gpui::rgb(crate::palette::active().surface)
 }
 /// `--text`
 pub fn text() -> Rgba {
-    rgba8(206, 206, 206, 1.0)
+    gpui::rgb(crate::palette::active().text)
 }
 /// `--text-secondary`
 pub fn text_secondary() -> Rgba {
-    rgba8(131, 131, 131, 1.0)
+    gpui::rgb(crate::palette::active().text_muted)
 }
 /// `--text-error`
 pub fn text_error() -> Rgba {
-    rgba8(225, 29, 72, 1.0)
+    gpui::rgb(crate::palette::active().error)
 }
 /// CSS `color-mix(in srgb, a (1 - t), b t)`: interpolated with premultiplied
 /// alpha, so a translucent colour's own colour weighs by its alpha

@@ -27,6 +27,7 @@ use gpui::{
     AnyElement, App, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window,
     div, prelude::FluentBuilder, px,
 };
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library::LibraryGame;
 
 use crate::app::tr;
@@ -376,16 +377,18 @@ impl GameSettingsModal {
         let subscribed = crate::services::library_sync::has_active_subscription();
         // Hydra Cloud: cloud saves v2, or a classics game's emulation
         // saves
-        let cloud_v2 =
-            hydra_cloud_save::eligibility::is_v2_eligible(shop, platform, game.object_id())
+        let cloud_v2 = ONLINE_SERVICES
+            && hydra_cloud_save::eligibility::is_v2_eligible(shop, platform, game.object_id())
                 && signed_in
                 && subscribed;
-        let emulation =
-            emulation_saves::emulation_platform(game).is_some() && signed_in && subscribed;
+        let emulation = ONLINE_SERVICES
+            && emulation_saves::emulation_platform(game).is_some()
+            && signed_in
+            && subscribed;
         // the main window's own check (Linux, or
         // `HYDRA_DEV_SHOW_COMPATIBILITY` to see its layout)
         let compatibility = crate::game::compat::available();
-        let downloads = shop != "custom";
+        let downloads = ONLINE_SERVICES && shop != "custom";
 
         let mut tabs = vec![
             (TabId::Launch, tr("game_details.settings_category_launch")),

@@ -1,8 +1,7 @@
-//! The title bar's search: recent searches (LevelDB `searchHistory`) and
-//! suggestions (the library on the library page,
-//! GET /catalogue/search/suggestions elsewhere, never on the catalogue page),
-//! under the title bar's field.
-//! Enter runs the search (the library's query, or the catalogue's title).
+//! The title bar's search, in a dropdown under its field: recent searches
+//! (LevelDB `searchHistory`) until two characters are typed, then the games
+//! of the library, the user's own installers and Steam's store.
+//! Enter runs the active row, else filters the library.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,16 +10,17 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FontWeight, Global, InteractiveElement,
     IntoElement, MotionDurationExt, MouseButton, ParentElement, Pixels, Render, RenderImage,
-    SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, div, img, millis,
-    prelude::*, px, svg,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, div,
+    millis, prelude::*, px, svg,
 };
 use gpui_elements::editable_text::EditableTextState;
-use hydra_core::api::Options;
+use hydra_core::installers::Installer;
 use hydra_media::images::{self as media, Op};
 use serde_json::{Value, json};
 
 use crate::app::{self, tr};
 use crate::assets::icon;
+use crate::services::installers;
 use crate::theme::{self, ease, hex, white};
 use crate::ui_thread;
 
@@ -49,6 +49,20 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
 const HISTORY_KEY: &str = "searchHistory";
 const MAX_HISTORY_ENTRIES: usize = 15;
 const MAX_QUERY_LENGTH: usize = 255;
+/// Shorter texts show the recent searches instead of results.
+const MIN_QUERY_LENGTH: usize = 2;
+const LIBRARY_LIMIT: usize = 3;
+const INSTALLERS_LIMIT: usize = 3;
+const STEAM_LIMIT: usize = 5;
+const STEAM_SEARCH: &str = "https://store.steampowered.com/api/storesearch/";
+const STEAM_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_HEIGHT: f32 = 520.;
+const ICON_WIDTH: f32 = 16.;
+/// Steam's small capsule (231 x 87).
+const CAPSULE_WIDTH: f32 = 42.;
+const PICTURE_HEIGHT: f32 = 16.;
+/// How long typing pauses before Steam is asked.
+const STEAM_DEBOUNCE: Duration = Duration::from_millis(300);
 
 #[derive(Clone)]
 struct HistoryEntry {
@@ -57,7 +71,7 @@ struct HistoryEntry {
     context: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct Suggestion {
     title: String,
     object_id: String,
@@ -65,23 +79,55 @@ struct Suggestion {
     icon_url: Option<String>,
 }
 
+/// What the typed text found, in the order shown.
+#[derive(Default)]
+struct Results {
+    library: Vec<Suggestion>,
+    installers: Vec<Installer>,
+    steam: Vec<Suggestion>,
+}
+
+/// One row of the dropdown.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    History(String),
+    Game(Suggestion),
+    Installer(Installer),
+}
+
+impl Results {
+    fn rows(&self) -> Vec<Row> {
+        let library = self.library.iter().cloned().map(Row::Game);
+        let installers = self.installers.iter().cloned().map(Row::Installer);
+        let steam = self.steam.iter().cloned().map(Row::Game);
+        library.chain(installers).chain(steam).collect()
+    }
+}
+
 pub struct Search {
     history: Vec<HistoryEntry>,
-    suggestions: Vec<Suggestion>,
-    /// the query the suggestions are for (and highlight)
-    suggestions_query: String,
-    cache: HashMap<String, Vec<Suggestion>>,
+    results: Results,
+    /// the text the results are for (and highlight); empty: recent searches
+    results_query: String,
+    /// Steam's answers, by `steam_key`
+    steam_cache: HashMap<String, Vec<Suggestion>>,
+    /// the key of the Steam search waiting to go out or for its answer
+    steam_pending: Option<String>,
     icons: HashMap<String, Option<Arc<RenderImage>>>,
     debounce: Option<Task<()>>,
     /// bumped per request: older responses are dropped
     generation: u64,
-    loading: bool,
     /// The dropdown shows: set on focus, cleared on Escape, a pick or a
     /// press outside.
     open: bool,
     focused: bool,
     active_index: i32,
-    shop: &'static str,
+    scroll: ScrollHandle,
+    /// The active row moved: it scrolls into view.
+    reveal_active: bool,
+    /// The text this module put in the field: it isn't typed, so it never
+    /// goes to Steam.
+    set_text: Option<String>,
     /// "library" | "catalogue" | other routes
     route: &'static str,
     /// The title bar's field and where it is (window coordinates).
@@ -122,17 +168,19 @@ pub fn install(cx: &mut App) {
         .collect();
     let entity = cx.new(|_| Search {
         history,
-        suggestions: Vec::new(),
-        suggestions_query: String::new(),
-        cache: HashMap::new(),
+        results: Results::default(),
+        results_query: String::new(),
+        steam_cache: HashMap::new(),
+        steam_pending: None,
         icons: HashMap::new(),
         debounce: None,
         generation: 0,
-        loading: false,
         open: false,
         focused: false,
         active_index: -1,
-        shop: "steam",
+        scroll: ScrollHandle::new(),
+        reveal_active: false,
+        set_text: None,
         route: "library",
         field: None,
         anchor: None,
@@ -162,7 +210,26 @@ pub fn set_route(route: &'static str, text: String, cx: &mut App) {
     with(cx, |s, cx| {
         s.route = route;
         s.set_field_text(&text, cx);
-        s.refresh(cx);
+        s.refresh(false, cx);
+    });
+}
+
+/// The index of installers was read again.
+pub fn installers_changed(cx: &mut App) {
+    with(cx, |s, cx| {
+        if s.results_query.is_empty() {
+            return;
+        }
+        let found = installers::search(&s.results_query, INSTALLERS_LIMIT);
+        if found == s.results.installers {
+            return;
+        }
+        s.results.installers = found;
+        // the rows from there on moved
+        if s.active_index >= s.results.library.len() as i32 {
+            s.active_index = -1;
+        }
+        cx.notify();
     });
 }
 
@@ -181,7 +248,7 @@ pub fn on_focus(cx: &mut App) {
         s.focused = true;
         s.active_index = -1;
         s.open = true;
-        s.refresh(cx);
+        s.refresh(false, cx);
     });
 }
 
@@ -195,22 +262,26 @@ pub fn on_blur(cx: &mut App) {
                 .await;
             let _ = s.update(cx, |s, cx| {
                 s.focused = false;
-                s.open = false;
-                s.active_index = -1;
-                s.refresh(cx);
+                s.close(cx);
+                s.refresh(false, cx);
             });
         }));
     });
 }
 
-/// The field's text changed: the suggestions, and after a pause the search
+/// The field's text changed: the results, and after a pause the search
 /// itself (the library's query, or the catalogue's title), so clearing the
 /// field brings the full list back.
 pub fn on_edited(cx: &mut App) {
     with(cx, |s, cx| {
         s.active_index = -1;
-        s.refresh(cx);
+        s.scroll.set_offset(gpui::point(px(0.), px(0.)));
         let query = s.field_text(cx);
+        let typed = s.set_text.as_deref() != Some(query.as_str());
+        if typed {
+            s.set_text = None;
+        }
+        s.refresh(typed, cx);
         let on_library = s.route == "library";
         let delay = if on_library { 180 } else { 250 };
         s.apply_task = Some(cx.spawn(async move |_, cx| {
@@ -225,12 +296,13 @@ pub fn on_edited(cx: &mut App) {
 /// Down: the next row (opening the dropdown when closed).
 pub fn on_down(cx: &mut App) {
     with(cx, |s, cx| {
-        if s.active_index < s.total() as i32 - 1 {
-            s.active_index += 1;
-        }
         if !s.open {
             s.open = true;
-            s.refresh(cx);
+            s.refresh(false, cx);
+        }
+        if s.active_index < s.rows().len() as i32 - 1 {
+            s.active_index += 1;
+            s.reveal_active = true;
         }
         cx.notify();
     });
@@ -240,6 +312,7 @@ pub fn on_up(cx: &mut App) {
     with(cx, |s, cx| {
         if s.active_index > -1 {
             s.active_index -= 1;
+            s.reveal_active = true;
         }
         cx.notify();
     });
@@ -247,36 +320,51 @@ pub fn on_up(cx: &mut App) {
 
 /// Escape: the dropdown closes and the field lets go.
 pub fn on_escape(window: &mut Window, cx: &mut App) {
-    with(cx, |s, cx| {
-        s.open = false;
-        s.active_index = -1;
-        cx.notify();
-    });
+    with(cx, |s, cx| s.close(cx));
     window.blur(cx);
 }
 
 /// Enter: the active row, else the search itself.
 pub fn on_enter(window: &mut Window, cx: &mut App) {
-    let Some((index, history, suggestions, text)) = with(cx, |s, cx| {
-        let text = s.field_text(cx);
-        (
-            s.active_index,
-            s.visible_history(),
-            s.suggestions.clone(),
-            text,
-        )
+    let Some((active, text)) = with(cx, |s, cx| {
+        let active = usize::try_from(s.active_index)
+            .ok()
+            .and_then(|index| s.rows().into_iter().nth(index));
+        (active, s.field_text(cx))
     }) else {
         return;
     };
-    if index >= 0 && (index as usize) < history.len() + suggestions.len() {
-        let index = index as usize;
-        if index < history.len() {
-            execute(&history[index], window, cx);
-        } else {
-            select_suggestion(&suggestions[index - history.len()], window, cx);
+    match active {
+        Some(row) => activate(&row, window, cx),
+        None if !text.trim().is_empty() => {
+            // nothing of the user's own matches: Enter takes the first result
+            let first = with(cx, |s, _| {
+                s.results
+                    .library
+                    .is_empty()
+                    .then(|| s.rows().into_iter().next())
+                    .flatten()
+            })
+            .flatten();
+            match first {
+                Some(row @ Row::Game(_)) => activate(&row, window, cx),
+                _ => execute(&text, window, cx),
+            }
         }
-    } else if !text.trim().is_empty() {
-        execute(&text, window, cx);
+        None => {}
+    }
+}
+
+/// A row's click, or Enter on it.
+fn activate(row: &Row, window: &mut Window, cx: &mut App) {
+    match row {
+        Row::History(query) => execute(query, window, cx),
+        Row::Game(game) => open_game(game, window, cx),
+        Row::Installer(installer) => {
+            with(cx, |s, cx| s.close(cx));
+            window.blur(cx);
+            installers::confirm_run(installer, cx);
+        }
     }
 }
 
@@ -289,9 +377,7 @@ pub fn execute(query: &str, window: &mut Window, cx: &mut App) {
         if !query.trim().is_empty() {
             s.add_to_history(&query, context(s.route));
         }
-        s.open = false;
-        s.active_index = -1;
-        cx.notify();
+        s.close(cx);
         s.route
     })
     .unwrap_or("library");
@@ -300,12 +386,8 @@ pub fn execute(query: &str, window: &mut Window, cx: &mut App) {
     crate::shell::submit_search(query, route == "library", cx);
 }
 
-fn select_suggestion(item: &Suggestion, window: &mut Window, cx: &mut App) {
-    with(cx, |s, cx| {
-        s.open = false;
-        s.active_index = -1;
-        cx.notify();
-    });
+fn open_game(item: &Suggestion, window: &mut Window, cx: &mut App) {
+    with(cx, |s, cx| s.close(cx));
     window.blur(cx);
     crate::shell::navigate(
         crate::nav::GameRoute {
@@ -321,7 +403,7 @@ fn select_suggestion(item: &Suggestion, window: &mut Window, cx: &mut App) {
 /// Library suggestions: a substring match, or the query's letters in order.
 fn library_suggestions(query: &str, limit: usize) -> Vec<Suggestion> {
     let normalized = query.trim().to_lowercase();
-    if normalized.chars().count() < 2 {
+    if normalized.chars().count() < MIN_QUERY_LENGTH {
         return Vec::new();
     }
     let mut matches = Vec::new();
@@ -357,7 +439,95 @@ fn library_suggestions(query: &str, limit: usize) -> Vec<Suggestion> {
     matches
 }
 
-/// The highlight: whole words of the query, merged, in order: (text,
+fn steam_key(query: &str) -> String {
+    query.to_lowercase()
+}
+
+fn steam_url(query: &str, language: &str) -> Result<reqwest::Url, String> {
+    let params = [("term", query), ("l", language), ("cc", "us")];
+    reqwest::Url::parse_with_params(STEAM_SEARCH, &params).map_err(|error| error.to_string())
+}
+
+/// Steam's public store search. Blocks: call it from a worker.
+fn fetch_steam(query: &str, language: &str) -> Result<Vec<Suggestion>, String> {
+    let answer: Value = hydra_store::http_client()
+        .get(steam_url(query, language)?)
+        .timeout(STEAM_TIMEOUT)
+        .send()
+        .and_then(|response| response.error_for_status())
+        .and_then(|response| response.json())
+        // the address has the typed text: it stays out of the log
+        .map_err(|error| error.without_url().to_string())?;
+    Ok(parse_steam(&answer))
+}
+
+/// Whether a store entry is an extra for a game, by its name: Steam's answer
+/// calls everything an "app".
+fn is_extra(name: &str) -> bool {
+    let name = name.to_lowercase();
+    if name.ends_with("soundtrack") || name.ends_with(" dlc") {
+        return true;
+    }
+    // "Rust - Voice Props Pack", "Game: Season Pass"
+    const EXTRAS: [&str; 7] = [
+        "pack",
+        "pass",
+        "dlc",
+        "skin",
+        "skins",
+        "artbook",
+        "wallpapers",
+    ];
+    name.rsplit_once([':', '-', '–'])
+        .and_then(|(_, extra)| extra.split_whitespace().last())
+        .is_some_and(|last| EXTRAS.contains(&last))
+}
+
+/// The games of Steam's answer, without their extras.
+fn parse_steam(answer: &Value) -> Vec<Suggestion> {
+    let items = answer.get("items").and_then(Value::as_array);
+    items
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("app"))
+        .filter_map(|item| {
+            let id = item.get("id").and_then(Value::as_u64)?;
+            let name = item.get("name").and_then(Value::as_str)?.trim();
+            if name.is_empty() || is_extra(name) {
+                return None;
+            }
+            Some(Suggestion {
+                title: name.to_string(),
+                object_id: id.to_string(),
+                shop: "steam".into(),
+                icon_url: item
+                    .get("tiny_image")
+                    .and_then(Value::as_str)
+                    .filter(|url| url.starts_with("https://"))
+                    .map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+/// The Steam results shown: the games `owned` doesn't have.
+fn steam_results(found: &[Suggestion], owned: impl Fn(&Suggestion) -> bool) -> Vec<Suggestion> {
+    found
+        .iter()
+        .filter(|game| !owned(game))
+        .take(STEAM_LIMIT)
+        .cloned()
+        .collect()
+}
+
+fn in_library(game: &Suggestion) -> bool {
+    app::library_keys().contains(&format!("{}:{}", game.shop, game.object_id))
+        || app::library().iter().any(|group| {
+            group.catalogue_shop == game.shop && group.catalogue_object_id == game.object_id
+        })
+}
+
+/// The highlight: the words that start as the query's do, merged, in order: (text,
 /// highlighted).
 fn highlight(text: &str, query: &str) -> Vec<(String, bool)> {
     let words: Vec<String> = query
@@ -379,9 +549,8 @@ fn highlight(text: &str, query: &str) -> Vec<(String, bool)> {
         while let Some(found) = lower[from..].find(word.as_str()) {
             let start = from + found;
             let end = start + word.len();
-            let before_ok = start == 0 || lower[..start].ends_with(char::is_whitespace);
-            let after_ok = end == lower.len() || lower[end..].starts_with(char::is_whitespace);
-            if before_ok && after_ok {
+            // where a word starts
+            if start == 0 || !lower[..start].ends_with(char::is_alphanumeric) {
                 ranges.push((start, end));
             }
             from = start + word.len().max(1);
@@ -425,10 +594,11 @@ impl Search {
             .unwrap_or_default()
     }
 
-    fn set_field_text(&self, text: &str, cx: &mut Context<Self>) {
+    fn set_field_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some(field) = self.field.as_ref().and_then(|f| f.upgrade())
             && field.read(cx).as_str() != text
         {
+            self.set_text = Some(text.to_string());
             field.update(cx, |t, cx| t.emplace(text, cx));
         }
     }
@@ -443,8 +613,21 @@ impl Search {
             .collect()
     }
 
-    fn total(&self) -> usize {
-        self.visible_history().len() + self.suggestions.len()
+    /// The rows shown, in order.
+    fn rows(&self) -> Vec<Row> {
+        if self.results_query.is_empty() {
+            let history = self.visible_history();
+            history.into_iter().map(Row::History).collect()
+        } else {
+            self.results.rows()
+        }
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.open = false;
+        self.active_index = -1;
+        self.cancel_steam();
+        cx.notify();
     }
 
     fn save_history(&self) {
@@ -475,112 +658,103 @@ impl Search {
         self.save_history();
     }
 
-    /// The suggestions: they run while the dropdown is open and focused,
-    /// never on the catalogue page.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        let query = self.field_text(cx);
-        let enabled = self.open && self.focused && self.route != "catalogue";
-        self.generation += 1;
-        let generation = self.generation;
-        self.debounce = None;
-        if !enabled || query.chars().count() < 2 {
-            self.suggestions.clear();
-            self.loading = false;
-            cx.notify();
-            return;
-        }
-        if self.route == "library" {
-            self.suggestions = library_suggestions(&query, 3);
-            self.suggestions_query = query;
-            self.loading = false;
-            cx.notify();
-            return;
-        }
-        let shop = self.shop;
-        let key = format!("{}_3_{shop}", query.to_lowercase());
-        if let Some(cached) = self.cache.get(&key).cloned() {
-            self.suggestions = cached;
-            self.suggestions_query = query;
-            self.loading = false;
-            cx.notify();
-            return;
-        }
-        // catalogue suggestions, 300ms after typing stops
-        self.debounce = Some(cx.spawn(async move |s, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(300))
-                .await;
-            let _ = s.update(cx, |s, cx| {
-                s.fetch_catalogue(query, shop, key, generation, cx)
-            });
-        }));
+    /// The results for the field's text, while the dropdown is open and
+    /// focused. Only a `typed` text goes to Steam.
+    fn refresh(&mut self, typed: bool, cx: &mut Context<Self>) {
         cx.notify();
+        let query: String = self
+            .field_text(cx)
+            .trim()
+            .chars()
+            .take(MAX_QUERY_LENGTH)
+            .collect();
+        let enabled = self.open && self.focused;
+        if !enabled || query.chars().count() < MIN_QUERY_LENGTH {
+            self.cancel_steam();
+            self.results = Results::default();
+            self.results_query.clear();
+            return;
+        }
+        installers::ensure();
+        let key = steam_key(&query);
+        let known = self.steam_cache.get(&key);
+        self.results = Results {
+            library: library_suggestions(&query, LIBRARY_LIMIT),
+            installers: installers::search(&query, INSTALLERS_LIMIT),
+            steam: known
+                .map(|found| steam_results(found, in_library))
+                .unwrap_or_default(),
+        };
+        let known = known.is_some();
+        self.results_query = query.clone();
+        if self.steam_pending.as_ref() == Some(&key) {
+            return;
+        }
+        self.cancel_steam();
+        if typed && !known {
+            self.search_steam(query, key, cx);
+        }
     }
 
-    fn fetch_catalogue(
+    /// Forgets the Steam search on its way: its answer is dropped.
+    fn cancel_steam(&mut self) {
+        self.generation += 1;
+        self.debounce = None;
+        self.steam_pending = None;
+    }
+
+    /// Asks Steam once typing stops.
+    fn search_steam(&mut self, query: String, key: String, cx: &mut Context<Self>) {
+        self.steam_pending = Some(key.clone());
+        let generation = self.generation;
+        self.debounce = Some(cx.spawn(async move |s, cx| {
+            cx.background_executor().timer(STEAM_DEBOUNCE).await;
+            let _ = s.update(cx, |_, cx| {
+                let weak = cx.entity().downgrade();
+                let language = hydra_store::steam::steam_language(&app::shop_language());
+                ui_thread::spawn(
+                    "steam-search",
+                    move || fetch_steam(&query, language),
+                    move |answer, cx| {
+                        let _ = weak.update(cx, |s, cx| s.on_steam(answer, key, generation, cx));
+                    },
+                );
+            });
+        }));
+    }
+
+    fn on_steam(
         &mut self,
-        query: String,
-        shop: &'static str,
+        answer: Result<Vec<Suggestion>, String>,
         key: String,
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        self.loading = true;
-        cx.notify();
-        let api = app::api();
-        let weak = cx.entity().downgrade();
-        let q = query.clone();
-        ui_thread::spawn(
-            "search-suggestions",
-            move || {
-                api.get(
-                    "/catalogue/search/suggestions",
-                    &[("query", q), ("limit", "3".into()), ("shop", shop.into())],
-                    Options::public(),
-                )
-            },
-            move |response, cx| {
-                let _ = weak.update(cx, |s, cx| {
-                    if s.generation != generation {
-                        return;
-                    }
-                    let list: Vec<Suggestion> = match response {
-                        Ok(Value::Array(items)) => items
-                            .iter()
-                            .map(|item| {
-                                let text =
-                                    |k: &str| item.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-                                Suggestion {
-                                    title: text("title"),
-                                    object_id: text("objectId"),
-                                    shop: text("shop"),
-                                    icon_url: Some(text("iconUrl")).filter(|u| !u.is_empty()),
-                                }
-                            })
-                            .collect(),
-                        Ok(_) => Vec::new(),
-                        Err(error) => {
-                            log::error!(target: "renderer", "Failed to fetch catalogue suggestions: {error}");
-                            Vec::new()
-                        }
-                    };
-                    s.cache.insert(key, list.clone());
-                    s.suggestions = list;
-                    s.suggestions_query = query;
-                    s.loading = false;
-                    cx.notify();
-                });
-            },
-        );
+        let current = self.generation == generation;
+        match answer {
+            Ok(found) => {
+                if current {
+                    self.results.steam = steam_results(&found, in_library);
+                }
+                self.steam_cache.insert(key, found);
+            }
+            // offline, say: the local results stay
+            Err(error) => log::warn!("[Search] Steam's store didn't answer: {error}"),
+        }
+        if current {
+            self.steam_pending = None;
+            cx.notify();
+        }
     }
 
-    fn icon(&mut self, url: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+    /// A picture `width` px wide, loaded once.
+    fn icon(&mut self, url: &str, width: f32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         if let Some(image) = self.icons.get(url) {
             return image.clone();
         }
         self.icons.insert(url.to_string(), None);
         let key = url.to_string();
-        let device = (16.0 * app::scale()).ceil() as u32;
+        let device = (width * app::scale()).ceil() as u32;
         let weak = cx.entity().downgrade();
         app::loader().run(move |http| {
             let source: media::Source = key.clone().into();
@@ -602,13 +776,142 @@ impl Search {
         None
     }
 
-    fn visible(&self, cx: &App) -> bool {
+    fn visible(&self) -> bool {
         self.open
             && self.focused
-            && (!self.field_text(cx).is_empty()
-                || !self.visible_history().is_empty()
-                || !self.suggestions.is_empty()
-                || self.loading)
+            && (!self.rows().is_empty()
+                || self.steam_pending.is_some()
+                || !self.results_query.is_empty())
+    }
+
+    fn history_row(&self, i: usize, q: String, active: bool, cx: &mut Context<Self>) -> AnyElement {
+        let on_click = click(Row::History(q.clone()));
+        let remove = q.clone();
+        let id: SharedString = format!("search-history-{i}").into();
+        let remove_group: SharedString = format!("search-history-remove-{i}").into();
+        row(id.clone(), active)
+            .relative()
+            .on_click(on_click)
+            .child(
+                svg()
+                    .path(icon("clock-16"))
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(hex(theme::MUTED)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(theme::BODY_SIZE))
+                    .text_color(hex(0xdadbe1))
+                    .child(q),
+            )
+            // __item-remove: over the row's end, 8px in; fades in
+            // with the row's hover (0.15s), the error tint on its own
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(8.))
+                    .flex()
+                    .items_center()
+                    .child(crate::components::title_tip::title(
+                        div()
+                            .id(remove_group.clone())
+                            .group(remove_group.clone())
+                            .size(px(20.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .opacity(0.0)
+                            .transitions(|t| t.opacity(gpui::millis(150).with_easing(theme::ease)))
+                            .group_hover(id.clone(), |s| s.opacity(1.0))
+                            .hover(|s| s.bg(theme::rgba8(225, 29, 72, 0.18)))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                cx.stop_propagation();
+                                s.history.retain(|e| e.query != remove);
+                                s.save_history();
+                                cx.notify();
+                            }))
+                            .child(
+                                svg()
+                                    .path(icon("x-small"))
+                                    .size(px(12.))
+                                    .text_color(hex(theme::MUTED))
+                                    .group_hover(remove_group, |s| s.text_color(hex(theme::ERROR))),
+                            ),
+                        crate::app::tr("header.remove_from_history"),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// A game's row, its picture `width` px wide.
+    fn game_row(
+        &mut self,
+        id: SharedString,
+        item: &Suggestion,
+        width: f32,
+        placeholder: &'static str,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let picture = item
+            .icon_url
+            .as_deref()
+            .and_then(|url| self.icon(url, width, cx));
+        row(id, active)
+            .on_click(click(Row::Game(item.clone())))
+            .child(if item.icon_url.is_some() {
+                div()
+                    .w(px(width))
+                    .h(px(PICTURE_HEIGHT))
+                    .flex_none()
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .children(picture.map(|p| crate::components::cover::cover_rounded(p, 4.0)))
+                    .into_any_element()
+            } else {
+                div()
+                    .w(px(width))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .child(row_glyph(placeholder))
+                    .into_any_element()
+            })
+            .child(highlighted(&item.title, &self.results_query))
+            .into_any_element()
+    }
+
+    fn installer_row(&self, i: usize, installer: &Installer, active: bool) -> AnyElement {
+        let file = installer
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        row(format!("search-installer-{i}").into(), active)
+            .on_click(click(Row::Installer(installer.clone())))
+            .child(row_glyph("download-16"))
+            .child(highlighted(&installer.title, &self.results_query))
+            .child(
+                div()
+                    .max_w(px(180.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(theme::SMALL_SIZE))
+                    .text_color(hex(theme::SUBTLE))
+                    .child(file),
+            )
+            .into_any_element()
     }
 }
 
@@ -631,7 +934,7 @@ fn row(id: SharedString, active: bool) -> gpui::Stateful<gpui::Div> {
         .items_center()
         .gap(px(8.))
         .bg(if active {
-            hex(theme::BACKGROUND)
+            crate::palette::selected()
         } else {
             white(0.0)
         })
@@ -651,7 +954,7 @@ fn section_header(title: SharedString) -> gpui::Div {
     div()
         .px(px(12.))
         .pt(px(8.))
-        .pb(px(12.))
+        .pb(px(8.))
         .flex()
         .items_center()
         .child(
@@ -671,9 +974,61 @@ fn section_header(title: SharedString) -> gpui::Div {
         )
 }
 
+/// A group's header, under a line when another group is above.
+fn group_header(children: &mut Vec<AnyElement>, title: SharedString) {
+    if !children.is_empty() {
+        let line = div().my(px(4.)).h(px(1.)).bg(theme::border());
+        children.push(line.into_any_element());
+    }
+    children.push(section_header(title).into_any_element());
+}
+
+/// A row's click. Not a listener: `activate` updates the Search the listener
+/// would hold (a double lease).
+fn click(row: Row) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| activate(&row, window, cx)
+}
+
+fn row_glyph(glyph: &'static str) -> gpui::Svg {
+    svg()
+        .path(icon(glyph))
+        .size(px(16.))
+        .flex_none()
+        .text_color(hex(theme::MUTED))
+}
+
+/// A row's title, the query's whole words highlighted.
+fn highlighted(title: &str, query: &str) -> gpui::Div {
+    let mut at = 0;
+    let mut marks = Vec::new();
+    for (text, mark) in highlight(title, query) {
+        let end = at + text.len();
+        if mark {
+            marks.push((
+                at..end,
+                gpui::HighlightStyle {
+                    color: Some(theme::hsla(crate::palette::accent())),
+                    font_weight: Some(FontWeight::BOLD),
+                    ..Default::default()
+                },
+            ));
+        }
+        at = end;
+    }
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(px(theme::BODY_SIZE))
+        .text_color(hex(0xdadbe1))
+        .child(gpui::StyledText::new(title.to_string()).with_highlights(marks))
+}
+
 impl Render for Search {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(anchor) = self.anchor.filter(|_| self.visible(cx)) else {
+        let Some(anchor) = self.anchor.filter(|_| self.visible()) else {
             return div().into_any_element();
         };
         let viewport = window.viewport_size();
@@ -683,96 +1038,17 @@ impl Render for Search {
         let y = (f32::from(anchor.origin.y) + f32::from(anchor.size.height) + 4.0)
             .min(vh - 60.0)
             .max(10.0);
-        let history = self.visible_history();
-        let suggestions = self.suggestions.clone();
-        let query = self.suggestions_query.clone();
-        let active = self.active_index;
-        let mut body = div().flex().flex_col();
-        if !history.is_empty() {
-            let rows: Vec<AnyElement> = history
-                .iter()
-                .enumerate()
-                .map(|(i, q)| {
-                    let (pick, remove) = (q.clone(), q.clone());
-                    let id: SharedString = format!("search-history-{i}").into();
-                    let remove_group: SharedString = format!("search-history-remove-{i}").into();
-                    row(id.clone(), active == i as i32)
-                        .relative()
-                        // not a listener: execute updates the Search this
-                        // listener would hold (a double lease)
-                        .on_click(move |_, window, cx| execute(&pick, window, cx))
+        let active = usize::try_from(self.active_index).ok();
+        // direct children of the scrolling box, so it can reveal a row
+        let mut children: Vec<AnyElement> = Vec::new();
+        // each row's place among them
+        let mut places: Vec<usize> = Vec::new();
+        if self.results_query.is_empty() {
+            let history = self.visible_history();
+            if !history.is_empty() {
+                children.push(
+                    section_header(tr("header.recent_searches"))
                         .child(
-                            svg()
-                                .path(icon("clock-16"))
-                                .size(px(16.))
-                                .flex_none()
-                                .text_color(hex(theme::MUTED)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(theme::BODY_SIZE))
-                                .text_color(hex(0xdadbe1))
-                                .child(q.clone()),
-                        )
-                        // __item-remove: over the row's end, 8px in; fades in
-                        // with the row's hover (0.15s), the error tint on its own
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .right(px(8.))
-                                .flex()
-                                .items_center()
-                                .child(crate::components::title_tip::title(
-                                    div()
-                                        .id(remove_group.clone())
-                                        .group(remove_group.clone())
-                                        .size(px(20.))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .opacity(0.0)
-                                        .transitions(|t| {
-                                            t.opacity(gpui::millis(150).with_easing(theme::ease))
-                                        })
-                                        .group_hover(id.clone(), |s| s.opacity(1.0))
-                                        .hover(|s| s.bg(theme::rgba8(225, 29, 72, 0.18)))
-                                        .on_click(cx.listener(move |s, _, _, cx| {
-                                            cx.stop_propagation();
-                                            s.history.retain(|e| e.query != remove);
-                                            s.save_history();
-                                            cx.notify();
-                                        }))
-                                        .child(
-                                            svg()
-                                                .path(icon("x-small"))
-                                                .size(px(12.))
-                                                .text_color(hex(theme::MUTED))
-                                                .group_hover(remove_group, |s| {
-                                                    s.text_color(hex(theme::ERROR))
-                                                }),
-                                        ),
-                                    crate::app::tr("header.remove_from_history"),
-                                )),
-                        )
-                        .into_any_element()
-                })
-                .collect();
-            body = body.child(
-                div()
-                    .py(px(4.))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        section_header(tr("header.recent_searches")).child(
                             div()
                                 .id("search-clear-history")
                                 .text_size(px(theme::TINY_SIZE))
@@ -786,187 +1062,72 @@ impl Render for Search {
                                     cx.notify();
                                 }))
                                 .child(tr("header.clear_history").to_uppercase()),
-                        ),
-                    )
-                    .children(rows),
-            );
-        }
-        if !history.is_empty() && (!suggestions.is_empty() || self.loading) {
-            body = body.child(div().h(px(1.)).bg(theme::border()));
-        }
-        if !suggestions.is_empty() || self.loading {
-            let show_shop_switch = self.route != "library";
-            let shop = self.shop;
-            let shop_button = |id: &'static str,
-                               glyph: &'static str,
-                               size: f32,
-                               keep: bool,
-                               tip: &'static str,
-                               which: &'static str,
-                               cx: &mut Context<Self>| {
-                let on = shop == which;
-                let hover_group = SharedString::from(format!("{id}-hover"));
-                let el = div()
-                    .id(id)
-                    .group(hover_group.clone())
-                    .w(px(24.))
-                    .h(px(20.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(if on { theme::border() } else { white(0.0) })
-                    .bg(if on { white(0.06) } else { white(0.0) })
-                    .transitions(|t| {
-                        t.bg(gpui::millis(150).with_easing(theme::ease))
-                            .border_color(gpui::millis(150).with_easing(theme::ease))
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.shop = which;
-                        s.refresh(cx);
-                    }))
-                    .child(if keep {
-                        img(icon(glyph)).size(px(size)).into_any_element()
-                    } else {
-                        // muted when chosen or under the pointer (0.15s)
-                        svg()
-                            .path(icon(glyph))
-                            .size(px(size))
-                            .text_color(if on {
-                                hex(theme::MUTED)
-                            } else {
-                                hex(theme::BODY)
-                            })
-                            .group_hover(hover_group, |s| s.text_color(hex(theme::MUTED)))
-                            .transitions(|t| {
-                                t.text_color(gpui::millis(150).with_easing(theme::ease))
-                            })
-                            .into_any_element()
-                    });
-                crate::components::tooltip::attach(
-                    el,
-                    id,
-                    tip,
-                    crate::components::tooltip::Place::Bottom,
-                )
-            };
-            let header = section_header(tr("header.suggestions")).when(show_shop_switch, |d| {
-                d.child(
-                    div()
-                        .w(px(56.))
-                        .h(px(26.))
-                        .p(px(2.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(theme::border())
-                        .bg(hex(theme::BACKGROUND))
-                        .flex()
-                        .gap(px(2.))
-                        .child(shop_button(
-                            "search-shop-pc",
-                            "device-desktop-14",
-                            14.,
-                            false,
-                            "PC",
-                            "steam",
-                            cx,
-                        ))
-                        .child(shop_button(
-                            "search-shop-classics",
-                            "classics",
-                            16.,
-                            true,
-                            "Classics",
-                            "launchbox",
-                            cx,
-                        )),
-                )
-            });
-            let history_len = history.len() as i32;
-            let mut rows: Vec<AnyElement> = Vec::new();
-            for (i, item) in suggestions.iter().enumerate() {
-                let picture = item.icon_url.clone().and_then(|url| self.icon(&url, cx));
-                let has_icon = item.icon_url.is_some();
-                let pick = item.clone();
-                let parts = highlight(&item.title, &query);
-                rows.push(
-                    row(
-                        format!("search-suggestion-{i}").into(),
-                        active == history_len + i as i32,
-                    )
-                    // not a listener: select_suggestion updates the Search
-                    // ("cannot update Search while it is already being updated")
-                    .on_click(move |_, window, cx| select_suggestion(&pick, window, cx))
-                    .child(if has_icon {
-                        div()
-                            .size(px(16.))
-                            .flex_none()
-                            .rounded(px(4.))
-                            .overflow_hidden()
-                            .children(
-                                picture.map(|p| crate::components::cover::cover_rounded(p, 4.0)),
-                            )
-                            .into_any_element()
-                    } else {
-                        svg()
-                            .path(icon("search"))
-                            .size(px(16.))
-                            .flex_none()
-                            .text_color(hex(theme::MUTED))
-                            .into_any_element()
-                    })
-                    // whole-word matches highlighted
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .flex()
-                            .items_center()
-                            .text_size(px(theme::BODY_SIZE))
-                            .children(parts.into_iter().map(|(text, mark)| {
-                                if mark {
-                                    div()
-                                        .px(px(2.))
-                                        .h(px(18.))
-                                        .rounded(px(4.))
-                                        .bg(theme::rgba8(255, 193, 7, 0.4))
-                                        .flex()
-                                        .items_center()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(hex(0xffa000))
-                                        .child(text)
-                                } else {
-                                    div().text_color(hex(0xdadbe1)).child(text)
-                                }
-                            })),
-                    )
-                    .into_any_element(),
+                        )
+                        .into_any_element(),
                 );
             }
-            body = body.child(
-                div()
-                    .py(px(4.))
-                    .flex()
-                    .flex_col()
-                    .child(header)
-                    .when(suggestions.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .h(px(51.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(theme::BODY_SIZE))
-                                .text_color(hex(theme::MUTED))
-                                .child(tr("header.loading")),
-                        )
-                    })
-                    .children(rows),
-            );
+            for (i, query) in history.into_iter().enumerate() {
+                let active = active == Some(places.len());
+                places.push(children.len());
+                children.push(self.history_row(i, query, active, cx));
+            }
+        } else {
+            let library = self.results.library.clone();
+            let installers = self.results.installers.clone();
+            let steam = self.results.steam.clone();
+            if !library.is_empty() {
+                group_header(&mut children, tr("search.in_library"));
+            }
+            for (i, item) in library.iter().enumerate() {
+                let active = active == Some(places.len());
+                places.push(children.len());
+                let id = format!("search-library-{i}").into();
+                children.push(self.game_row(id, item, ICON_WIDTH, "gamepad-2", active, cx));
+            }
+            if !installers.is_empty() {
+                group_header(&mut children, tr("search.your_installers"));
+            }
+            for (i, installer) in installers.iter().enumerate() {
+                let active = active == Some(places.len());
+                places.push(children.len());
+                children.push(self.installer_row(i, installer, active));
+            }
+            if !steam.is_empty() {
+                group_header(&mut children, tr("search.steam_store"));
+            }
+            for (i, item) in steam.iter().enumerate() {
+                let active = active == Some(places.len());
+                places.push(children.len());
+                let id = format!("search-steam-{i}").into();
+                children.push(self.game_row(id, item, CAPSULE_WIDTH, "steam-logo", active, cx));
+            }
+            // nothing local, and Steam hasn't answered yet or has nothing
+            if children.is_empty() {
+                let text = if self.steam_pending.is_some() {
+                    tr("header.loading")
+                } else {
+                    tr("search.nothing_found")
+                };
+                children.push(
+                    div()
+                        .h(px(51.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(theme::BODY_SIZE))
+                        .text_color(hex(theme::MUTED))
+                        .child(text)
+                        .into_any_element(),
+                );
+            }
+        }
+        if std::mem::take(&mut self.reveal_active)
+            && let Some(index) = active
+            && let Some(place) = places.get(index)
+        {
+            // the first row brings its header
+            self.scroll
+                .scroll_to_item(if index == 0 { 0 } else { *place });
         }
         div()
             .id("search-dropdown")
@@ -975,8 +1136,10 @@ impl Render for Search {
             .left(px(x))
             .top(px(y))
             .w(px(width))
-            .max_h(px(350.))
+            .max_h(px((vh - y - 10.0).clamp(0.0, MAX_HEIGHT)))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .py(px(4.))
             .rounded(px(8.))
             .bg(hex(theme::DARK_BACKGROUND))
             .border_1()
@@ -994,7 +1157,83 @@ impl Render for Search {
             })
             // a press here keeps the field's focus (the 200ms blur waits for the click)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(body)
+            .children(children)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(title: &str, id: &str) -> Suggestion {
+        Suggestion {
+            title: title.into(),
+            object_id: id.into(),
+            shop: "steam".into(),
+            icon_url: None,
+        }
+    }
+
+    #[test]
+    fn leaves_out_the_extras_of_a_game() {
+        assert!(is_extra("Rust - Voice Props Pack"));
+        assert!(is_extra("Game: Season Pass"));
+        assert!(!is_extra("Rust"));
+        assert!(!is_extra("Half-Life"));
+        assert!(!is_extra("The Jackbox Party Pack"));
+        assert!(!is_extra("Hades' Star"));
+    }
+
+    #[test]
+    fn reads_the_games_of_steams_answer() {
+        let answer = json!({ "total": 6, "items": [
+            { "type": "app", "name": "Hades", "id": 1145360, "tiny_image": "https://cdn/h.jpg" },
+            { "type": "app", "name": "Hades Original Soundtrack", "id": 1 },
+            { "type": "bundle", "name": "Hades Bundle", "id": 2 },
+            { "type": "app", "name": "No id" },
+            { "type": "app", "name": " ", "id": 3 },
+            { "type": "app", "name": "Hades II", "id": 1145350, "tiny_image": "C:/h.jpg" },
+        ] });
+        let hades = Suggestion {
+            icon_url: Some("https://cdn/h.jpg".into()),
+            ..game("Hades", "1145360")
+        };
+        assert_eq!(parse_steam(&answer), [hades, game("Hades II", "1145350")]);
+        assert!(parse_steam(&json!({})).is_empty());
+        assert!(parse_steam(&json!({ "items": null })).is_empty());
+    }
+
+    #[test]
+    fn steam_results_skip_the_library() {
+        let found: Vec<Suggestion> = (0..8).map(|i| game("Game", &i.to_string())).collect();
+        let shown = steam_results(&found, |game| game.object_id == "1");
+        let ids: Vec<&str> = shown.iter().map(|game| game.object_id.as_str()).collect();
+        assert_eq!(ids, ["0", "2", "3", "4", "5"]);
+    }
+
+    #[test]
+    fn rows_go_library_installers_steam() {
+        let installer = Installer {
+            title: "hades".into(),
+            path: "setup_hades.exe".into(),
+        };
+        let results = Results {
+            library: vec![game("Hades", "1")],
+            installers: vec![installer.clone()],
+            steam: vec![game("Hades II", "2")],
+        };
+        let expected = [
+            Row::Game(game("Hades", "1")),
+            Row::Installer(installer),
+            Row::Game(game("Hades II", "2")),
+        ];
+        assert_eq!(results.rows(), expected);
+    }
+
+    #[test]
+    fn the_typed_text_is_encoded() {
+        let url = steam_url("a&cc=fr #b", "english").unwrap();
+        assert_eq!(url.query(), Some("term=a%26cc%3Dfr+%23b&l=english&cc=us"));
     }
 }

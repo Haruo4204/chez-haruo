@@ -271,7 +271,7 @@ fn forwarded_args(args: &[String]) -> Vec<String> {
                 it.next();
             }
             "--hidden" if !scripted => {}
-            link if link.starts_with("hydralauncher://") => {}
+            link if link.starts_with(concat!(hydra_brand::id!(), "://")) => {}
             _ => out.push(arg.clone()),
         }
     }

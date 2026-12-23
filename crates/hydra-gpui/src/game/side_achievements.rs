@@ -70,6 +70,9 @@ impl GamePage {
         let ra_banner = crate::components::ra_connect::wanted(&shop, self.ra_game_id);
         // whether the list shows
         let render = (signed_in && count > 0) || ra_banner;
+        if !hydra_core::config::ONLINE_SERVICES && !render {
+            return None;
+        }
         if !signed_in && !render {
             return Some(self.achievements_signed_out(now, cx));
         }

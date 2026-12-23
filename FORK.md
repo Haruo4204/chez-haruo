@@ -1,0 +1,305 @@
+# Changes from Hydra
+
+Based on Hydra commit b6210dc.
+
+- **Name:** the name and identifiers come from `crates/hydra-brand`.
+  "Hydra Cloud" keeps its name, since it is Hydra's own paid service.
+- **Icons:** Hydra's logo is replaced with a placeholder.
+- **Separate from Hydra:** its own data folder, `chezharuo://` links, startup
+  item, notifications and taskbar identity. It doesn't import a Hydra
+  install's data.
+- **Local:** Hydra's online services are off
+  (`hydra_core::config::ONLINE_SERVICES`): no account, catalogue, reviews,
+  stats or cloud saves.
+- **Installed games:** the app finds the games on the PC's drives and takes
+  play time from Steam's own files.
+- **Added:** a storage manager, a search of Steam's store and of the user's
+  own installer folders, and colour palettes.
+- **Simpler:** the game page, the options, the sidebar and the settings.
+- **Removed:** everything that loaded code into games or replaced their files
+  (the in-game overlay, the achievement hook, store emulation), and the step
+  that uninstalled the older Hydra app.
+- **Off:** Hydra's support chat and release notes.
+- **Not updated yet:** `web/`, the Linux and macOS packaging, the build
+  workflows, `docs/` and the Hydra Cloud artwork.
+
+## Changed files
+
+- `Cargo.lock`
+- `Cargo.toml`
+- `FORK.md` (added)
+- `NOTICE`
+- `README.md`
+- `assets/locales/en/translation.json`
+- `assets/locales/fr/translation.json`
+- `crates/hydra-achievement-hook/Cargo.toml` (removed)
+- `crates/hydra-achievement-hook/src/bin/hydra-wine-helper.rs` (removed)
+- `crates/hydra-achievement-hook/src/games.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/gta4.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/gta4/retro.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/gta5.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/gta5/retro.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/mp3.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/mp3/retro.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/passed.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/rdr1.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/rdr1/capture.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/rdr1/retro.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/rdr2.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/redirect.rs` (removed)
+- `crates/hydra-achievement-hook/src/games/save.rs` (removed)
+- `crates/hydra-achievement-hook/src/hash.rs` (removed)
+- `crates/hydra-achievement-hook/src/lib.rs` (removed)
+- `crates/hydra-achievement-hook/src/log.rs` (removed)
+- `crates/hydra-achievement-hook/src/memory.rs` (removed)
+- `crates/hydra-achievement-hook/src/natives.rs` (removed)
+- `crates/hydra-achievement-hook/src/store.rs` (removed)
+- `crates/hydra-brand/Cargo.toml` (added)
+- `crates/hydra-brand/src/lib.rs` (added)
+- `crates/hydra-core/Cargo.toml`
+- `crates/hydra-core/src/achievement_games.rs`
+- `crates/hydra-core/src/api.rs`
+- `crates/hydra-core/src/config.rs`
+- `crates/hydra-core/src/debrid.rs`
+- `crates/hydra-core/src/installers.rs` (added)
+- `crates/hydra-core/src/lib.rs`
+- `crates/hydra-core/src/local_games.rs` (added)
+- `crates/hydra-core/src/riot.rs` (added)
+- `crates/hydra-core/src/screenshots/paths.rs`
+- `crates/hydra-core/src/steam_shortcuts.rs`
+- `crates/hydra-core/src/storage.rs` (added)
+- `crates/hydra-core/src/support.rs`
+- `crates/hydra-db/Cargo.toml`
+- `crates/hydra-db/src/paths.rs`
+- `crates/hydra-downloads/Cargo.toml`
+- `crates/hydra-downloads/src/debrid/mod.rs`
+- `crates/hydra-emulators/Cargo.toml`
+- `crates/hydra-emulators/src/file_saves.rs`
+- `crates/hydra-emulators/src/ra_credentials.rs`
+- `crates/hydra-emulators/src/recompilation.rs`
+- `crates/hydra-gpui/Cargo.toml`
+- `crates/hydra-gpui/assets/icons/bp-hydra-icon.svg`
+- `crates/hydra-gpui/assets/icons/hydra-logo.svg`
+- `crates/hydra-gpui/assets/icons/hydra-notification.svg`
+- `crates/hydra-gpui/assets/icons/hydra-source.svg`
+- `crates/hydra-gpui/build.rs`
+- `crates/hydra-gpui/resources/hydra.ico`
+- `crates/hydra-gpui/resources/hydra.png`
+- `crates/hydra-gpui/src/achievement_notification/mod.rs`
+- `crates/hydra-gpui/src/analytics_names.rs`
+- `crates/hydra-gpui/src/big_picture/app.rs`
+- `crates/hydra-gpui/src/big_picture/classics_launch.rs`
+- `crates/hydra-gpui/src/big_picture/components/game_context_menu_items.rs`
+- `crates/hydra-gpui/src/big_picture/dev.rs`
+- `crates/hydra-gpui/src/big_picture/layout/power_menu.rs`
+- `crates/hydra-gpui/src/big_picture/layout/sidebar.rs`
+- `crates/hydra-gpui/src/big_picture/local_games.rs` (added)
+- `crates/hydra-gpui/src/big_picture/mod.rs`
+- `crates/hydra-gpui/src/big_picture/pages/home/mod.rs`
+- `crates/hydra-gpui/src/big_picture/pages/settings/content.rs`
+- `crates/hydra-gpui/src/big_picture/pages/settings/downloads.rs`
+- `crates/hydra-gpui/src/big_picture/pages/settings/general.rs`
+- `crates/hydra-gpui/src/big_picture/pages/settings/notifications.rs`
+- `crates/hydra-gpui/src/big_picture/router.rs`
+- `crates/hydra-gpui/src/big_picture/theme.rs`
+- `crates/hydra-gpui/src/card.rs`
+- `crates/hydra-gpui/src/card_large.rs`
+- `crates/hydra-gpui/src/components/button.rs`
+- `crates/hydra-gpui/src/components/checkbox.rs`
+- `crates/hydra-gpui/src/components/classics_onboarding.rs`
+- `crates/hydra-gpui/src/components/selectable_text.rs`
+- `crates/hydra-gpui/src/components/window_title_bar.rs`
+- `crates/hydra-gpui/src/data.rs`
+- `crates/hydra-gpui/src/game/actions.rs`
+- `crates/hydra-gpui/src/game/assets.rs`
+- `crates/hydra-gpui/src/game/classics_data.rs`
+- `crates/hydra-gpui/src/game/classics_hero.rs`
+- `crates/hydra-gpui/src/game/content.rs`
+- `crates/hydra-gpui/src/game/download_flow.rs`
+- `crates/hydra-gpui/src/game/hero.rs`
+- `crates/hydra-gpui/src/game/mod.rs`
+- `crates/hydra-gpui/src/game/option_actions.rs`
+- `crates/hydra-gpui/src/game/options.rs`
+- `crates/hydra-gpui/src/game/side_achievements.rs`
+- `crates/hydra-gpui/src/game/steam_install.rs` (added)
+- `crates/hydra-gpui/src/game/transfer_ui.rs`
+- `crates/hydra-gpui/src/game/widgets.rs`
+- `crates/hydra-gpui/src/game_launcher.rs`
+- `crates/hydra-gpui/src/game_overlay/dev.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/layout.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/mod.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/panel.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/pointer.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/preview.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/renderer.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/route.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/surface.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/telemetry.rs` (removed)
+- `crates/hydra-gpui/src/game_overlay/transport.rs` (removed)
+- `crates/hydra-gpui/src/library.rs`
+- `crates/hydra-gpui/src/library_modals.rs`
+- `crates/hydra-gpui/src/main.rs`
+- `crates/hydra-gpui/src/nav.rs`
+- `crates/hydra-gpui/src/pages/mod.rs`
+- `crates/hydra-gpui/src/pages/settings/appearance.rs`
+- `crates/hydra-gpui/src/pages/settings/emulation.rs`
+- `crates/hydra-gpui/src/pages/settings/integrations.rs`
+- `crates/hydra-gpui/src/pages/settings/logic.rs`
+- `crates/hydra-gpui/src/pages/settings/mod.rs`
+- `crates/hydra-gpui/src/pages/settings/screenshots.rs`
+- `crates/hydra-gpui/src/pages/storage.rs` (added)
+- `crates/hydra-gpui/src/palette.rs` (added)
+- `crates/hydra-gpui/src/retroachievements_window.rs`
+- `crates/hydra-gpui/src/screenshots/feature.rs`
+- `crates/hydra-gpui/src/screenshots/feedback.rs`
+- `crates/hydra-gpui/src/screenshots/foreground.rs`
+- `crates/hydra-gpui/src/screenshots/input.rs`
+- `crates/hydra-gpui/src/screenshots/mod.rs`
+- `crates/hydra-gpui/src/search.rs`
+- `crates/hydra-gpui/src/services/achievement_export.rs`
+- `crates/hydra-gpui/src/services/achievement_setup.rs`
+- `crates/hydra-gpui/src/services/auth_gtk.rs`
+- `crates/hydra-gpui/src/services/auth_window.rs`
+- `crates/hydra-gpui/src/services/autolaunch.rs`
+- `crates/hydra-gpui/src/services/common_redist.rs`
+- `crates/hydra-gpui/src/services/decky.rs`
+- `crates/hydra-gpui/src/services/deeplink.rs`
+- `crates/hydra-gpui/src/services/electron_cleanup.rs` (removed)
+- `crates/hydra-gpui/src/services/error_screen.rs`
+- `crates/hydra-gpui/src/services/features.rs`
+- `crates/hydra-gpui/src/services/feedback.rs`
+- `crates/hydra-gpui/src/services/game_menu.rs`
+- `crates/hydra-gpui/src/services/game_shortcuts.rs`
+- `crates/hydra-gpui/src/services/games.rs`
+- `crates/hydra-gpui/src/services/hoster_browser.rs`
+- `crates/hydra-gpui/src/services/installers.rs` (added)
+- `crates/hydra-gpui/src/services/local_games.rs` (added)
+- `crates/hydra-gpui/src/services/main_window.rs`
+- `crates/hydra-gpui/src/services/mod.rs`
+- `crates/hydra-gpui/src/services/notify.rs`
+- `crates/hydra-gpui/src/services/power_save.rs`
+- `crates/hydra-gpui/src/services/steam_browser.rs`
+- `crates/hydra-gpui/src/services/steam_install_watch.rs`
+- `crates/hydra-gpui/src/services/steam_openid.rs`
+- `crates/hydra-gpui/src/services/steam_sessions.rs`
+- `crates/hydra-gpui/src/services/support.rs`
+- `crates/hydra-gpui/src/services/taskbar_identity/windows_impl.rs`
+- `crates/hydra-gpui/src/services/tray.rs`
+- `crates/hydra-gpui/src/services/webview_runtime.rs`
+- `crates/hydra-gpui/src/shell.rs`
+- `crates/hydra-gpui/src/sidebar.rs`
+- `crates/hydra-gpui/src/theme.rs`
+- `crates/hydra-gpui/src/titlebar.rs`
+- `crates/hydra-gpui/src/whats_new.rs`
+- `crates/hydra-i18n/Cargo.toml`
+- `crates/hydra-i18n/src/lib.rs`
+- `crates/hydra-launch/Cargo.toml`
+- `crates/hydra-launch/src/achievement_hook.rs` (removed)
+- `crates/hydra-launch/src/anticheat.rs` (removed)
+- `crates/hydra-launch/src/galaxy.rs` (removed)
+- `crates/hydra-launch/src/lib.rs`
+- `crates/hydra-launch/src/overlay/browser.rs` (removed)
+- `crates/hydra-launch/src/overlay/clock.rs` (removed)
+- `crates/hydra-launch/src/overlay/evidence.rs` (removed)
+- `crates/hydra-launch/src/overlay/injector.rs` (removed)
+- `crates/hydra-launch/src/overlay/membership.rs` (removed)
+- `crates/hydra-launch/src/overlay/mod.rs` (removed)
+- `crates/hydra-launch/src/overlay/model.rs` (removed)
+- `crates/hydra-launch/src/overlay/persist.rs` (removed)
+- `crates/hydra-launch/src/overlay/policy.rs` (removed)
+- `crates/hydra-launch/src/overlay/registry.rs` (removed)
+- `crates/hydra-launch/src/overlay/snapshot.rs` (removed)
+- `crates/hydra-launch/src/overlay/status_text.rs` (removed)
+- `crates/hydra-launch/src/overlay/supervisor.rs` (removed)
+- `crates/hydra-launch/src/processes.rs`
+- `crates/hydra-launch/src/store_copies.rs` (removed)
+- `crates/hydra-launch/src/umu_updater.rs`
+- `crates/hydra-launch/src/universelan.rs` (removed)
+- `crates/hydra-launch/src/watcher.rs`
+- `crates/hydra-launch/src/wine_helper.rs` (removed)
+- `crates/hydra-overlay-hook/Cargo.toml` (removed)
+- `crates/hydra-overlay-hook/shaders/overlay.hlsl` (removed)
+- `crates/hydra-overlay-hook/shaders/overlay_ps.dxbc` (removed)
+- `crates/hydra-overlay-hook/shaders/overlay_vs.dxbc` (removed)
+- `crates/hydra-overlay-hook/src/backoff.rs` (removed)
+- `crates/hydra-overlay-hook/src/bootstrap.rs` (removed)
+- `crates/hydra-overlay-hook/src/clock.rs` (removed)
+- `crates/hydra-overlay-hook/src/dx11.rs` (removed)
+- `crates/hydra-overlay-hook/src/dx12.rs` (removed)
+- `crates/hydra-overlay-hook/src/format.rs` (removed)
+- `crates/hydra-overlay-hook/src/frame.rs` (removed)
+- `crates/hydra-overlay-hook/src/gl/api.rs` (removed)
+- `crates/hydra-overlay-hook/src/gl/hooks.rs` (removed)
+- `crates/hydra-overlay-hook/src/gl/mod.rs` (removed)
+- `crates/hydra-overlay-hook/src/gl/profile.rs` (removed)
+- `crates/hydra-overlay-hook/src/gl/renderer.rs` (removed)
+- `crates/hydra-overlay-hook/src/gl/state.rs` (removed)
+- `crates/hydra-overlay-hook/src/gl/wgl.rs` (removed)
+- `crates/hydra-overlay-hook/src/guard.rs` (removed)
+- `crates/hydra-overlay-hook/src/hooks.rs` (removed)
+- `crates/hydra-overlay-hook/src/lib.rs` (removed)
+- `crates/hydra-overlay-hook/src/link.rs` (removed)
+- `crates/hydra-overlay-hook/src/queue.rs` (removed)
+- `crates/hydra-overlay-hook/src/swapchains.rs` (removed)
+- `crates/hydra-overlay-hook/src/wake.rs` (removed)
+- `crates/hydra-overlay-host/Cargo.toml` (removed)
+- `crates/hydra-overlay-host/src/early.rs` (removed)
+- `crates/hydra-overlay-host/src/error.rs` (removed)
+- `crates/hydra-overlay-host/src/layer/manifest.rs` (removed)
+- `crates/hydra-overlay-host/src/layer/mod.rs` (removed)
+- `crates/hydra-overlay-host/src/layer/unix.rs` (removed)
+- `crates/hydra-overlay-host/src/layer/windows.rs` (removed)
+- `crates/hydra-overlay-host/src/lib.rs` (removed)
+- `crates/hydra-overlay-host/src/load.rs` (removed)
+- `crates/hydra-overlay-host/src/offsets.rs` (removed)
+- `crates/hydra-overlay-host/src/probe.rs` (removed)
+- `crates/hydra-overlay-host/src/roots.rs` (removed)
+- `crates/hydra-overlay-host/src/session_channel/mod.rs` (removed)
+- `crates/hydra-overlay-host/src/session_channel/unix.rs` (removed)
+- `crates/hydra-overlay-host/src/session_channel/windows.rs` (removed)
+- `crates/hydra-overlay-host/src/staging.rs` (removed)
+- `crates/hydra-overlay-host/src/ticket.rs` (removed)
+- `crates/hydra-overlay-host/src/wow64.rs` (removed)
+- `crates/hydra-overlay-protocol/Cargo.toml` (removed)
+- `crates/hydra-overlay-protocol/src/env.rs` (removed)
+- `crates/hydra-overlay-protocol/src/id.rs` (removed)
+- `crates/hydra-overlay-protocol/src/layout.rs` (removed)
+- `crates/hydra-overlay-protocol/src/lib.rs` (removed)
+- `crates/hydra-overlay-protocol/src/region.rs` (removed)
+- `crates/hydra-overlay-protocol/src/session.rs` (removed)
+- `crates/hydra-overlay-protocol/src/slot.rs` (removed)
+- `crates/hydra-overlay-protocol/src/status.rs` (removed)
+- `crates/hydra-overlay-protocol/src/ticket.rs` (removed)
+- `crates/hydra-overlay-protocol/src/watch.rs` (removed)
+- `crates/hydra-overlay-targets/Cargo.toml` (removed)
+- `crates/hydra-overlay-targets/src/collect.rs` (removed)
+- `crates/hydra-overlay-targets/src/lib.rs` (removed)
+- `crates/hydra-overlay-targets/src/module.rs` (removed)
+- `crates/hydra-overlay-vulkan/Cargo.toml` (removed)
+- `crates/hydra-overlay-vulkan/shaders/overlay.frag` (removed)
+- `crates/hydra-overlay-vulkan/shaders/overlay.frag.spv` (removed)
+- `crates/hydra-overlay-vulkan/shaders/overlay.vert` (removed)
+- `crates/hydra-overlay-vulkan/shaders/overlay.vert.spv` (removed)
+- `crates/hydra-overlay-vulkan/src/clock.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/device.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/diag.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/guard.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/instance.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/lib.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/link/lookup.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/link/mod.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/link/unix.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/link/windows.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/present.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/registry.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/renderer.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/route.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/swapchain.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/target.rs` (removed)
+- `crates/hydra-overlay-vulkan/src/texture.rs` (removed)
+- `crates/hydra-store/Cargo.toml`
+- `crates/hydra-store/src/lib.rs`
+- `resources/icon.png`
+- `resources/tray-icon-dark.png`
+- `resources/tray-icon.png`
+- `tools/package/package-windows.ps1`

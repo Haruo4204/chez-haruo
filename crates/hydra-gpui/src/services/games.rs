@@ -340,13 +340,7 @@ pub fn play_member(
                 super::cloud_saves::gate_launch(&shop, &object_id, &executable, || {
                     // common redistributables (Windows; the launch goes on either way)
                     super::common_redist::run_preflight(&db);
-                    // the achievement metadata export, then LAUNCH_DELAY
-                    // (the emulator's achievements.json gets a head start)
-                    super::achievement_setup::prepare_for_launch(
-                        &db,
-                        &keys::game(&shop, &object_id),
-                    );
-                    super::achievement_export::run_for_launch(&db, &keys::game(&shop, &object_id));
+                    super::achievement_setup::prepare_for_launch(&keys::game(&shop, &object_id));
                     std::thread::sleep(LAUNCH_DELAY);
                     outcome = Some(launch());
                 });

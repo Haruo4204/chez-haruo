@@ -1,5 +1,5 @@
 //! components/checkbox-field: a 20px box (radius 4, 1px border, white .5 on
-//! hover) that fills white when checked; the check fades and grows from
+//! hover) that fills with the accent when checked; the check fades and grows from
 //! 0.65 to 1 (0.2s ease). The label sits 8px to the right, 20px lines.
 //!
 //! The keyboard: the field is a tab stop (its hidden `<input>`) and Space
@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use crate::assets::icon;
+use crate::palette;
 use crate::theme::{self, ease, hex, white};
 
 /// A checkbox with `label`; the check animates itself (element
@@ -104,7 +105,7 @@ fn checkbox_field(
 }
 
 /// The box of an indeterminate field (checkbox-field__checkbox--indeterminate):
-/// filled white with an 8x2 dark bar instead of the check.
+/// filled with the accent, an 8x2 dark bar instead of the check.
 pub fn check_box_indeterminate() -> Stateful<Div> {
     div()
         .id("box")
@@ -112,8 +113,8 @@ pub fn check_box_indeterminate() -> Stateful<Div> {
         .flex_none()
         .rounded(px(4.))
         .border_1()
-        .border_color(hex(0xffffff))
-        .bg(hex(0xffffff))
+        .border_color(palette::accent())
+        .bg(palette::accent())
         .flex()
         .items_center()
         .justify_center()
@@ -122,7 +123,7 @@ pub fn check_box_indeterminate() -> Stateful<Div> {
                 .w(px(8.))
                 .h(px(2.))
                 .rounded_full()
-                .bg(hex(theme::DARK_BACKGROUND)),
+                .bg(palette::on_accent()),
         )
 }
 
@@ -168,12 +169,12 @@ pub fn check_box_in(
         .rounded(px(4.))
         .border_1()
         .border_color(if checked {
-            hex(0xffffff)
+            palette::accent()
         } else {
             theme::border()
         })
         .bg(if checked {
-            hex(0xffffff)
+            palette::accent()
         } else {
             hex(theme::DARK_BACKGROUND)
         })
@@ -211,7 +212,7 @@ pub fn check_box_in(
                         crate::custom_theme::slot::CHECKBOX_CHECKED_ICON,
                     )
                     .or_else(|| crate::custom_theme::apply::icon_color(slots.checked))
-                    .unwrap_or(hex(theme::DARK_BACKGROUND)),
+                    .unwrap_or(palette::on_accent()),
                     t,
                 ))
                 .transitions(|tr| {

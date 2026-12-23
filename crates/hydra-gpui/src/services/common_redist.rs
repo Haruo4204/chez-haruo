@@ -122,7 +122,7 @@ pub fn download(dir: &Path) -> Result<(), String> {
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let http = reqwest::blocking::Client::builder()
-        .user_agent(concat!("Hydra/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!(hydra_brand::id!(), "/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10 * 60))
         .build()
         .map_err(|e| e.to_string())?;
@@ -148,7 +148,7 @@ pub fn download(dir: &Path) -> Result<(), String> {
 
 /// The installers come down in the background at startup (Windows).
 pub fn download_at_startup() {
-    if !cfg!(windows) {
+    if !cfg!(windows) || !hydra_core::config::ONLINE_SERVICES {
         return;
     }
     let Some(dir) = directory() else { return };
@@ -231,7 +231,8 @@ fn progress(status: &'static str, detail: Option<String>) {
 /// The preflight (blocking): true when the runtimes are there (or were
 /// installed now). The game launches either way.
 pub fn run_preflight(db: &Db) -> bool {
-    if !cfg!(windows) {
+    // the installers come from Hydra's repository: a local app runs none
+    if !cfg!(windows) || !hydra_core::config::ONLINE_SERVICES {
         return true;
     }
     log::info!("Running common redistributables preflight check");

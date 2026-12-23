@@ -2,23 +2,19 @@
 
 use std::path::PathBuf;
 
-/// The Electron app's `userData` folder (`hydralauncher` in the platform's
-/// config folder). `HYDRA_ELECTRON_USER_DATA` overrides it (the data folder
-/// of an Electron development build, for example).
+/// The official Electron app's `userData` folder, only when
+/// `HYDRA_ELECTRON_USER_DATA` names it: this fork never reads or imports a
+/// Hydra install's data by itself.
 pub fn electron_user_data() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("HYDRA_ELECTRON_USER_DATA") {
-        return Some(PathBuf::from(path));
-    }
-    platform_config_dir().map(|dir| dir.join("hydralauncher"))
+    std::env::var_os("HYDRA_ELECTRON_USER_DATA").map(PathBuf::from)
 }
 
-/// Hydra's data folder, next to the Electron app's so uninstalling one never
-/// removes the other's files. `HYDRA_USER_DATA` overrides it.
+/// This app's data folder, apart from any Hydra install's. `HYDRA_USER_DATA` overrides it.
 pub fn native_user_data() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("HYDRA_USER_DATA") {
         return Some(PathBuf::from(path));
     }
-    platform_config_dir().map(|dir| dir.join("hydralauncher-native"))
+    platform_config_dir().map(|dir| dir.join(hydra_brand::DATA_FOLDER))
 }
 
 /// `hydra-db`, or `hydra-db-staging` when the API URL says staging.

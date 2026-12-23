@@ -97,6 +97,14 @@ fn contrast_text(color: Rgba) -> Rgba {
 }
 
 impl Button {
+    /// The theme's accent, with the text colour that reads on it (a page's
+    /// main action).
+    pub fn accent(mut self) -> Self {
+        self.color = Some(crate::palette::accent());
+        self.custom_text_color = Some(crate::palette::on_accent());
+        self
+    }
+
     pub fn new(focus_id: impl Into<String>, label: impl Into<SharedString>) -> Self {
         Button {
             focus_id: focus_id.into(),

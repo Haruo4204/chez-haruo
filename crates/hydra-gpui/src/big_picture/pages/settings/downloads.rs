@@ -12,6 +12,7 @@ use gpui::{
 };
 use hydra_bp_data::toast::{FallbackVisual, ToastOptions};
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::download_sources;
 use hydra_i18n::Arg;
 use serde_json::Value;
@@ -403,11 +404,15 @@ fn behavior_section() -> AnyElement {
             true,
         ));
     }
-    let down = FocusOverrideTarget::Region {
-        region_id: ACTIONS_REGION_ID.into(),
-        entry_direction: Some(FocusDirection::Down),
-        initial_focus_id: None,
-        prefer_remembered_focus: Some(false),
+    let down = if ONLINE_SERVICES {
+        FocusOverrideTarget::Region {
+            region_id: ACTIONS_REGION_ID.into(),
+            entry_direction: Some(FocusDirection::Down),
+            initial_focus_id: None,
+            prefer_remembered_focus: Some(false),
+        }
+    } else {
+        FocusOverrideTarget::Block
     };
     settings_section(
         "Behavior",
@@ -591,7 +596,12 @@ fn sources_section(state: &DownloadsState, window: &mut Window) -> AnyElement {
     let modal = ConfirmationModal {
         layer_id: "downloads-sources-delete-all-confirmation".into(),
         title: "Delete All Sources".into(),
-        description: "This will remove every configured download source from Hydra.".into(),
+        description: concat!(
+            "This will remove every configured download source from ",
+            hydra_brand::name!(),
+            "."
+        )
+        .into(),
         confirm_label: "Delete All".into(),
         cancel_label: "Cancel".into(),
         on_close: Handler::new(|_, cx| {
@@ -615,9 +625,10 @@ fn sources_section(state: &DownloadsState, window: &mut Window) -> AnyElement {
 
     settings_section(
         "Sources",
-        text(
-            "Hydra will fetch the download links from these sources. The source URL must be a direct link to a .json file containing the download the links.",
-        ),
+        text(concat!(
+            hydra_brand::name!(),
+            " will fetch the download links from these sources. The source URL must be a direct link to a .json file containing the download the links."
+        )),
         Some(content),
     )
 }
@@ -630,6 +641,6 @@ pub fn render(state: &DownloadsState, window: &mut Window) -> AnyElement {
         .gap(px(theme::spacing(8.)))
         .w_full()
         .child(behavior_section())
-        .child(sources_section(state, window))
+        .children(ONLINE_SERVICES.then(|| sources_section(state, window)))
         .into_any_element()
 }

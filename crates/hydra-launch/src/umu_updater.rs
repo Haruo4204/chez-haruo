@@ -219,7 +219,7 @@ pub fn managed_binary() -> Option<PathBuf> {
 fn client(timeout: u64) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(timeout))
-        .user_agent("hydralauncher")
+        .user_agent(hydra_brand::ID)
         .build()
         .map_err(|e| e.to_string())
 }

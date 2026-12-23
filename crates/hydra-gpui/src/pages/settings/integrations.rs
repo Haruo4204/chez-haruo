@@ -1011,7 +1011,8 @@ impl SettingsPage {
     ) -> AnyElement {
         let signed_in = app::session(cx).read(cx).signed_in;
         let (cards, started, note_width, loading) = match entity(cx) {
-            Some(e) => {
+            // the cards sign in through Hydra's servers
+            Some(e) if hydra_core::config::ONLINE_SERVICES => {
                 let s = e.read(cx);
                 (
                     vec![
@@ -1024,7 +1025,7 @@ impl SettingsPage {
                     s.ra.loading || steam::animating(s, signed_in) || epic::animating(s),
                 )
             }
-            None => (Vec::new(), now, Rc::default(), false),
+            _ => (Vec::new(), now, Rc::default(), false),
         };
         if loading {
             // the skeletons shimmer, the indeterminate bar moves
@@ -1048,9 +1049,11 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(column)
-            // settings-context-panel__divider
-            .child(div().h(px(1.)).flex_none().bg(theme::border()))
+            .when(hydra_core::config::ONLINE_SERVICES, |d| {
+                d.child(column)
+                    // settings-context-panel__divider
+                    .child(div().h(px(1.)).flex_none().bg(theme::border()))
+            })
             .child(self.debrid_panel(now, cx))
             .into_any_element()
     }

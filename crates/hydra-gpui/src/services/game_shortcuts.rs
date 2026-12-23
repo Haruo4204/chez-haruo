@@ -146,7 +146,7 @@ pub fn create(
     // binary (an AppImage's is in a mount that goes away when Hydra exits)
     let executable = std::path::PathBuf::from(hydra_core::steam_shortcuts::hydra_executable_path());
     if executable.as_os_str().is_empty() {
-        return Err("Failed to find the Hydra executable.".into());
+        return Err(concat!("Failed to find the ", hydra_brand::name!(), " executable.").into());
     }
     write_shortcut(&output, &name, &deep_link, icon.as_deref(), &executable).map_err(|()| {
         if cfg!(windows) {

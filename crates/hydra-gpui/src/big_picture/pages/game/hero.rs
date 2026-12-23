@@ -3,12 +3,13 @@
 //! the actions.
 
 use gpui::{
-    AnyElement, FontWeight, ImageSource, IntoElement, ObjectFit, ParentElement, Rgba, Styled,
+    AnyElement, FontWeight, ImageSource, IntoElement, ObjectFit, ParentElement, Styled,
     StyledImage, Window, div, img, prelude::*, px,
 };
 use hydra_bp_data::Obj;
 use hydra_bp_data::helpers::preferred_assets::resolve_preferred_game_assets;
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library::LibraryGame;
 
 use super::super::library::art::{self, Made, Premul};
@@ -18,6 +19,7 @@ use super::super::library::hero::{
 use super::ids;
 use crate::big_picture::components::button::{Button, Size, Variant};
 use crate::big_picture::components::exact;
+use crate::big_picture::local_games::{self, ActionIcon, LocalAction};
 use crate::big_picture::nav::{self, Handler, elements::Group, layout as nav_ids};
 use crate::big_picture::theme;
 
@@ -25,6 +27,9 @@ use crate::big_picture::theme;
 pub const HERO_HEIGHT: f32 = 620.;
 
 pub struct HeroProps<'a> {
+    /// The page's game (it may not be in the library).
+    pub shop: &'a str,
+    pub object_id: &'a str,
     pub shop_details: &'a Obj,
     /// The game as the hero presents it.
     pub game: Option<&'a LibraryGame>,
@@ -67,7 +72,7 @@ pub fn render(state: &mut HeroState, props: HeroProps, window: &mut Window) -> A
         .get("assets")
         .and_then(serde_json::Value::as_object);
     let assets = resolve_preferred_game_assets(props.game.map(|g| &*g.0), assets_obj);
-    let (layers, dominant) = background_layers(state, &assets.hero_src, device_w, device_h, window);
+    let (layers, _) = background_layers(state, &assets.hero_src, device_w, device_h, window);
 
     // background: a 180deg gradient, #101010 to #0a0a0a
     let shell_bg = art::art(&format!("bp-game-hero-shell:{device_h}"), move |_| {
@@ -95,7 +100,6 @@ pub fn render(state: &mut HeroState, props: HeroProps, window: &mut Window) -> A
         &props,
         &assets.logo_src,
         &assets.assets.title,
-        dominant,
         window,
     );
     div()
@@ -118,7 +122,6 @@ fn overlay_content(
     props: &HeroProps,
     logo_src: &str,
     title: &str,
-    dominant: Option<Rgba>,
     window: &mut Window,
 ) -> AnyElement {
     let scale = window.scale_factor();
@@ -187,7 +190,7 @@ fn overlay_content(
                 .text_color(crate::theme::white(0.8))
                 .child(description),
         )
-        .child(actions(props, dominant, window))
+        .child(actions(props, window))
         .into_any_element()
 }
 
@@ -196,10 +199,28 @@ fn overlay_content(
 /// window's `game::finished_step`).
 fn library_game_action(
     props: &HeroProps,
-) -> (gpui::SharedString, &'static str, Option<Handler>, bool) {
+) -> (gpui::SharedString, ActionIcon, Option<Handler>, bool) {
     use crate::app::tr;
     use crate::game::finished_step::{Step, step};
-    match props.download_game.and_then(step) {
+    let step = props.download_game.and_then(step);
+    if step.is_none()
+        && let Some(action) = local_action(props)
+    {
+        let handler = match action {
+            LocalAction::ChooseProgram => props.on_select_executable.clone(),
+            LocalAction::ChooseGameFile => props.on_open_settings.clone(),
+            LocalAction::InstallOnSteam | LocalAction::OpenDownloads => {
+                let game = props.operational.cloned();
+                Handler::new(move |_, cx| {
+                    if let Some(game) = &game {
+                        action.run(game, cx);
+                    }
+                })
+            }
+        };
+        return (action.label(), action.icon(), Some(handler), false);
+    }
+    let (label, icon, action, disabled) = match step {
         Some(Step::Checking) => (tr("downloads.checking_files"), "hourglass", None, true),
         Some(Step::Extracting) => (tr("game_details.extracting"), "archive", None, true),
         Some(Step::Extract) => (
@@ -227,7 +248,18 @@ fn library_game_action(
             Some(props.on_download.clone()),
             is_downloading(props.download_game),
         ),
-    }
+    };
+    (label, ActionIcon::Glyph(icon), action, disabled)
+}
+
+/// What the main button does without Hydra's servers: the download under
+/// way, else what the game itself needs.
+fn local_action(props: &HeroProps) -> Option<LocalAction> {
+    props
+        .download_game
+        .and_then(local_games::action)
+        .filter(|action| *action == LocalAction::OpenDownloads)
+        .or_else(|| props.operational.and_then(local_games::action))
 }
 
 /// The game is downloading: active, or extracting.
@@ -236,7 +268,7 @@ fn is_downloading(game: Option<&LibraryGame>) -> bool {
 }
 
 /// The hero's actions.
-fn actions(props: &HeroProps, dominant: Option<Rgba>, window: &mut Window) -> AnyElement {
+fn actions(props: &HeroProps, window: &mut Window) -> AnyElement {
     let game = props.operational;
     let is_playable_classics = game.is_some_and(|g| {
         g.shop() == "launchbox"
@@ -250,13 +282,18 @@ fn actions(props: &HeroProps, dominant: Option<Rgba>, window: &mut Window) -> An
         || is_playable_classics
         || game.is_some()
         || props.can_add_to_library;
-    let catalog_actions = game.is_none() && props.can_add_to_library;
+    // a game out of the library: Add to Library, and next to it Download
+    // Game, or for a Steam game Install on Steam (then the main one) without
+    // Hydra's servers
+    let steam_app = (!ONLINE_SERVICES && props.shop == "steam").then_some(props.object_id);
+    let catalog_actions =
+        game.is_none() && props.can_add_to_library && (ONLINE_SERVICES || steam_app.is_some());
     let show_favorite = game.is_some();
     let show_cloud = props.cloud.is_some();
     let last_right = props.sidebar_entry.clone();
     let down = props.down.clone();
     let item = FocusOverrideTarget::item;
-    let home = nav::get_item_focus_target(nav_ids::sidebar_item_ids::HOME);
+    let home = nav::get_item_focus_target(crate::big_picture::layout::sidebar::first_item_id());
 
     let overrides = |left: FocusOverrideTarget, right: FocusOverrideTarget| {
         FocusOverrides::new()
@@ -336,42 +373,70 @@ fn actions(props: &HeroProps, dominant: Option<Rgba>, window: &mut Window) -> An
         let mut launch = Button::new(ids::HERO_PRIMARY_ACTION_ID, exact("Launch Game"))
             .icon("play-fill", 24.)
             .on_click(play_handler)
-            .navigation_overrides(primary_overrides.clone());
+            .navigation_overrides(primary_overrides.clone())
+            .accent();
         launch.icon_right = true;
-        launch.color = dominant;
         (Some(launch), None, options_button(show_favorite))
     } else if game.is_some() {
         let (label, icon, action, disabled) = library_game_action(props);
         let mut download = Button::new(ids::HERO_PRIMARY_ACTION_ID, label)
-            .icon(icon, 24.)
             .disabled(disabled)
-            .navigation_overrides(primary_overrides.clone());
+            .navigation_overrides(primary_overrides.clone())
+            .accent();
+        download = match icon {
+            ActionIcon::Glyph(name) => download.icon(name, 24.),
+            ActionIcon::Asset(name) => download.icon_asset(name, 24.),
+        };
         if let Some(action) = action {
             download = download.on_click(action);
         }
-        download.color = dominant;
         (Some(download), None, options_button(true))
     } else if !props.can_add_to_library {
         (None, None, None)
     } else {
-        let mut add = Button::new(ids::HERO_PRIMARY_ACTION_ID, exact("Add to Library"))
-            .icon("plus-circle", 24.)
-            .on_click(props.on_add_to_library.clone())
-            .navigation_overrides(primary_overrides.clone());
-        add.color = dominant;
-        let options = Button::new(ids::HERO_DOWNLOAD_OPTIONS_ID, exact("Download Game"))
-            .variant(Variant::Secondary)
-            .icon("download-simple", 24.)
-            .on_click(props.on_download.clone())
-            .navigation_overrides(overrides(
-                item(ids::HERO_PRIMARY_ACTION_ID),
-                if show_favorite {
-                    item(ids::HERO_OPEN_SETTINGS_ID)
-                } else {
-                    last_right.clone()
-                },
-            ));
-        (Some(add), Some(options), None)
+        let add = |id: &str| {
+            Button::new(id, exact("Add to Library"))
+                .icon("plus-circle", 24.)
+                .on_click(props.on_add_to_library.clone())
+        };
+        let (main, second) = match steam_app {
+            // installed from here, the game joins the library too
+            Some(app_id) => {
+                let (app_id, add_to_library) =
+                    (app_id.to_string(), props.on_add_to_library.clone());
+                let install = LocalAction::InstallOnSteam
+                    .button(ids::HERO_PRIMARY_ACTION_ID)
+                    .on_click(Handler::new(move |window, cx| {
+                        (add_to_library.0)(window, cx);
+                        local_games::install_on_steam(&app_id);
+                    }));
+                (install, Some(add(ids::HERO_DOWNLOAD_OPTIONS_ID)))
+            }
+            None => (
+                add(ids::HERO_PRIMARY_ACTION_ID),
+                ONLINE_SERVICES.then(|| {
+                    Button::new(ids::HERO_DOWNLOAD_OPTIONS_ID, exact("Download Game"))
+                        .icon("download-simple", 24.)
+                        .on_click(props.on_download.clone())
+                }),
+            ),
+        };
+        let main = main
+            .navigation_overrides(primary_overrides.clone())
+            .accent();
+        let second = second.map(|button| {
+            button
+                .variant(Variant::Secondary)
+                .navigation_overrides(overrides(
+                    item(ids::HERO_PRIMARY_ACTION_ID),
+                    if show_favorite {
+                        item(ids::HERO_OPEN_SETTINGS_ID)
+                    } else {
+                        last_right.clone()
+                    },
+                ))
+        });
+        (Some(main), second, None)
     };
 
     let cloud = props.cloud.clone().map(|(icon, label)| {

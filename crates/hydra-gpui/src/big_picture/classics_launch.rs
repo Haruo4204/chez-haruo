@@ -43,7 +43,10 @@ const fn failure(title: &'static str, message: &'static str, opens_settings: boo
 /// The notice for the codes the others don't cover.
 const FALLBACK: Notice = failure(
     "Launch failed",
-    "Hydra could not launch this Classics game.",
+    concat!(
+        hydra_brand::name!(),
+        " could not launch this Classics game."
+    ),
     false,
 );
 
@@ -72,12 +75,19 @@ fn game_notice(error: &LaunchError) -> Notice {
         ),
         LaunchError::PlatformUnknown => failure(
             "Platform not supported",
-            "Hydra could not identify an emulator for this platform.",
+            concat!(
+                hydra_brand::name!(),
+                " could not identify an emulator for this platform."
+            ),
             false,
         ),
         LaunchError::RecompilationNeedsSetup { .. } => failure(
             "PC version not ready",
-            "Open this game in Hydra to choose the ROM for its PC version.",
+            concat!(
+                "Open this game in ",
+                hydra_brand::name!(),
+                " to choose the ROM for its PC version."
+            ),
             false,
         ),
         LaunchError::NoDisc => failure(
@@ -87,22 +97,38 @@ fn game_notice(error: &LaunchError) -> Notice {
         ),
         LaunchError::DiscMissing => failure(
             "Game file not found",
-            "This game's file isn't where it used to be. If you moved it, choose its new location in Hydra.",
+            concat!(
+                "This game's file isn't where it used to be. If you moved it, choose its new location in ",
+                hydra_brand::name!(),
+                "."
+            ),
             false,
         ),
         LaunchError::RecompilationNeedsPortUpdate { .. } => failure(
             "Update needed",
-            "Update this game once in Hydra before playing it.",
+            concat!(
+                "Update this game once in ",
+                hydra_brand::name!(),
+                " before playing it."
+            ),
             false,
         ),
         LaunchError::RecompilationFolderMissing { .. } => failure(
             "Game folder not found",
-            "This game's folder isn't where it used to be. If you moved it, link it again in Hydra.",
+            concat!(
+                "This game's folder isn't where it used to be. If you moved it, link it again in ",
+                hydra_brand::name!(),
+                "."
+            ),
             false,
         ),
         LaunchError::RecompilationProgramMissing { .. } => failure(
             "Game program not found",
-            "This game's program is missing from its folder. Update or reinstall it in Hydra.",
+            concat!(
+                "This game's program is missing from its folder. Update or reinstall it in ",
+                hydra_brand::name!(),
+                "."
+            ),
             false,
         ),
         LaunchError::PkgInstalling => Notice {
@@ -113,7 +139,10 @@ fn game_notice(error: &LaunchError) -> Notice {
         },
         LaunchError::PkgUnreadable => failure(
             "Unsupported PKG",
-            "Hydra could not read this package. Install and launch it from RPCS3 directly.",
+            concat!(
+                hydra_brand::name!(),
+                " could not read this package. Install and launch it from RPCS3 directly."
+            ),
             false,
         ),
         _ => FALLBACK,
@@ -141,7 +170,11 @@ fn library_toast(error: &LaunchError) -> (&'static str, &'static str) {
         ),
         LaunchError::RecompilationNeedsSetup { .. } => (
             "PC version not ready",
-            "Open this game in Hydra to choose the ROM for its PC version.",
+            concat!(
+                "Open this game in ",
+                hydra_brand::name!(),
+                " to choose the ROM for its PC version."
+            ),
         ),
         LaunchError::NoDisc => (
             "No disc found",
@@ -149,19 +182,35 @@ fn library_toast(error: &LaunchError) -> (&'static str, &'static str) {
         ),
         LaunchError::DiscMissing => (
             "Game file not found",
-            "This game's file isn't where it used to be. If you moved it, choose its new location in Hydra.",
+            concat!(
+                "This game's file isn't where it used to be. If you moved it, choose its new location in ",
+                hydra_brand::name!(),
+                "."
+            ),
         ),
         LaunchError::RecompilationNeedsPortUpdate { .. } => (
             "Update needed",
-            "Update this game once in Hydra before playing it.",
+            concat!(
+                "Update this game once in ",
+                hydra_brand::name!(),
+                " before playing it."
+            ),
         ),
         LaunchError::RecompilationFolderMissing { .. } => (
             "Game folder not found",
-            "This game's folder isn't where it used to be. If you moved it, link it again in Hydra.",
+            concat!(
+                "This game's folder isn't where it used to be. If you moved it, link it again in ",
+                hydra_brand::name!(),
+                "."
+            ),
         ),
         LaunchError::RecompilationProgramMissing { .. } => (
             "Game program not found",
-            "This game's program is missing from its folder. Update or reinstall it in Hydra.",
+            concat!(
+                "This game's program is missing from its folder. Update or reinstall it in ",
+                hydra_brand::name!(),
+                "."
+            ),
         ),
         _ => (FALLBACK.title, FALLBACK.message),
     }
@@ -302,7 +351,12 @@ pub fn render_pending(object_id: Option<&str>, window: &mut Window) {
     let modal = ConfirmationModal {
         layer_id: "classics-launch-already-running-confirmation".into(),
         title: "RPCS3 is already running".into(),
-        description: "Close the current RPCS3 session before launching this game, or force Hydra to start it again.".into(),
+        description: concat!(
+            "Close the current RPCS3 session before launching this game, or force ",
+            hydra_brand::name!(),
+            " to start it again."
+        )
+        .into(),
         confirm_label: "Launch Anyway".into(),
         cancel_label: "Cancel".into(),
         on_close: Handler::new(|_, cx| close(cx)),

@@ -79,8 +79,8 @@ impl GamePage {
             .map(|b| f32::from(b.size.width))
             .unwrap_or(1200.0);
         let container = page - 9.0 - 48.0;
-        // custom games have no sidebar
-        if self.route.shop == "custom" {
+        // custom games and the simple page have no sidebar
+        if !hydra_core::config::ONLINE_SERVICES || self.route.shop == "custom" {
             return (0.0, container, container.min(800.0));
         }
         let sidebar = (container * 0.28).clamp(280.0, 380.0);
@@ -185,20 +185,29 @@ impl GamePage {
         // the description header needs shop details, similar games only
         // take Steam and LaunchBox games, and custom games have no reviews
         let shop = self.route.shop.clone();
-        let show_header = !self.loaded || self.details.is_some();
+        // the simple page keeps the header for console games only
+        let show_header = (hydra_core::config::ONLINE_SERVICES || shop == "launchbox")
+            && (!self.loaded || self.details.is_some());
         let scale = window.scale_factor();
         let description = self.lazy_part("description", |p| {
             Some(p.render_description(column, scale, cx).into_any_element())
         });
-        let similar = if shop == "steam" || shop == "launchbox" {
-            self.lazy_part("similar", |p| {
-                p.render_similar(column, now, scale, cx)
-                    .map(IntoElement::into_any_element)
-            })
-        } else {
+        // without the sidebar, a console game's details follow its description
+        let launchbox = if hydra_core::config::ONLINE_SERVICES {
             None
+        } else {
+            self.lazy_part("launchbox", |p| p.render_launchbox_details(now, cx))
         };
-        let reviews = if shop != "custom" {
+        let similar =
+            if hydra_core::config::ONLINE_SERVICES && (shop == "steam" || shop == "launchbox") {
+                self.lazy_part("similar", |p| {
+                    p.render_similar(column, now, scale, cx)
+                        .map(IntoElement::into_any_element)
+                })
+            } else {
+                None
+            };
+        let reviews = if hydra_core::config::ONLINE_SERVICES && shop != "custom" {
             self.lazy_part("reviews", |p| {
                 p.render_reviews(column, window, cx)
                     .map(IntoElement::into_any_element)
@@ -207,7 +216,9 @@ impl GamePage {
             None
         };
         let reviews_anchor = self.reviews_anchor.clone();
-        let prompt = self.render_review_prompt(column, now, cx);
+        let prompt = hydra_core::config::ONLINE_SERVICES
+            .then(|| self.render_review_prompt(column, now, cx))
+            .flatten();
         let _ = content_w;
 
         // .game-details__description-content: gap 12px, the 800px column, centered
@@ -230,6 +241,7 @@ impl GamePage {
             .children(prompt)
             .child(div().w(px(column)).child(gallery))
             .child(div().w(px(column)).children(description))
+            .children(launchbox.map(|l| div().w(px(column)).child(l)))
             .children(similar.map(|s| div().w(px(column)).child(s)))
             .children(reviews.map(|r| track_bounds(div().w(px(column)).child(r), &reviews_anchor)))
     }

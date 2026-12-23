@@ -4,7 +4,8 @@
 //! window's display. The main window is hidden while it is open and comes
 //! back when it closes. It opens from `--big-picture`, the
 //! `launchInBigPicture` preference and the title bar's button, on `/library`
-//! or `/` (`bigPictureLaunchToLibraryPage`, else `launchToLibraryPage`).
+//! or `/` (`bigPictureLaunchToLibraryPage`, else `launchToLibraryPage`);
+//! always on `/library` without Hydra's servers.
 //!
 //! Modules: `app.rs` is the root, `router.rs` the routes and the history,
 //! `theme.rs` the tokens, `nav/` the focus and navigation system, `layout/`
@@ -19,6 +20,7 @@ pub mod dev;
 pub mod images;
 pub mod layout;
 pub mod library;
+pub mod local_games;
 pub mod modals;
 pub mod motion;
 pub mod nav;
@@ -107,6 +109,10 @@ fn start_path() -> String {
     if let Some(path) = dev::start_path() {
         return path;
     }
+    // Home shows the store's games
+    if !hydra_core::config::ONLINE_SERVICES {
+        return "/library".into();
+    }
     let preferences = prefs::get();
     let library = match preferences
         .get("bigPictureLaunchToLibraryPage")
@@ -190,7 +196,7 @@ fn open_with(startup: bool, cx: &mut App) {
         .window_bounds(Some(window_bounds))
         // frameless
         .titlebar(Some(TitlebarOptions {
-            title: Some("Hydra Big Picture".into()),
+            title: Some(concat!(hydra_brand::name!(), " Big Picture").into()),
             appears_transparent: true,
             traffic_light_position: None,
         }))

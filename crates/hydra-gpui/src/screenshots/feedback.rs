@@ -229,14 +229,7 @@ fn toast_position(prefs: &Map<String, Value>) -> String {
 
 /// Show the toast. UI thread.
 fn present(prefs: &Map<String, Value>, toast: ToastContent, cx: &mut gpui::App) {
-    let custom = uses_custom_notifications(prefs)
-        || (cfg!(target_os = "linux")
-            && prefs
-                .get("achievementCustomNotificationsEnabled")
-                .and_then(Value::as_bool)
-                != Some(false)
-            && crate::game_overlay::in_game_available(cx));
-    if custom
+    if uses_custom_notifications(prefs)
         && let Some(presenter) = PRESENTER.with(|p| p.borrow().clone())
         && presenter.present(&toast_position(prefs), &toast, cx)
     {

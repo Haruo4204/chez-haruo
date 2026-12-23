@@ -447,7 +447,7 @@ pub fn card_large(
                 .h_full()
                 .w(px(bar_w))
                 .rounded(px(4.))
-                .bg(hex(theme::MUTED))
+                .bg(crate::palette::accent())
         };
         // div.library-game-card-large__info-bar (around the achievement
         // progress)

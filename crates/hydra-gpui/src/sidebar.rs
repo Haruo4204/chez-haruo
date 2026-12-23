@@ -42,8 +42,8 @@ const LABEL_LINE_HEIGHT: f32 = 1.35;
 const LABEL_VERTICAL_OFFSET: f32 = 1.;
 const PROFILE_NAME_LINE_HEIGHT: f32 = 20.;
 const OVERSCAN: usize = 5;
-/// The list's top inside the sidebar: 8 + profile 67 + menu 244 + 16 + search 40 + 16.
-const LIST_TOP: f32 = 391.0;
+/// The list's top inside the sidebar, signed out: 8 + menu 164 + 16 + search 40 + 16.
+const LIST_TOP: f32 = 244.0;
 /// The white wash over the selected row (and a lit row, at its light).
 const ROW_WASH: f32 = 0.1;
 /// The gliding row's shadow, at full lift: drawn from this lift up, this
@@ -389,6 +389,8 @@ impl Sidebar {
         // the lifted row hides the rows it passes: the same wash, opaque
         let base_bg = if fx.lifted {
             opaque_wash(theme::DARK_BACKGROUND, wash)
+        } else if active {
+            crate::palette::selected()
         } else {
             white(wash)
         };
@@ -429,9 +431,14 @@ impl Sidebar {
                         .size(px(20.))
                         .text_color(hex(theme::MUTED)),
                 ),
-                _ => d,
+                _ => d.child(
+                    svg()
+                        .path(icon("gamepad-2"))
+                        .size(px(20.))
+                        .text_color(hex(theme::SUBTLE)),
+                ),
             })
-            .when(row.library_badge != 0, |d| {
+            .when(row.library_badge != 0 && icon_art.is_some(), |d| {
                 // .steam-library-badge--sidebar: 12px at right/bottom -3px
                 // (its blur(4px) backdrop isn't drawn).
                 let w = if row.badge_both { 20.0 } else { 12.0 };
@@ -534,7 +541,10 @@ impl Sidebar {
                 })
                 .hover(move |s| {
                     apply::hover(
-                        apply::hover(s.bg(white(0.15)).opacity(1.0), item_slot),
+                        apply::hover(
+                            s.bg(crate::palette::row_hover(active)).opacity(1.0),
+                            item_slot,
+                        ),
                         button_slot,
                     )
                 })
@@ -673,7 +683,11 @@ fn menu_item(
         .relative()
         .h(px(36.))
         .rounded(px(4.))
-        .bg(if active { white(0.1) } else { white(0.0) })
+        .bg(if active {
+            crate::palette::selected()
+        } else {
+            white(0.0)
+        })
         // flex before the theme: its direction, alignment and padding win
         .flex()
         .items_center()
@@ -698,7 +712,12 @@ fn menu_item(
                 button,
             )
         })
-        .hover(move |s| apply::hover(apply::hover(s.bg(white(0.15)), item), button))
+        .hover(move |s| {
+            apply::hover(
+                apply::hover(s.bg(crate::palette::row_hover(active)), item),
+                button,
+            )
+        })
         .cursor_pointer()
         // .sidebar__menu-item-button: Tab, Enter / Space, the ring
         .map(crate::components::focus::keyboard_button)
@@ -1297,29 +1316,20 @@ impl Sidebar {
             .gap(px(4.))
             .pb(px(8.))
             .child(entry(
-                "home",
-                glyph_el("home", RouteName::Home),
-                tr("sidebar.home"),
-                "/",
-                RouteName::Home,
-                0.0,
-                cx,
-            ))
-            .child(entry(
-                "catalogue",
-                glyph_el("apps", RouteName::Catalogue),
-                tr("sidebar.catalogue"),
-                "/catalogue",
-                RouteName::Catalogue,
-                0.0,
-                cx,
-            ))
-            .child(entry(
                 "library",
                 glyph_el("book", RouteName::Library),
                 tr("sidebar.library"),
                 "/library",
                 RouteName::Library,
+                0.0,
+                cx,
+            ))
+            .child(entry(
+                "storage",
+                glyph_el("hard-drive-18", RouteName::Storage),
+                tr("sidebar.storage"),
+                "/storage",
+                RouteName::Storage,
                 0.0,
                 cx,
             ))
@@ -1613,7 +1623,10 @@ impl Sidebar {
             })
             .children(scrollbar);
 
-        let (profile_first, profile_last) = if profile_at_end {
+        // no account: no "Sign in" row
+        let (profile_first, profile_last) = if !signed_in {
+            (None, None)
+        } else if profile_at_end {
             (None, Some(profile))
         } else {
             (Some(profile), None)

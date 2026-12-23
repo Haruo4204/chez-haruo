@@ -40,6 +40,7 @@ mod reviews;
 pub(crate) mod rich;
 mod side;
 mod side_achievements;
+mod steam_install;
 mod torrent_step;
 mod torrent_tree;
 mod transfer_ui;
@@ -118,6 +119,7 @@ use gpui::{
     ScrollWheelEvent, SharedString, Styled, Window, canvas, div, prelude::*, px,
 };
 use hydra_core::api::HydraApi;
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library::Presentation;
 use hydra_media::images::Loader;
 use hydra_store::{html, steam};
@@ -570,6 +572,11 @@ pub struct GamePage {
     /// A pin/add-to-library write is running (the buttons wait); favorites
     /// show at once (services/favorites.rs).
     library_action_pending: bool,
+    /// The scan that looks for this game's program after Steam installed it
+    /// ran once (steam_install.rs).
+    steam_install_scanned: bool,
+    /// whether Steam has the game installed (read once, steam_install.rs)
+    steam_has_game: std::cell::OnceCell<bool>,
     /// The favorite heart's fill, pop and burst.
     favorite_fx: crate::components::like_burst::LikeBurst,
     /// The Customization tab's artwork was asked for (assets::prefetch).
@@ -665,8 +672,10 @@ impl GamePage {
 
         page.update_review_prompt();
         page.start_fetching();
-        page.fetch_download_options(cx);
-        page.fetch_ports(cx);
+        if ONLINE_SERVICES {
+            page.fetch_download_options(cx);
+            page.fetch_ports(cx);
+        }
         // the watcher's refreshed list for this game
         page.achievement_target = page.achievement_identity();
         crate::services::achievements::viewing(
@@ -842,8 +851,9 @@ impl GamePage {
                     .filter(|p| p == "week" || p == "all")
                     .unwrap_or_else(|| "week".into()),
             ),
-            leaderboards_enabled: crate::data::local_storage(&shared.db, "features")
-                .is_some_and(|f| f.contains("GLOBAL_LEADERBOARDS")),
+            leaderboards_enabled: ONLINE_SERVICES
+                && crate::data::local_storage(&shared.db, "features")
+                    .is_some_and(|f| f.contains("GLOBAL_LEADERBOARDS")),
             review_prompt: false,
             loaded: false,
             skeleton_started: opened_at,
@@ -893,6 +903,8 @@ impl GamePage {
             lightbox: None,
             download: Default::default(),
             library_action_pending: false,
+            steam_install_scanned: false,
+            steam_has_game: Default::default(),
             favorite_fx: Default::default(),
             artwork_prefetched: false,
             options: None,
@@ -971,7 +983,11 @@ impl GamePage {
     fn on_window_activation(&mut self, active: bool, cx: &mut Context<Self>) {
         // the cloud save status and file browser check again on focus
         if active {
-            crate::cloud_save::page::on_window_focus();
+            if ONLINE_SERVICES {
+                crate::cloud_save::page::on_window_focus();
+            }
+            // back from Steam, which may have finished installing the game
+            self.link_steam_install(cx);
         }
         let Some(player) = self.player.as_mut() else {
             self.held_while_inactive = false;
@@ -1273,6 +1289,10 @@ impl GamePage {
                 self.tx.clone(),
             );
         }
+        // the rest feeds the sidebar, similar games and reviews
+        if !ONLINE_SERVICES {
+            return;
+        }
         data::fetch_stats(
             self.api.clone(),
             db.clone(),
@@ -1452,15 +1472,21 @@ impl GamePage {
     }
 
     /// The about section without a description: the no_shop_details text
-    /// (nothing for custom games, which never get here).
-    fn no_shop_details(&self) -> DescBlock {
-        DescBlock::Paragraph(rich::Rich::plain(self.tr("game_details.no_shop_details")))
+    /// (nothing for custom games, which never get here, and on the simple
+    /// page).
+    fn no_shop_details(&self) -> Vec<DescBlock> {
+        if !ONLINE_SERVICES {
+            return Vec::new();
+        }
+        vec![DescBlock::Paragraph(rich::Rich::plain(
+            self.tr("game_details.no_shop_details"),
+        ))]
     }
 
     fn apply_details(&mut self, details: Option<steam::AppDetails>) {
         self.details_done = true;
         let Some(details) = details else {
-            self.desc = vec![self.no_shop_details()];
+            self.desc = self.no_shop_details();
             return;
         };
         if !details.name.is_empty() {
@@ -1546,7 +1572,7 @@ impl GamePage {
             .map(|block| desc_block(block, &mut image_index))
             .collect();
         if details.about_the_game.is_empty() {
-            self.desc = vec![self.no_shop_details()];
+            self.desc = self.no_shop_details();
         }
         // HYDRA_DEV_DESC_IMAGE=<url or path>: a description image first (dev)
         if let Ok(src) = std::env::var("HYDRA_DEV_DESC_IMAGE") {
@@ -1937,7 +1963,8 @@ impl GamePage {
     fn everything_loaded(&self) -> bool {
         self.loaded
             && self.details_done
-            && (self.route.shop == "custom"
+            && (!ONLINE_SERVICES
+                || self.route.shop == "custom"
                 || (!self.reviews.loading
                     && self.similar.is_some()
                     && self.stats.is_some()
@@ -1982,7 +2009,9 @@ impl Render for GamePage {
         }
         if !self.reviews.opened {
             self.reviews.opened = true;
-            self.reviews_open(cx);
+            if ONLINE_SERVICES {
+                self.reviews_open(cx);
+            }
         }
         self.screenshots_entity(cx);
 
@@ -2092,9 +2121,10 @@ impl Render for GamePage {
             Some(p.render_hero(now, window, cx).into_any_element())
         });
         let body = self.render_body(now, window, cx);
-        // custom games have no sidebar
         self.port_tip_frame(window, cx);
-        let sidebar = (self.route.shop != "custom").then(|| self.render_sidebar(now, window, cx));
+        // custom games and the simple page have no sidebar
+        let sidebar = (ONLINE_SERVICES && self.route.shop != "custom")
+            .then(|| self.render_sidebar(now, window, cx));
         let overlays = self.render_overlays(now, window, cx);
         let randomizer = self.render_randomizer(now, window, cx);
         animating |= std::mem::take(&mut self.needs_frame);

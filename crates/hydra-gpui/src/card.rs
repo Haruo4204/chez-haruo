@@ -610,7 +610,8 @@ pub fn card(
                 frost_badge(frost.clone(), cover_bounds.clone(), native)
                     .flex()
                     .items_center()
-                    .p(px(5.))
+                    .h(px(24.))
+                    .px(px(6.))
                     .gap(px(4.))
                     .child(
                         svg()
@@ -710,7 +711,7 @@ pub fn card(
                 .h_full()
                 .w(px(bar_w))
                 .rounded(px(4.))
-                .bg(hex(theme::MUTED))
+                .bg(crate::palette::accent())
         };
         div()
             .absolute()
@@ -772,7 +773,7 @@ pub fn card(
             )
     });
 
-    // The image icon of a card with no art at all (under the sheen).
+    // The title of a card with no art at all (under the sheen).
     let no_art_icon = (mode == ArtMode::None).then(|| {
         div()
             .absolute()
@@ -780,11 +781,17 @@ pub fn card(
             .flex()
             .items_center()
             .justify_center()
+            .p(px(16.))
             .child(
-                svg()
-                    .path(icon("image-48"))
-                    .size(px(48.))
-                    .text_color(white(0.3)),
+                div()
+                    .w_full()
+                    .text_center()
+                    .text_size(px(20.))
+                    .line_height(px(26.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(crate::palette::accent())
+                    .line_clamp(4)
+                    .child(info.title.clone()),
             )
     });
 

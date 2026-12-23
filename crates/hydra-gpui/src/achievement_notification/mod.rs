@@ -47,7 +47,6 @@ type Fallback = Box<dyn FnOnce(&mut App, usize, bool)>;
 enum Host {
     Window,
     Layer,
-    InGame,
 }
 
 struct Batch {
@@ -60,7 +59,6 @@ struct Batch {
 struct Item {
     id: u64,
     batch: u64,
-    preview: bool,
     data: CardData,
     /// the icon is in, or its 2s ran out (the window host waits for it)
     ready: bool,
@@ -227,10 +225,7 @@ pub fn publish(achievements: &[NotificationInfo], fallback: Fallback, cx: &mut A
     if !custom_enabled() || achievements.is_empty() {
         return false;
     }
-    if !windowed()
-        && !crate::shell::main_window_active(cx)
-        && !crate::game_overlay::in_game_available(cx)
-    {
+    if !windowed() && !crate::shell::main_window_active(cx) {
         return false;
     }
     enqueue(&position(), achievements.to_vec(), fallback, cx);
@@ -245,7 +240,7 @@ pub fn publish_combined(
     fallback: Fallback,
     cx: &mut App,
 ) -> bool {
-    if !custom_enabled() || (!windowed() && !crate::game_overlay::in_game_available(cx)) {
+    if !custom_enabled() || !windowed() {
         return false;
     }
     enqueue_combined(games, achievements, fallback, cx);
@@ -280,52 +275,6 @@ pub fn show_test(cx: &mut App) {
         return;
     }
     enqueue(&position(), test_achievements(), Box::new(|_, _, _| {}), cx);
-}
-
-pub(crate) fn preview_achievement(info: Option<NotificationInfo>, cx: &mut App) {
-    if let Some(info) = info.or_else(|| test_achievements().into_iter().next()) {
-        push_preview(card_of(&info), info.icon_url, cx);
-    }
-}
-
-pub(crate) fn preview_combined(count: usize, cx: &mut App) {
-    push_preview(combined_card(1, count), String::new(), cx);
-}
-
-pub(crate) fn preview_screenshot(game: String, failed: bool, cx: &mut App) {
-    let title = tr(if failed {
-        "screenshots_capture.capture_failed"
-    } else {
-        "screenshots_capture.captured"
-    });
-    push_preview(
-        screenshot_card(&crate::screenshots::ToastContent {
-            title: title.to_string(),
-            description: game,
-            variant: if failed {
-                "screenshot-error"
-            } else {
-                "screenshot"
-            },
-        }),
-        String::new(),
-        cx,
-    );
-}
-
-fn push_preview(mut card: CardData, icon: String, cx: &mut App) {
-    card.description = if card.description.is_empty() {
-        tr("overlay_panel.preview")
-    } else {
-        format!("{} · {}", tr("overlay_panel.preview"), card.description).into()
-    };
-    push_batch(
-        &position(),
-        vec![(card, icon)],
-        Box::new(|_, _, _| {}),
-        Delivery::Preview,
-        cx,
-    );
 }
 
 fn card_of(info: &NotificationInfo) -> CardData {
@@ -384,7 +333,7 @@ fn enqueue_combined(games: usize, achievements: usize, fallback: Fallback, cx: &
         &position(),
         vec![(combined_card(games, achievements), String::new())],
         fallback,
-        Delivery::WindowOrGame,
+        Delivery::Window,
         cx,
     );
 }
@@ -400,17 +349,13 @@ impl crate::screenshots::ToastPresenter for ScreenshotPresenter {
         &self,
         position: &str,
         toast: &crate::screenshots::ToastContent,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> bool {
-        if !windowed() && !crate::game_overlay::in_game_available(cx) {
+        if !windowed() {
             return false;
         }
-        if windowed() {
-            let (position, toast) = (position.to_string(), toast.clone());
-            crate::ui_thread::invoke(move |cx| enqueue_screenshot(&position, toast, cx));
-        } else {
-            enqueue_screenshot(position, toast.clone(), cx);
-        }
+        let (position, toast) = (position.to_string(), toast.clone());
+        crate::ui_thread::invoke(move |cx| enqueue_screenshot(&position, toast, cx));
         true
     }
 
@@ -470,7 +415,7 @@ fn enqueue_screenshot(position: &str, toast: crate::screenshots::ToastContent, c
         Box::new(move |_, _, _| {
             crate::services::notify::show_silent(toast.title, toast.description)
         }),
-        Delivery::WindowOrGame,
+        Delivery::Window,
         cx,
     );
 }
@@ -491,8 +436,8 @@ fn screenshot_card(toast: &crate::screenshots::ToastContent) -> CardData {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Delivery {
     Any,
-    WindowOrGame,
-    Preview,
+    /// Only the Windows notification window
+    Window,
 }
 
 fn push_batch(
@@ -509,10 +454,6 @@ fn push_batch(
     let starts_run = entity.read(cx).queue.is_empty();
     let host = if !starts_run {
         entity.read(cx).host
-    } else if crate::game_overlay::start_card(cx) {
-        Some(Host::InGame)
-    } else if delivery == Delivery::Preview {
-        None
     } else if windowed() {
         Some(Host::Window)
     } else if delivery == Delivery::Any && crate::shell::main_window_active(cx) {
@@ -522,8 +463,7 @@ fn push_batch(
     };
     let Some(host) = host.filter(|host| match delivery {
         Delivery::Any => true,
-        Delivery::WindowOrGame => *host != Host::Layer,
-        Delivery::Preview => *host == Host::InGame,
+        Delivery::Window => *host == Host::Window,
     }) else {
         fallback(cx, 0, true);
         return;
@@ -550,7 +490,6 @@ fn push_batch(
             o.queue.push_back(Item {
                 id,
                 batch,
-                preview: delivery == Delivery::Preview,
                 data,
                 ready: host == Host::Layer || url.is_empty(),
                 measured: None,
@@ -612,82 +551,6 @@ fn fallback_run(entity: &Entity<Overlay>, cx: &mut App) {
     }
 }
 
-pub(crate) fn reroute(cx: &mut App) {
-    let Some(entity) = entity(cx) else { return };
-    if entity.read(cx).host != Some(Host::InGame) {
-        return;
-    }
-    let host = if windowed() {
-        Host::Window
-    } else if crate::shell::main_window_active(cx) {
-        Host::Layer
-    } else {
-        fallback_run(&entity, cx);
-        return;
-    };
-    entity.update(cx, |overlay, cx| {
-        overlay.queue.retain(|item| !item.preview);
-        overlay
-            .batches
-            .retain(|batch, _| overlay.queue.iter().any(|item| item.batch == *batch));
-        overlay.host = (!overlay.queue.is_empty()).then_some(host);
-        overlay.started = None;
-        overlay.wake = None;
-        for item in &mut overlay.queue {
-            item.measured = None;
-            if host == Host::Layer {
-                item.ready = true;
-            }
-        }
-        cx.notify();
-    });
-    if host == Host::Window && !entity.read(cx).queue.is_empty() && !open_window(&entity, cx) {
-        fallback_run(&entity, cx);
-    }
-}
-
-pub(crate) fn in_game_content(cx: &App) -> (bool, Option<String>) {
-    let Some(entity) = entity(cx) else {
-        return (false, None);
-    };
-    let overlay = entity.read(cx);
-    if overlay.host != Some(Host::InGame) || overlay.queue.is_empty() {
-        return (false, None);
-    }
-    (
-        true,
-        NotificationWindow::card_due(overlay).then(|| overlay.position.clone()),
-    )
-}
-
-pub(crate) fn in_game_animating(cx: &App) -> bool {
-    let Some(entity) = entity(cx) else {
-        return false;
-    };
-    let overlay = entity.read(cx);
-    overlay.pinned.is_none()
-        && overlay
-            .started
-            .is_none_or(|started| !is_holding(started.elapsed().as_secs_f32() * 1000.0))
-}
-
-pub(crate) fn in_game_notification_status(cx: &App) -> (Option<(SharedString, bool)>, usize) {
-    let Some(entity) = entity(cx) else {
-        return (None, 0);
-    };
-    let overlay = entity.read(cx);
-    if overlay.host != Some(Host::InGame) {
-        return (None, 0);
-    }
-    let active = overlay
-        .queue
-        .front()
-        .filter(|_| overlay.started.is_some())
-        .map(|item| (item.data.title.clone(), item.preview));
-    let pending = overlay.queue.len() - usize::from(active.is_some());
-    (active, pending)
-}
-
 fn is_holding(elapsed_ms: f32) -> bool {
     (OPENING..SHOWN).contains(&elapsed_ms)
 }
@@ -725,16 +588,6 @@ fn load_icon(
 }
 
 impl Overlay {
-    pub(crate) fn in_game_card(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        (self.host == Some(Host::InGame))
-            .then(|| self.card(window, cx))
-            .flatten()
-    }
-
     fn finish_current(&mut self) {
         if let Some(item) = self.queue.pop_front() {
             if self
@@ -810,7 +663,7 @@ impl Overlay {
             .get_or_insert_with(|| card::measure(&item.data, window));
         let frame = card::frame_for(t);
         // 1.8s to 4s nothing moves: one wake-up at the closing
-        if self.host != Some(Host::InGame) && self.pinned.is_none() {
+        if self.pinned.is_none() {
             if is_holding(t) {
                 if self.wake.is_none() {
                     let wait = Duration::from_secs_f32((SHOWN - t) / 1000.0);

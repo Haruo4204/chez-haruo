@@ -97,15 +97,14 @@ fn windows_resource(manifest: &Path) {
         .collect();
     parts.resize(4, 0);
     let numeric = format!("{},{},{},{}", parts[0], parts[1], parts[2], parts[3]);
-    // CompanyName and LegalCopyright name the publisher the exe is signed as
-    // (tools/package/sign-windows.ps1), so the version info and the
-    // signature agree (LBX-1723). The file is UTF-8, for the copyright sign.
+    // LegalCopyright credits Hydra's authors, whose work this is built on. The
+    // file is UTF-8, for the copyright sign.
     let rc = format!(
         r#"#pragma code_page(65001)
 1 ICON "{icon}"
 STRINGTABLE
 BEGIN
-  2 "Hydra"
+  2 "{name}"
 END
 1 VERSIONINFO
 FILEVERSION {numeric}
@@ -117,13 +116,13 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "HYDRA SOFTWARE LTDA"
-      VALUE "FileDescription", "Hydra"
+      VALUE "CompanyName", "{name}"
+      VALUE "FileDescription", "{name}"
       VALUE "FileVersion", "{version}"
-      VALUE "InternalName", "Hydra"
-      VALUE "LegalCopyright", "Copyright © HYDRA SOFTWARE LTDA"
-      VALUE "OriginalFilename", "Hydra Neo.exe"
-      VALUE "ProductName", "Hydra"
+      VALUE "InternalName", "{name}"
+      VALUE "LegalCopyright", "Modified version of Hydra, Copyright © 2024 Los Broxas"
+      VALUE "OriginalFilename", "{name}.exe"
+      VALUE "ProductName", "{name}"
       VALUE "ProductVersion", "{version}"
     END
   END
@@ -133,6 +132,7 @@ BEGIN
   END
 END
 "#,
+        name = hydra_brand::NAME,
         icon = icon.display().to_string().replace('\\', "/"),
     );
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("hydra.rc");

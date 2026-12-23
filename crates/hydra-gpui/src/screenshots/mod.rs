@@ -74,10 +74,6 @@ pub(crate) fn service() -> Option<Arc<Service>> {
     SERVICE.get().cloned()
 }
 
-pub(crate) fn on_overlay_sessions_change() {
-    input::on_overlay_sessions_change();
-}
-
 impl Service {
     /// The user preferences.
     pub fn preferences(&self) -> Map<String, Value> {

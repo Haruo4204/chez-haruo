@@ -1899,7 +1899,9 @@ pub(crate) fn panel(
     }
     let custom = shop == "custom";
     let signed_in = signed_in();
-    let subscription_notice = !custom && !app::session(cx).read(cx).has_subscription;
+    let subscription_notice = hydra_core::config::ONLINE_SERVICES
+        && !custom
+        && !app::session(cx).read(cx).has_subscription;
     let mut out = div()
         .flex()
         .flex_col()
@@ -1967,7 +1969,7 @@ pub(crate) fn panel(
             ),
         );
     }
-    if !custom && !signed_in {
+    if hydra_core::config::ONLINE_SERVICES && !custom && !signed_in {
         out = out.child(
             div()
                 .text_size(px(theme::HINT_SIZE))

@@ -16,6 +16,7 @@ use gpui::{
 };
 use hydra_bp_data::Obj;
 use hydra_bp_data::helpers::strings::{requirement_rows, supported_languages};
+use hydra_core::config::ONLINE_SERVICES;
 use serde_json::Value;
 
 use super::super::library::art::{self, Made};
@@ -61,10 +62,12 @@ thread_local! {
     /// This render's left target for the sections.
     static SECTIONS_LEFT: std::cell::RefCell<Option<hydra_bp_nav::FocusOverrideTarget>> =
         const { std::cell::RefCell::new(None) };
+    /// This render's first section.
+    static FIRST_SECTION: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 /// The sections' navigation overrides (left: the main content's return
-/// target, right: blocked), with `up` blocked on the stats and `down` on
+/// target, right: blocked), with `up` blocked on the first one and `down` on
 /// the languages.
 fn section_overrides(id: &str) -> hydra_bp_nav::FocusOverrides {
     use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
@@ -72,7 +75,7 @@ fn section_overrides(id: &str) -> hydra_bp_nav::FocusOverrides {
     if let Some(left) = SECTIONS_LEFT.with(|l| l.borrow().clone()) {
         o = o.with(FocusDirection::Left, left);
     }
-    if id == STATS_ID {
+    if FIRST_SECTION.get() == Some(id) {
         o = o.with(FocusDirection::Up, FocusOverrideTarget::Block);
     }
     if id == LANGUAGES_ID {
@@ -152,11 +155,50 @@ fn format_number(value: f64) -> String {
     format!("{}{suffix}", i18n.format_number(scaled))
 }
 
+/// The first section the sidebar shows (the game's stats, with Hydra's
+/// servers).
+fn first_section(
+    shop: &str,
+    details: &Obj,
+    achievements: Option<&[hydra_core::achievements::Achievement]>,
+) -> Option<&'static str> {
+    let store_game = shop != "custom" && shop != "launchbox";
+    if ONLINE_SERVICES && shop != "custom" {
+        Some(STATS_ID)
+    } else if shop == "steam" && has_controller_support(details) {
+        Some(CONTROLLER_SUPPORT_ID)
+    } else if achievements.is_some_and(|a| !a.is_empty()) {
+        Some(ACHIEVEMENTS_ID)
+    } else if ONLINE_SERVICES || !metadata_rows(details, shop == "launchbox").is_empty() {
+        Some(METADATA_ID)
+    } else if store_game {
+        Some(REQUIREMENTS_ID)
+    } else if has_languages(details) {
+        Some(LANGUAGES_ID)
+    } else {
+        None
+    }
+}
+
+/// Where right from the main content leads: the first section, or nowhere
+/// when the sidebar is empty (a custom game).
+pub fn entry(
+    shop: &str,
+    details: &Obj,
+    achievements: Option<&[hydra_core::achievements::Achievement]>,
+) -> hydra_bp_nav::FocusOverrideTarget {
+    first_section(shop, details, achievements).map_or(
+        hydra_bp_nav::FocusOverrideTarget::Block,
+        nav::get_item_focus_target,
+    )
+}
+
 pub fn render(props: SidebarProps, window: &mut Window) -> AnyElement {
     let custom = props.shop == "custom";
     let launchbox = props.shop == "launchbox";
     let details = props.shop_details;
     SECTIONS_LEFT.with(|l| *l.borrow_mut() = Some(props.sections_left.clone()));
+    FIRST_SECTION.set(first_section(props.shop, details, props.achievements));
     // LB / RB: the other requirements tab while the section is
     // focused
     if !launchbox && !custom {
@@ -178,7 +220,7 @@ pub fn render(props: SidebarProps, window: &mut Window) -> AnyElement {
     }
     Group::vertical(REGION_ID).scope(|| {
         let mut sections: Vec<AnyElement> = Vec::new();
-        if !custom {
+        if ONLINE_SERVICES && !custom {
             let stats = props.stats;
             let rating = div()
                 .flex()
@@ -247,7 +289,10 @@ pub fn render(props: SidebarProps, window: &mut Window) -> AnyElement {
         if let Some(list) = props.achievements.filter(|a| !a.is_empty()) {
             sections.push(achievements(props.shop, props.object_id, list, window));
         }
-        sections.push(metadata(details, launchbox));
+        let rows = metadata_rows(details, launchbox);
+        if ONLINE_SERVICES || !rows.is_empty() {
+            sections.push(metadata(rows));
+        }
         if !launchbox && !custom {
             sections.push(requirements(details, props.recommended));
         }
@@ -432,11 +477,23 @@ fn how_long_to_beat(list: &[game_data::Hltb]) -> AnyElement {
 
 /// The controller support section (Steam games with full or partial
 /// support).
-fn controller_support(details: &Obj) -> Option<AnyElement> {
-    use hydra_store::steam::ControllerSupport;
+fn parse_controller_support(details: &Obj) -> Option<hydra_store::steam::ControllerSupport> {
     let wrapped =
         serde_json::json!({ "0": { "success": true, "data": Value::Object(details.clone()) } });
-    let support = hydra_store::steam::parse_app_details(&wrapped, 0)?.controller_support;
+    Some(hydra_store::steam::parse_app_details(&wrapped, 0)?.controller_support)
+}
+
+fn has_controller_support(details: &Obj) -> bool {
+    use hydra_store::steam::ControllerSupport;
+    !matches!(
+        parse_controller_support(details),
+        None | Some(ControllerSupport::None)
+    )
+}
+
+fn controller_support(details: &Obj) -> Option<AnyElement> {
+    use hydra_store::steam::ControllerSupport;
+    let support = parse_controller_support(details)?;
     let (label, description) = match support {
         ControllerSupport::Full => (
             "game_details.controller_support_full_label",
@@ -721,9 +778,9 @@ fn achievements(
         .into_any_element()
 }
 
-/// The metadata section (developer, publisher, release date; a LaunchBox
+/// The metadata section's rows (developer, publisher, release date; a LaunchBox
 /// game's platform, genres and regions first).
-fn metadata(details: &Obj, launchbox: bool) -> AnyElement {
+fn metadata_rows(details: &Obj, launchbox: bool) -> Vec<(SharedString, gpui::Div)> {
     let text = |key: &str| details.get(key).and_then(Value::as_str).unwrap_or_default();
     let first = |key: &str| {
         details
@@ -795,6 +852,10 @@ fn metadata(details: &Obj, launchbox: bool) -> AnyElement {
     if !release.is_empty() {
         rows.push((exact("Release Date"), value(release.to_string())));
     }
+    rows
+}
+
+fn metadata(rows: Vec<(SharedString, gpui::Div)>) -> AnyElement {
     let count = rows.len();
     section(
         METADATA_ID,
@@ -925,14 +986,22 @@ fn set_recommended(recommended: bool, cx: &mut gpui::App) {
     }
 }
 
-/// The supported languages.
-fn languages(details: &Obj) -> Option<AnyElement> {
-    let list = supported_languages(
+fn has_languages(details: &Obj) -> bool {
+    !language_list(details).is_empty()
+}
+
+fn language_list(details: &Obj) -> Vec<(String, bool)> {
+    supported_languages(
         details
             .get("supported_languages")
             .and_then(Value::as_str)
             .unwrap_or_default(),
-    );
+    )
+}
+
+/// The supported languages.
+fn languages(details: &Obj) -> Option<AnyElement> {
+    let list = language_list(details);
     if list.is_empty() {
         return None;
     }

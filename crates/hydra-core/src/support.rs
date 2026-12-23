@@ -22,9 +22,10 @@ use crate::chat::{
 };
 use crate::realtime::{is_timeout, open_stream, random};
 
-/// The Chatwoot server and the support website inbox.
-const DEFAULT_BASE_URL: &str = "https://chatwoot.hydralauncher.gg";
-const DEFAULT_WEBSITE_TOKEN: &str = "g45eTGmZq2mi5tdCE14qaX98";
+/// The Chatwoot server and the support website inbox. Empty: no support chat
+/// (Hydra's own team doesn't support this fork).
+const DEFAULT_BASE_URL: &str = "";
+const DEFAULT_WEBSITE_TOKEN: &str = "";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// GET /messages pages: 20 without `after`, up to 100 with it.
 pub const PAGE_SIZE: usize = 20;

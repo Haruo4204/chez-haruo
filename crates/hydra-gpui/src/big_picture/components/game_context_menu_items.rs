@@ -4,6 +4,7 @@
 use hydra_core::library::LibraryGame;
 
 use super::context_menu::ContextMenuItem;
+use crate::big_picture::local_games::{self, ActionIcon};
 use crate::big_picture::nav::Handler;
 
 /// What a library game's menu items do (the items left out are `None`).
@@ -27,24 +28,23 @@ pub fn library_game_items(
 ) -> Vec<ContextMenuItem> {
     let playable = hydra_bp_data::library_page::is_playable(game);
     let favorite = game.flag("favorite");
+    let launch = match local_games::action(game) {
+        // it can't be launched yet
+        Some(action) => {
+            let item = ContextMenuItem::new("launch-or-download", action.label());
+            match action.icon() {
+                ActionIcon::Glyph(name) => item.icon(name, 18.),
+                ActionIcon::Asset(name) => item.icon_asset(name, 18.),
+            }
+        }
+        None if playable => {
+            ContextMenuItem::new("launch-or-download", "Launch Game").icon("play-fill", 18.)
+        }
+        None => ContextMenuItem::new("launch-or-download", "Download Game")
+            .icon("download-simple", 18.),
+    };
     let mut items = vec![
-        ContextMenuItem::new(
-            "launch-or-download",
-            if playable {
-                "Launch Game"
-            } else {
-                "Download Game"
-            },
-        )
-        .icon(
-            if playable {
-                "play-fill"
-            } else {
-                "download-simple"
-            },
-            18.,
-        )
-        .on_select(handlers.launch_or_download),
+        launch.on_select(handlers.launch_or_download),
         ContextMenuItem::new(
             "favorite",
             if favorite {
@@ -57,7 +57,8 @@ pub fn library_game_items(
         .disabled(favorite_loading)
         .on_select(handlers.toggle_favorite),
     ];
-    if game.number("achievementCount").unwrap_or(0.) > 0.
+    if hydra_core::config::ONLINE_SERVICES
+        && game.number("achievementCount").unwrap_or(0.) > 0.
         && let Some(view) = handlers.view_achievements
     {
         items.push(

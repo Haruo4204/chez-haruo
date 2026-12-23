@@ -25,7 +25,7 @@ pub fn http_client() -> reqwest::blocking::Client {
     CLIENT
         .get_or_init(|| {
             reqwest::blocking::Client::builder()
-                .user_agent(concat!("Hydra/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!(hydra_brand::id!(), "/", env!("CARGO_PKG_VERSION")))
                 .timeout(std::time::Duration::from_secs(20))
                 .build()
                 .expect("HTTP client")

@@ -68,7 +68,7 @@ fn vote_overrides(review_id: &str, up: bool, around: &Around) -> FocusOverrides 
         .with(
             FocusDirection::Left,
             if up {
-                nav::get_item_focus_target(nav_ids::sidebar_item_ids::HOME)
+                nav::get_item_focus_target(crate::big_picture::layout::sidebar::first_item_id())
             } else {
                 nav::get_item_focus_target(&vote_id(review_id, true))
             },
@@ -337,7 +337,7 @@ pub fn render(
                                 .with(FocusDirection::Down, FocusOverrideTarget::Block)
                                 .with(
                                     FocusDirection::Left,
-                                    nav::get_item_focus_target(nav_ids::sidebar_item_ids::HOME),
+                                    nav::get_item_focus_target(crate::big_picture::layout::sidebar::first_item_id()),
                                 )
                                 .with(FocusDirection::Right, FocusOverrideTarget::Block),
                         )

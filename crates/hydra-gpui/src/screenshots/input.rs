@@ -88,7 +88,7 @@ fn native_config(settings: &Settings) -> ScreenshotInputConfig {
         shift: settings.hotkey.shift,
         gamepad_enabled: settings.gamepad_enabled,
         gamepad_buttons: settings.gamepad_combo.clone(),
-        overlay_toggle: true,
+        overlay_toggle: false,
     }
 }
 
@@ -161,7 +161,6 @@ struct State {
     native_status: Option<ScreenshotInputNativeStatus>,
     /// the hotkey bound through the portal
     portal_accelerator: Option<String>,
-    overlay_portal: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -186,7 +185,6 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
         restart_token: 0,
         native_status: None,
         portal_accelerator: None,
-        overlay_portal: false,
     });
     f(state)
 }
@@ -270,13 +268,6 @@ pub fn sync_user_preferences(prefs: &Map<String, Value>) {
             state.games_running = has_tracked_games_running();
         }
         reconcile(state, &previous);
-    });
-}
-
-pub fn on_overlay_sessions_change() {
-    with_state(|state| {
-        let settings = state.settings.clone();
-        reconcile(state, &settings);
     });
 }
 
@@ -388,15 +379,12 @@ pub fn apply_feature_flag(enabled: bool) {
     });
 }
 
-fn overlay_requested() -> bool {
-    !hydra_launch::overlay::sessions().is_empty()
-}
-
 fn should_listen(state: &State) -> bool {
     state.initialized
         && !state.shutting_down
         && state.games_running
-        && ((state.feature_enabled && state.settings.enabled) || overlay_requested())
+        && state.feature_enabled
+        && state.settings.enabled
 }
 
 /// reconcile
@@ -485,9 +473,6 @@ fn apply_listening_status(
     state: &mut State,
     native_status: &ScreenshotInputNativeStatus,
 ) -> InputStatus {
-    if should_use_portal(native_status) {
-        register_overlay_portal_shortcut(state);
-    }
     let effective = if should_use_portal(native_status) && register_portal_shortcut(state) {
         // the portal as the keyboard backend
         ScreenshotInputNativeStatus {
@@ -516,74 +501,6 @@ static PORTAL: Mutex<Option<hydra_capture::wayland::global_shortcuts::ShortcutBi
 /// either is dropped.
 #[cfg(target_os = "linux")]
 static PORTAL_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-#[cfg(target_os = "linux")]
-static OVERLAY_PORTAL: Mutex<Option<hydra_capture::wayland::global_shortcuts::ShortcutBinding>> =
-    Mutex::new(None);
-#[cfg(target_os = "linux")]
-static OVERLAY_PORTAL_GENERATION: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-#[cfg(target_os = "linux")]
-const OVERLAY_ACCELERATOR: &str = "Alt+H";
-
-fn register_overlay_portal_shortcut(state: &mut State) {
-    if state.overlay_portal {
-        return;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use hydra_capture::wayland::global_shortcuts;
-        use std::sync::atomic::Ordering;
-        if !global_shortcuts::available_on_session() {
-            log::warn!("Overlay portal shortcut was not registered: no portal");
-            return;
-        }
-        let generation = OVERLAY_PORTAL_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-        std::thread::spawn(move || {
-            let result = global_shortcuts::bind_as(
-                global_shortcuts::OVERLAY_SHORTCUT_ID,
-                OVERLAY_ACCELERATOR,
-                "Show or hide the in-game overlay",
-                move || {
-                    if with_state(|state| state.listening) {
-                        crate::game_overlay::toggle();
-                    }
-                },
-            );
-            match result {
-                Ok(binding) => {
-                    let mut slot = OVERLAY_PORTAL.lock().unwrap_or_else(|e| e.into_inner());
-                    if OVERLAY_PORTAL_GENERATION.load(Ordering::SeqCst) == generation {
-                        *slot = Some(binding);
-                    }
-                }
-                Err(error) => {
-                    log::warn!("Overlay portal shortcut was not registered: {error:?}");
-                    if OVERLAY_PORTAL_GENERATION.load(Ordering::SeqCst) == generation {
-                        with_state(|state| state.overlay_portal = false);
-                    }
-                }
-            }
-        });
-        state.overlay_portal = true;
-    }
-}
-
-fn unregister_overlay_portal_shortcut(state: &mut State) {
-    if !std::mem::take(&mut state.overlay_portal) {
-        return;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        OVERLAY_PORTAL_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let binding = OVERLAY_PORTAL
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(binding) = binding {
-            std::thread::spawn(move || drop(binding));
-        }
-    }
-}
 
 /// True when the hotkey is (being) bound. The binding finishes in the
 /// background.
@@ -605,20 +522,10 @@ fn register_portal_shortcut(state: &mut State) -> bool {
         }
         let generation = PORTAL_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         let bound = accelerator.clone();
-        let hotkey = &state.settings.hotkey;
-        let preview = if hotkey.ctrl && hotkey.shift && !hotkey.alt {
-            native::OverlayPreview::from_key(&hotkey.key)
-        } else {
-            None
-        };
         std::thread::spawn(move || {
             let result = global_shortcuts::bind(&bound, "Take a screenshot", move || {
                 if with_state(|state| state.listening) {
-                    if let Some(preview) = preview.filter(|_| native::overlay_previews_active()) {
-                        crate::game_overlay::request_preview(preview);
-                    } else {
-                        trigger(TriggerSource::Portal);
-                    }
+                    trigger(TriggerSource::Portal);
                 }
             });
             match result {
@@ -663,7 +570,6 @@ fn stop_listening(state: &mut State) {
     state.listening = false;
     state.native_status = None;
     unregister_portal_shortcut(state);
-    unregister_overlay_portal_shortcut(state);
     native::stop_screenshot_input();
     log::info!("Screenshot input stopped");
     let status = InputStatus {
@@ -674,7 +580,7 @@ fn stop_listening(state: &mut State) {
 }
 
 fn handle_native_event(generation: u64, event: ScreenshotInputEvent) {
-    let dispatch = with_state(|state| {
+    let source = with_state(|state| {
         if !state.listening || generation != state.generation {
             return None;
         }
@@ -682,32 +588,15 @@ fn handle_native_event(generation: u64, event: ScreenshotInputEvent) {
             handle_backend_stopped(state, &event);
             return None;
         }
-        if let Some(preview) = native::OverlayPreview::from_event(&event.kind) {
-            return Some(Dispatch::Preview(preview));
-        }
-        if event.kind == "overlay-toggle" {
-            return Some(Dispatch::ToggleOverlay);
-        }
         match event.source.as_str() {
-            "keyboard" => Some(Dispatch::Trigger(TriggerSource::Keyboard)),
-            "gamepad" => Some(Dispatch::Trigger(TriggerSource::Gamepad)),
+            "keyboard" => Some(TriggerSource::Keyboard),
+            "gamepad" => Some(TriggerSource::Gamepad),
             _ => None,
         }
     });
-    match dispatch {
-        Some(Dispatch::Trigger(source)) => {
-            trigger(source);
-        }
-        Some(Dispatch::ToggleOverlay) => crate::game_overlay::toggle(),
-        Some(Dispatch::Preview(preview)) => crate::game_overlay::request_preview(preview),
-        _ => {}
+    if let Some(source) = source {
+        trigger(source);
     }
-}
-
-enum Dispatch {
-    Trigger(TriggerSource),
-    ToggleOverlay,
-    Preview(native::OverlayPreview),
 }
 
 /// A backend stopped: restart after 5s, at most 3 times.

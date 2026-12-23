@@ -26,6 +26,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, canvas, div, millis, prelude::*, px, svg,
 };
 use gpui_elements::editable_text::{EditableTextState, TextChanged, text_area};
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::download_directories::{self, Prepared};
 use serde_json::{Map, Value, json};
 
@@ -38,6 +39,7 @@ use crate::components::select::{Select, SelectOption};
 use crate::components::text_field::{FieldTheme, text_field, text_state};
 use crate::components::{ButtonTheme, ScrollArea, button};
 use crate::nav::NavEvent;
+use crate::palette;
 use crate::services::prefs;
 use crate::theme::{self, black, ease, hex, white};
 use crate::ui_thread;
@@ -51,8 +53,24 @@ const SETTINGS_RADIUS: f32 = 8.0;
 const SETTINGS_INNER_RADIUS: f32 = SETTINGS_RADIUS - 1.0;
 const TRACKER_LINE_HEIGHT: f32 = 18.0;
 
-/// The categories in order (no Big Picture category).
+/// The categories in order (no Big Picture category). Without the online
+/// services: what works on this PC alone. The debrid services
+/// (Integrations) only unlock links that come from download sources.
 fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString, &'static str)> {
+    if !ONLINE_SERVICES {
+        let mut list = vec![
+            ("general", tr("settings.general"), ""),
+            ("content_gameplay", tr("settings.library_appearance"), ""),
+            ("downloads", tr("settings.downloads"), ""),
+            ("notifications", tr("settings.notifications"), ""),
+            ("emulation", tr("settings.emulation"), ""),
+        ];
+        // Wine and Proton
+        if !cfg!(windows) {
+            list.push(("compatibility", tr("settings.compatibility"), ""));
+        }
+        return list;
+    }
     let mut list = vec![
         ("general", tr("settings.general"), ""),
         ("downloads", tr("settings.downloads"), ""),
@@ -85,6 +103,7 @@ fn category_icon(id: &str) -> &'static str {
         "downloads" => "download",
         "download_sources" => "link",
         "notifications" => "bell",
+        "content_gameplay" if !ONLINE_SERVICES => "apps",
         "content_gameplay" => "play",
         "screenshots" => "camera",
         "integrations" => "cloud",
@@ -128,6 +147,8 @@ pub struct SettingsPage {
     trackers_url: Entity<EditableTextState>,
     trackers_generation: u64,
     trackers_error: Option<SharedString>,
+    /// Downloads' network adapter, seeding and trackers, unfolded.
+    show_advanced: bool,
     volume: u32,
     volume_drag: Option<gpui::Bounds<gpui::Pixels>>,
     volume_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -226,6 +247,7 @@ impl SettingsPage {
             trackers_url,
             trackers_generation: 0,
             trackers_error: None,
+            show_advanced: false,
             volume: 15,
             volume_drag: None,
             volume_bounds: Default::default(),
@@ -283,12 +305,13 @@ impl SettingsPage {
                 .find(|(c, _, _)| Some(*c) == id)
                 .map(|(c, _, _)| *c)
         };
-        // a tab that isn't shown falls back to the stored one, then General
+        // a tab that isn't shown falls back to the stored one (offline, a
+        // link to a hidden tab opens General), then General
         let category = find(wanted)
-            .or_else(|| find(stored.as_deref()))
+            .or_else(|| find(stored.as_deref()).filter(|_| ONLINE_SERVICES))
             .unwrap_or("general");
         self.fill_fields(cx);
-        if let Some(url) = source_url.filter(|u| !u.is_empty()) {
+        if let Some(url) = source_url.filter(|u| ONLINE_SERVICES && !u.is_empty()) {
             self.select("download_sources", cx);
             self.open_add_source(url, cx);
             return;
@@ -302,7 +325,10 @@ impl SettingsPage {
     /// the page once it's laid out. Its focus() draws nothing (checkboxes
     /// have no visible ring).
     pub fn reveal_hash(&mut self, hash: Option<&str>, cx: &mut Context<Self>) {
-        if hash == Some("achievement-souvenirs") && self.category == "content_gameplay" {
+        if ONLINE_SERVICES
+            && hash == Some("achievement-souvenirs")
+            && self.category == "content_gameplay"
+        {
             self.reveal_souvenirs = true;
             self.souvenirs_toggle.set(None);
             cx.notify();
@@ -531,6 +557,9 @@ impl SettingsPage {
                 prefs::flag(&p, "runAtStartup"),
                 prefs::flag(&p, "startMinimized"),
             );
+        }
+        if key == "autoplayAnimatedArtwork" {
+            crate::shell::reload_library(cx);
         }
         // the achievement notification window follows the preference
         if key == "achievementNotificationsEnabled"
@@ -958,6 +987,37 @@ impl SettingsPage {
         .into_any_element()
     }
 
+    /// A positive "Show ..." box over the stored "hide" preferences: checked
+    /// while none of `keys` hides anything; a click sets them all.
+    fn show_check(
+        &self,
+        id: &'static str,
+        keys: &'static [&'static str],
+        p: &Map<String, Value>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shown = logic::all_shown(p, keys);
+        checkbox(
+            SharedString::from(format!("check-{id}")),
+            shown,
+            tr(&format!("settings.{id}")),
+            false,
+        )
+        .on_click(cx.listener(move |_, _, _, cx| {
+            prefs::update(
+                keys.iter()
+                    .map(|key| (key.to_string(), json!(shown)))
+                    .collect(),
+                cx,
+            );
+            // the library's cards are built again with it
+            crate::shell::reload_library(cx);
+            cx.notify();
+        }))
+        .map(group_checkbox)
+        .into_any_element()
+    }
+
     /// A checkbox with the label and a .6 hint under it.
     fn hinted(
         &self,
@@ -1013,12 +1073,6 @@ impl SettingsPage {
 
     fn general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs::get();
-        let downloads_path = p
-            .get("downloadsPath")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(prefs::default_downloads_path);
         let language = logic::resolve_language(p.get("language").and_then(Value::as_str));
         // the languages, ordered by native name
         let options = language_options();
@@ -1044,29 +1098,13 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .gap(px(16.))
+            .child(group(tr("settings.appearance")).child(self.appearance(cx)))
             .child(
-                group(tr("settings.app_basics"))
-                    .child(field_labeled(
-                        tr("settings.downloads_path"),
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(path_box(downloads_path))
-                            .child(
-                                button("settings-change-path", ButtonTheme::Outline)
-                                    .label(tr("settings.change"))
-                                    .on_click(cx.listener(|page: &mut SettingsPage, _, _, cx| {
-                                        page.change_downloads_path(cx)
-                                    })),
-                            ),
-                    ))
+                group(tr("settings.language_and_startup"))
                     .child(labeled(
                         tr("settings.language"),
                         div().flex().child(language_select),
-                    )),
-            )
-            .child(
-                group(tr("settings.startup_behavior"))
+                    ))
                     .child(self.check(
                         "preferQuitInsteadOfHiding",
                         tr("settings.quit_app_instead_hiding"),
@@ -1097,20 +1135,6 @@ impl SettingsPage {
                             cx,
                         ))
                     })
-                    .child(self.check(
-                        "launchToLibraryPage",
-                        tr("settings.launch_hydra_in_library_page"),
-                        prefs::flag(&p, "launchToLibraryPage"),
-                        true,
-                        cx,
-                    ))
-                    .child(self.check(
-                        "openFriendsWindowOnStartup",
-                        tr("settings.open_friends_window_on_startup"),
-                        prefs::flag(&p, "openFriendsWindowOnStartup"),
-                        true,
-                        cx,
-                    ))
                     .when(crate::services::analytics::available(), |d| {
                         d.child(self.hinted(
                             crate::services::analytics::PREF,
@@ -1140,28 +1164,27 @@ impl SettingsPage {
                 )
             })
             .when(cfg!(windows), |d| d.child(self.graphics(&p, window, cx)))
-            .child(group(tr("settings.appearance")).child(self.appearance(cx)))
-            .child(
-                group(tr("settings.updates"))
-                    .child(self.hinted(
-                        crate::services::app_update::EARLY_ACCESS_PREF,
-                        tr("settings.update_early_access"),
-                        tr("settings.update_early_access_hint"),
-                        prefs::flag(&p, crate::services::app_update::EARLY_ACCESS_PREF),
-                        true,
-                        cx,
-                    ))
-                    // stored as its opposite, so the reports are on by default
-                    .child(self.hinted(
-                        crate::services::app_update::REPORTS_OFF_PREF,
-                        tr("settings.update_reports"),
-                        tr("settings.update_reports_hint"),
-                        !prefs::flag(&p, crate::services::app_update::REPORTS_OFF_PREF),
-                        true,
-                        cx,
-                    )),
-            )
             .into_any_element()
+    }
+
+    /// The default downloads folder and its Change button.
+    fn downloads_folder(&self, p: &Map<String, Value>, cx: &mut Context<Self>) -> gpui::Div {
+        let path = p
+            .get("downloadsPath")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(prefs::default_downloads_path);
+        field_labeled(
+            tr("settings.downloads_path"),
+            div().flex().gap(px(8.)).child(path_box(path)).child(
+                button("settings-change-path", ButtonTheme::Outline)
+                    .label(tr("settings.change"))
+                    .on_click(cx.listener(|page: &mut SettingsPage, _, _, cx| {
+                        page.change_downloads_path(cx)
+                    })),
+            ),
+        )
     }
 
     /// Windows: where the windows draw. Automatic is the GPU, except an AMD
@@ -1224,8 +1247,7 @@ impl SettingsPage {
     fn downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs::get();
         let megabytes = prefs::flag(&p, "showDownloadSpeedInMegabytes");
-        let unit = if megabytes { "MB/s" } else { "Mbps" };
-        let hint_unit = if megabytes {
+        let unit = if megabytes {
             tr("settings.max_download_speed_unit_megabytes")
         } else {
             tr("settings.max_download_speed_unit_megabits")
@@ -1334,8 +1356,12 @@ impl SettingsPage {
             .gap(px(16.))
             .child(
                 group(tr("settings.download_behavior"))
+                    .child(self.downloads_folder(&p, cx))
                     .child(hinted_field(
-                        tr_with("settings.max_download_speed", &[("unit", unit.into())]),
+                        tr_with(
+                            "settings.max_download_speed",
+                            &[("unit", unit.as_ref().into())],
+                        ),
                         text_field(
                             "settings-max-speed",
                             &self.max_speed,
@@ -1348,23 +1374,14 @@ impl SettingsPage {
                             .text_color(hex(theme::BODY))
                             .child(tr_with(
                                 "settings.max_download_speed_hint",
-                                &[("unit", hint_unit.as_ref().into())],
+                                &[("unit", unit.as_ref().into())],
                             )),
                         None,
                     ))
-                    .child(hinted_field(
-                        tr("settings.network_interface"),
-                        network_select.into_any_element(),
-                        div()
-                            .text_size(px(13.))
-                            .text_color(hex(theme::MUTED))
-                            .child(tr("settings.network_interface_hint")),
-                        Some((longest as f32 * 7.6 + 54.0).max(180.0)),
-                    ))
                     .child(self.check(
-                        "seedAfterDownloadComplete",
-                        tr("settings.seed_after_download_complete"),
-                        pref_bool(&p, "seedAfterDownloadComplete"),
+                        "showDownloadSpeedInMegabytes",
+                        tr("settings.show_download_speed_in_megabytes"),
+                        megabytes,
                         true,
                         cx,
                     ))
@@ -1372,13 +1389,6 @@ impl SettingsPage {
                         "extractFilesByDefault",
                         tr("settings.extract_files_by_default"),
                         pref_bool(&p, "extractFilesByDefault"),
-                        true,
-                        cx,
-                    ))
-                    .child(self.check(
-                        "showDownloadSpeedInMegabytes",
-                        tr("settings.show_download_speed_in_megabytes"),
-                        megabytes,
                         true,
                         cx,
                     ))
@@ -1399,65 +1409,121 @@ impl SettingsPage {
                         ))
                     }),
             )
+            .child(self.advanced_toggle(cx))
+            .when(self.show_advanced, |d| {
+                d.child(
+                    group(tr("settings.torrents"))
+                        .child(hinted_field(
+                            tr("settings.network_interface"),
+                            network_select.into_any_element(),
+                            div()
+                                .text_size(px(13.))
+                                .text_color(hex(theme::MUTED))
+                                .child(tr("settings.network_interface_hint")),
+                            Some((longest as f32 * 7.6 + 54.0).max(180.0)),
+                        ))
+                        .child(self.check(
+                            "seedAfterDownloadComplete",
+                            tr("settings.seed_after_download_complete"),
+                            pref_bool(&p, "seedAfterDownloadComplete"),
+                            true,
+                            cx,
+                        )),
+                )
+                .child(
+                    group(tr("settings.global_trackers")).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.))
+                            .child(
+                                div()
+                                    .text_size(px(theme::SMALL_SIZE))
+                                    .text_color(hex(theme::BODY))
+                                    .child(tr("settings.global_trackers_description")),
+                            )
+                            .children(self.trackers_error.clone().map(|e| {
+                                div()
+                                    .text_size(px(theme::SMALL_SIZE))
+                                    .text_color(hex(theme::ERROR))
+                                    .child(e)
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(8.))
+                                    .child(self.check(
+                                        "appendGlobalTrackers",
+                                        tr("settings.global_trackers_append_manual"),
+                                        append_manual,
+                                        true,
+                                        cx,
+                                    ))
+                                    .child(mono(
+                                        &self.manual_trackers,
+                                        "settings-manual-trackers",
+                                        tr("settings.global_trackers_manual_placeholder"),
+                                        true,
+                                        append_manual,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(8.))
+                                    .child(self.check(
+                                        "appendGlobalTrackersUrl",
+                                        tr("settings.global_trackers_append_url"),
+                                        append_url,
+                                        true,
+                                        cx,
+                                    ))
+                                    .child(mono(
+                                        &self.trackers_url,
+                                        "settings-trackers-url",
+                                        tr("settings.global_trackers_url_placeholder"),
+                                        false,
+                                        append_url,
+                                    )),
+                            ),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The row that folds the network adapter, seeding and trackers.
+    fn advanced_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
             .child(
-                group(tr("settings.global_trackers")).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.))
-                        .child(
-                            div()
-                                .text_size(px(theme::SMALL_SIZE))
-                                .text_color(hex(theme::BODY))
-                                .child(tr("settings.global_trackers_description")),
-                        )
-                        .children(self.trackers_error.clone().map(|e| {
-                            div()
-                                .text_size(px(theme::SMALL_SIZE))
-                                .text_color(hex(theme::ERROR))
-                                .child(e)
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.))
-                                .child(self.check(
-                                    "appendGlobalTrackers",
-                                    tr("settings.global_trackers_append_manual"),
-                                    append_manual,
-                                    true,
-                                    cx,
-                                ))
-                                .child(mono(
-                                    &self.manual_trackers,
-                                    "settings-manual-trackers",
-                                    tr("settings.global_trackers_manual_placeholder"),
-                                    true,
-                                    append_manual,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.))
-                                .child(self.check(
-                                    "appendGlobalTrackersUrl",
-                                    tr("settings.global_trackers_append_url"),
-                                    append_url,
-                                    true,
-                                    cx,
-                                ))
-                                .child(mono(
-                                    &self.trackers_url,
-                                    "settings-trackers-url",
-                                    tr("settings.global_trackers_url_placeholder"),
-                                    false,
-                                    append_url,
-                                )),
-                        ),
-                ),
+                div()
+                    .id("settings-advanced")
+                    .map(crate::components::focus::keyboard_button)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(4.))
+                    .cursor_pointer()
+                    .text_color(hex(theme::BODY))
+                    .hover(|s| s.text_color(hex(theme::MUTED)))
+                    .on_click(cx.listener(|page: &mut SettingsPage, _, _, cx| {
+                        page.show_advanced = !page.show_advanced;
+                        cx.notify();
+                    }))
+                    .child(
+                        svg()
+                            .path(icon(if self.show_advanced {
+                                "chevron-down"
+                            } else {
+                                "chevron-right-12"
+                            }))
+                            .size(px(12.))
+                            .text_color(hex(theme::BODY)),
+                    )
+                    .child(tr("settings.advanced_torrents")),
             )
             .into_any_element()
     }
@@ -1572,7 +1638,7 @@ impl SettingsPage {
                         div()
                             .h_full()
                             .w(gpui::relative(fraction))
-                            .bg(hex(theme::MUTED)),
+                            .bg(palette::accent()),
                     ),
             )
             .child(
@@ -1585,7 +1651,7 @@ impl SettingsPage {
                     .size(px(18.))
                     .map(|d| crate::components::grow::scaled(d, scale))
                     .rounded_full()
-                    .bg(hex(theme::MUTED))
+                    .bg(palette::accent())
                     .border_2()
                     .border_color(hex(theme::BACKGROUND))
                     .shadow(vec![thumb_shadow]),
@@ -1596,42 +1662,27 @@ impl SettingsPage {
             .flex_col()
             .gap(px(16.))
             .child(
-                group(tr("settings.library_notifications"))
-                    .child(self.check(
-                        "downloadNotificationsEnabled",
-                        tr("settings.enable_download_notifications"),
-                        pref_bool(&p, "downloadNotificationsEnabled"),
-                        true,
-                        cx,
-                    ))
-                    .child(self.check(
+                group(tr(if ONLINE_SERVICES {
+                    "settings.library_notifications"
+                } else {
+                    "settings.downloads"
+                }))
+                .child(self.check(
+                    "downloadNotificationsEnabled",
+                    tr("settings.enable_download_notifications"),
+                    pref_bool(&p, "downloadNotificationsEnabled"),
+                    true,
+                    cx,
+                ))
+                .when(ONLINE_SERVICES, |d| {
+                    d.child(self.check(
                         "repackUpdatesNotificationsEnabled",
                         tr("settings.enable_repack_list_notifications"),
                         pref_bool(&p, "repackUpdatesNotificationsEnabled"),
                         true,
                         cx,
                     ))
-                    .child(self.check(
-                        "friendRequestNotificationsEnabled",
-                        tr("settings.enable_friend_request_notifications"),
-                        pref_bool(&p, "friendRequestNotificationsEnabled"),
-                        true,
-                        cx,
-                    ))
-                    .child(self.check(
-                        "friendStartGameNotificationsEnabled",
-                        tr("settings.enable_friend_start_game_notifications"),
-                        pref_bool(&p, "friendStartGameNotificationsEnabled"),
-                        true,
-                        cx,
-                    ))
-                    .child(self.check(
-                        "chatMessageNotificationsEnabled",
-                        tr("settings.enable_chat_message_notifications"),
-                        pref_bool(&p, "chatMessageNotificationsEnabled"),
-                        true,
-                        cx,
-                    )),
+                }),
             )
             .when(show_leaderboard, |d| {
                 d.child(
@@ -1662,81 +1713,161 @@ impl SettingsPage {
                         )),
                 )
             })
-            .child(
-                group(tr("settings.achievement_notifications"))
-                    .child(self.check(
-                        "achievementNotificationsEnabled",
-                        tr("settings.enable_achievement_notifications"),
-                        achievements,
-                        true,
-                        cx,
-                    ))
-                    .child(self.check(
-                        "achievementCustomNotificationsEnabled",
-                        tr("settings.enable_achievement_custom_notifications"),
-                        custom,
-                        achievements,
-                        cx,
-                    ))
-                    .children(position_select.map(|select| {
-                        labeled(
-                            tr("settings.achievement_custom_notification_position"),
-                            div().flex().child(select),
-                        )
-                    }))
-                    .when(achievements && custom, |d| {
-                        d.child(
-                            div().flex().child(
-                                button("settings-test-notification", ButtonTheme::Primary)
-                                    .label(tr("settings.test_notification"))
-                                    .on_click(|_, _, cx| {
-                                        crate::achievement_notification::show_test(cx)
-                                    }),
-                            ),
-                        )
-                    })
-                    .when(achievements, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(12.))
-                                .child(
-                                    div()
-                                        .text_color(hex(theme::MUTED))
-                                        .child(tr("settings.achievement_sound_volume")),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(200.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .child(
-                                            svg()
-                                                .path(icon("unmute"))
-                                                .size(px(16.))
-                                                .flex_none()
-                                                .text_color(hex(theme::MUTED)),
-                                        )
-                                        .child(slider)
-                                        .child(
-                                            div()
-                                                .min_w(px(40.))
-                                                .flex()
-                                                .justify_end()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(hex(theme::BODY))
-                                                .child(format!("{}%", self.volume)),
-                                        ),
+            // an unlock needs the server's list of the game's achievements:
+            // offline, no source (Steam files, emulators) can announce one
+            .when(ONLINE_SERVICES, |d| {
+                d.child(
+                    group(tr("settings.achievement_notifications"))
+                        .child(self.check(
+                            "achievementNotificationsEnabled",
+                            tr("settings.enable_achievement_notifications"),
+                            achievements,
+                            true,
+                            cx,
+                        ))
+                        .child(self.check(
+                            "achievementCustomNotificationsEnabled",
+                            tr("settings.enable_achievement_custom_notifications"),
+                            custom,
+                            achievements,
+                            cx,
+                        ))
+                        .children(position_select.map(|select| {
+                            labeled(
+                                tr("settings.achievement_custom_notification_position"),
+                                div().flex().child(select),
+                            )
+                        }))
+                        .when(achievements && custom, |d| {
+                            d.child(
+                                div().flex().child(
+                                    button("settings-test-notification", ButtonTheme::Primary)
+                                        .label(tr("settings.test_notification"))
+                                        .on_click(|_, _, cx| {
+                                            crate::achievement_notification::show_test(cx)
+                                        }),
                                 ),
-                        )
-                    }),
+                            )
+                        })
+                        .when(achievements, |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(12.))
+                                    .child(
+                                        div()
+                                            .text_color(hex(theme::MUTED))
+                                            .child(tr("settings.achievement_sound_volume")),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(200.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .child(
+                                                svg()
+                                                    .path(icon("unmute"))
+                                                    .size(px(16.))
+                                                    .flex_none()
+                                                    .text_color(hex(theme::MUTED)),
+                                            )
+                                            .child(slider)
+                                            .child(
+                                                div()
+                                                    .min_w(px(40.))
+                                                    .flex()
+                                                    .justify_end()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(hex(theme::BODY))
+                                                    .child(format!("{}%", self.volume)),
+                                            ),
+                                    ),
+                            )
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The Library tab without the online services: what the cards show and
+    /// how the game pages behave.
+    fn library_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = prefs::get();
+        let check = |page: &Self, key, label: &str, cx: &mut Context<Self>| {
+            page.check(
+                key,
+                tr(&format!("settings.{label}")),
+                pref_bool(&p, key),
+                true,
+                cx,
+            )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(
+                group(tr("settings.library_cards"))
+                    .child(self.show_check(
+                        "show_library_playtime",
+                        &["hideLibraryGameBadges", "hideLibraryAchievementProgress"],
+                        &p,
+                        cx,
+                    ))
+                    .child(self.show_check(
+                        "show_library_sizes",
+                        &["hideLibraryReadySizeBadges"],
+                        &p,
+                        cx,
+                    ))
+                    .child(self.show_check(
+                        "show_library_stores",
+                        &[
+                            "hideSteamLibraryBadges",
+                            "hideEpicLibraryBadges",
+                            "hideLibraryClassicsBadges",
+                        ],
+                        &p,
+                        cx,
+                    ))
+                    .child(check(
+                        self,
+                        "autoplayAnimatedArtwork",
+                        "autoplay_animated_artwork",
+                        cx,
+                    )),
+            )
+            .child(
+                group(tr("settings.game_pages"))
+                    .child(check(
+                        self,
+                        "autoplayGameTrailers",
+                        "autoplay_trailers_on_game_page",
+                        cx,
+                    ))
+                    .child(self.show_check("warn_adult_games", &["disableNsfwAlert"], &p, cx))
+                    .child(check(
+                        self,
+                        "classicsUseHeroLayout",
+                        "classics_use_hero_layout",
+                        cx,
+                    ))
+                    .child(self.show_check(
+                        "show_classics_bookmark",
+                        &["hideClassicsBookmark"],
+                        &p,
+                        cx,
+                    )),
             )
             .into_any_element()
     }
 
     fn content(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if !ONLINE_SERVICES {
+            return self.library_tab(cx);
+        }
         let p = prefs::get();
         let rows = |page: &Self,
                     list: &[(&'static str, &'static str)],
@@ -1898,13 +2029,6 @@ impl SettingsPage {
             .child(
                 group(tr("settings.gameplay_metadata"))
                     .child(metadata)
-                    .child(self.check(
-                        "enableGogAchievements",
-                        tr("settings.enable_gog_achievements"),
-                        pref_bool(&p, "enableGogAchievements"),
-                        true,
-                        cx,
-                    ))
                     .child(souvenirs_row)
                     .child(
                         div()
@@ -2123,7 +2247,11 @@ impl Render for SettingsPage {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .bg(if active { white(0.1) } else { white(0.0) })
+                            .bg(if active {
+                                palette::selected()
+                            } else {
+                                white(0.0)
+                            })
                             .relative()
                             .map(|d| crate::custom_theme::apply::surface(d, button_slot, 4.))
                             .map(|d| {
@@ -2140,7 +2268,10 @@ impl Render for SettingsPage {
                                 )
                             })
                             .hover(move |s| {
-                                crate::custom_theme::apply::hover(s.bg(white(0.15)), button_slot)
+                                crate::custom_theme::apply::hover(
+                                    s.bg(palette::row_hover(active)),
+                                    button_slot,
+                                )
                             })
                             .cursor_pointer()
                             .on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| {

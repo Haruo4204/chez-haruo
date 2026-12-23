@@ -66,7 +66,9 @@ fn fetch(service: &Service) -> bool {
             enabled
         }
         Err(error) => {
-            log::error!("Could not refresh the screenshots feature flag: {error}");
+            if hydra_core::config::ONLINE_SERVICES {
+                log::error!("Could not refresh the screenshots feature flag: {error}");
+            }
             let fallback = CACHE
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -95,6 +97,10 @@ pub fn refresh(service: &Service) -> bool {
 /// The cached value (refreshed in the background once stale), or a
 /// blocking first fetch.
 pub fn is_enabled(service: &Service) -> bool {
+    // local: no shortcut listening, no screen capture
+    if !hydra_core::config::ONLINE_SERVICES {
+        return false;
+    }
     let cached = CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())

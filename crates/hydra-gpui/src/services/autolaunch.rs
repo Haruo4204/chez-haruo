@@ -9,19 +9,14 @@
 //! would outlive the checkout. `HYDRA_TEST_AUTO_LAUNCH=1` lifts that for
 //! testing.
 
-/// The login items' name, the same one the Electron app used, so both apps
-/// write the same entry.
-pub const APP_NAME: &str = "Hydra";
+/// The login items' name.
+pub const APP_NAME: &str = hydra_brand::NAME;
 
 #[cfg(windows)]
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 #[cfg(windows)]
-const RUN_NAME: &str = "Hydra Neo";
-
-#[cfg(windows)]
-const STARTUP_APPROVED_KEY: &str =
-    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+const RUN_NAME: &str = APP_NAME;
 
 /// An installed build, not `cargo run`.
 fn packaged() -> bool {
@@ -153,16 +148,13 @@ fn enable(hidden: bool) -> std::io::Result<()> {
     let exe = app_path().ok_or_else(|| std::io::Error::other("no executable path"))?;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let (key, _) = hkcu.create_subkey(RUN_KEY)?;
-    if legacy_neo_entry(&key, &exe)? {
-        migrate_startup_approval(&hkcu)?;
-    }
     let expected = command_line(&exe, hidden);
     if optional_registry_value(key.get_value::<String, _>(RUN_NAME))?.as_deref()
         != Some(expected.as_str())
     {
         key.set_value(RUN_NAME, &expected)?;
     }
-    remove_legacy_entry(&key, &exe)
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -177,9 +169,6 @@ fn disable() -> std::io::Result<()> {
         return Ok(());
     };
     optional_registry_value(key.delete_value(RUN_NAME))?;
-    if let Some(exe) = app_path() {
-        remove_legacy_entry(&key, &exe)?;
-    }
     Ok(())
 }
 
@@ -190,43 +179,6 @@ fn optional_registry_value<T>(result: std::io::Result<T>) -> std::io::Result<Opt
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         other => other.map(Some),
     }
-}
-
-#[cfg(windows)]
-fn legacy_neo_entry(key: &winreg::RegKey, exe: &str) -> std::io::Result<bool> {
-    let command = optional_registry_value(key.get_value::<String, _>(APP_NAME))?;
-    Ok(command
-        .as_deref()
-        .and_then(|command| command.strip_prefix('"')?.split_once('"'))
-        .is_some_and(|(path, args)| {
-            matches!(args, "" | " --hidden")
-                && (path.eq_ignore_ascii_case(exe)
-                    || std::path::Path::new(path)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name.eq_ignore_ascii_case("Hydra Neo.exe")))
-        }))
-}
-
-#[cfg(windows)]
-fn remove_legacy_entry(key: &winreg::RegKey, exe: &str) -> std::io::Result<()> {
-    if legacy_neo_entry(key, exe)? {
-        optional_registry_value(key.delete_value(APP_NAME))?;
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn migrate_startup_approval(hkcu: &winreg::RegKey) -> std::io::Result<()> {
-    use winreg::enums::{KEY_QUERY_VALUE, KEY_SET_VALUE};
-    if let Some(key) = optional_registry_value(
-        hkcu.open_subkey_with_flags(STARTUP_APPROVED_KEY, KEY_QUERY_VALUE | KEY_SET_VALUE),
-    )? && optional_registry_value(key.get_raw_value(RUN_NAME))?.is_none()
-        && let Some(approval) = optional_registry_value(key.get_raw_value(APP_NAME))?
-    {
-        key.set_raw_value(RUN_NAME, &approval)?;
-    }
-    Ok(())
 }
 
 #[cfg(target_os = "linux")]

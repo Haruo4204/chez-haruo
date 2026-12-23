@@ -80,14 +80,14 @@ pub fn authenticate(
                 client
                     .get("https://api.torbox.app/v1/api/user/me")
                     .bearer_auth(token)
-                    .header("User-Agent", format!("Hydra/{app_version}")),
+                    .header("User-Agent", format!("{}/{app_version}", hydra_brand::ID)),
             )?;
             body.get("data")
                 .and_then(|d| text(d, "email"))
                 .ok_or(AuthError::Invalid)
         }
         Provider::AllDebrid => {
-            let agent = format!("Hydra/{app_version}");
+            let agent = format!("{}/{app_version}", hydra_brand::ID);
             let url = reqwest::Url::parse_with_params(
                 "https://api.alldebrid.com/v4/user",
                 &[("apikey", token), ("agent", agent.as_str())],

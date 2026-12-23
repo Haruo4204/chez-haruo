@@ -104,6 +104,10 @@ fn installing() -> bool {
 /// At startup: when the runtime is missing and this version hasn't tried
 /// yet, install it in the background.
 pub fn start() {
+    // a local app downloads nothing on its own
+    if !hydra_core::config::ONLINE_SERVICES {
+        return;
+    }
     let spawned = std::thread::Builder::new()
         .name("webview2-check".into())
         .spawn(|| {
@@ -293,7 +297,7 @@ fn download(path: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let bytes = reqwest::blocking::Client::builder()
-        .user_agent(concat!("Hydra/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!(hydra_brand::id!(), "/", env!("CARGO_PKG_VERSION")))
         .timeout(DOWNLOAD_TIMEOUT)
         .build()
         .map_err(|e| e.to_string())?

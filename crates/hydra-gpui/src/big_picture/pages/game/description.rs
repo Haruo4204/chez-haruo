@@ -322,7 +322,7 @@ pub fn render(
     let overrides = FocusOverrides::new()
         .with(
             FocusDirection::Left,
-            nav::get_item_focus_target(nav_ids::sidebar_item_ids::HOME),
+            nav::get_item_focus_target(crate::big_picture::layout::sidebar::first_item_id()),
         )
         .with(FocusDirection::Right, right)
         .with(FocusDirection::Up, FocusOverrideTarget::Block)

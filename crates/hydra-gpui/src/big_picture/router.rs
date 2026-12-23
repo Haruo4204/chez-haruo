@@ -239,8 +239,20 @@ pub fn encode_search(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
+/// Without Hydra's servers, Home, the catalogue and the profiles have
+/// nothing to show: the library opens in their place.
+fn is_online_only(pathname: &str) -> bool {
+    matches!(
+        Route::parse(pathname),
+        Route::Home | Route::Catalogue | Route::Profile { .. }
+    )
+}
+
 fn split(path: &str) -> (String, String) {
     let path = path.split('#').next().unwrap_or("");
+    if !hydra_core::config::ONLINE_SERVICES && is_online_only(path) {
+        return ("/library".into(), String::new());
+    }
     let (pathname, search) = match path.split_once('?') {
         Some((p, s)) => (p, format!("?{s}")),
         None => (path, String::new()),

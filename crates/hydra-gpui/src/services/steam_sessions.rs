@@ -70,6 +70,17 @@ impl SteamSessions for Hooks {
             &PathBuf::from(matched),
             &paths.libraries,
         );
+        if !hydra_core::config::ONLINE_SERVICES {
+            // Steam counts its games' sessions, a new game's first one too,
+            // which has no hours to copy yet
+            return session_policy(
+                hydra_core::local_games::reads_steam_hours(),
+                is_steam_library_path,
+                game.get("enableHydraPlaytimeTracking")
+                    .and_then(Value::as_bool)
+                    == Some(true),
+            );
+        }
         let cached = game.get("hasActiveSteamImport").and_then(Value::as_bool) == Some(true);
         let active = self.active_import(object_id, cached);
         let updated = library_actions::update_game_record(&self.db, key, |g| {
@@ -89,6 +100,10 @@ impl SteamSessions for Hooks {
     }
 
     fn on_exit(&self, key: &str, game: &Map<String, Value>) {
+        if !hydra_core::config::ONLINE_SERVICES {
+            super::local_games::refresh_steam_hours_later();
+            return;
+        }
         let Some(object_id) = game.get("objectId").and_then(Value::as_str) else {
             return;
         };
@@ -102,4 +117,18 @@ pub fn init() {
         db: crate::app::db(),
         api: crate::app::api(),
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_policy;
+
+    #[test]
+    fn a_session_is_counted_once() {
+        // (Steam's hours are read, it runs from Steam's library, both wanted)
+        assert_eq!(session_policy(true, true, false), (false, true));
+        assert_eq!(session_policy(false, true, false), (true, false));
+        assert_eq!(session_policy(true, false, false), (true, false));
+        assert_eq!(session_policy(true, true, true), (true, true));
+    }
 }

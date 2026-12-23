@@ -9,27 +9,19 @@
 //! The app runs the common redist preflight and the cloud save gate before
 //! calling in here.
 
-pub mod achievement_hook;
-pub mod anticheat;
 pub mod args;
 pub mod batch;
-#[cfg(windows)]
-mod galaxy;
 pub mod launcher_status;
 pub mod linux_match;
-pub mod overlay;
 pub mod power_save;
 pub mod processes;
 pub mod shortcut;
 pub mod steam_protocol;
-mod store_copies;
 pub mod tools;
 pub mod umu;
 pub mod umu_updater;
-pub mod universelan;
 pub mod watcher;
 pub use hydra_core::wine;
-pub mod wine_helper;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -329,43 +321,32 @@ fn wrappers(use_gamemode: bool, use_mangohud: bool) -> Vec<String> {
 
 /// Launches the executable itself: the pid of the spawned process, None
 /// when the shell opened it. A shortcut's arguments go before the launch
-/// options, and its working folder replaces the executable's. With an
-/// `overlay` session the game starts suspended with the overlay injected
-/// (hydra-overlay-host) and the other paths are only the fallback.
+/// options, and its working folder replaces the executable's.
 fn launch_natively(
     executable: &str,
     launch_options: Option<&str>,
     wrappers: &[String],
     shortcut: Option<&shortcut::Shortcut>,
-    overlay: Option<&overlay::Prepared>,
 ) -> Result<Option<u32>, String> {
     let base_args = shortcut.map_or(&[][..], |s| s.arguments.as_slice());
     let resolved = args::resolve_launch_command(executable, base_args, launch_options, wrappers);
     let simple =
         resolved.command == executable && resolved.args.is_empty() && resolved.env.is_empty();
-    let build = || native_command(&resolved, executable, shortcut, overlay);
     if cfg!(target_os = "linux") {
         ensure_owner_execute(executable);
-    } else {
-        if let Some(prepared) = overlay.filter(|_| resolved.command == executable)
-            && let Some(pid) = prepared.spawn_early(build())
-        {
-            return Ok(Some(pid));
-        }
-        if simple {
-            // Opened with the desktop's default handler
-            #[cfg(windows)]
-            let opened = shell_open(executable);
-            #[cfg(not(windows))]
-            let opened = open_path(executable);
-            return if opened {
-                Ok(None)
-            } else {
-                Err("Failed to open the game".into())
-            };
-        }
+    } else if simple {
+        // Opened with the desktop's default handler
+        #[cfg(windows)]
+        let opened = shell_open(executable);
+        #[cfg(not(windows))]
+        let opened = open_path(executable);
+        return if opened {
+            Ok(None)
+        } else {
+            Err("Failed to open the game".into())
+        };
     }
-    spawn_detached(build())
+    spawn_detached(native_command(&resolved, executable, shortcut))
         .map(Some)
         .map_err(|e| format!("Failed to launch game: {e}"))
 }
@@ -374,7 +355,6 @@ fn native_command(
     resolved: &args::LaunchCommand,
     executable: &str,
     shortcut: Option<&shortcut::Shortcut>,
-    overlay: Option<&overlay::Prepared>,
 ) -> Command {
     // a batch file goes through the shell, quoted by `batch`
     #[cfg(windows)]
@@ -395,10 +375,6 @@ fn native_command(
         command
     };
     restore_startup_environment(&mut command);
-    match overlay {
-        Some(overlay) => command.envs(overlay.environment()),
-        None => command.envs(overlay::disabled_environment()),
-    };
     command
         .envs(&resolved.env)
         .current_dir(
@@ -567,8 +543,6 @@ fn launch_with_wine(
     launch_options: Option<&str>,
     wrappers: &[String],
     prefix: Option<&Path>,
-    overlay: Option<&overlay::Prepared>,
-    helper_environment: &[(String, String)],
 ) -> bool {
     let resolved =
         args::resolve_launch_command("wine", &[executable.to_string()], launch_options, wrappers);
@@ -583,12 +557,7 @@ fn launch_with_wine(
     if let Some(prefix) = prefix {
         command.env("WINEPREFIX", prefix);
     }
-    match overlay {
-        Some(overlay) => command.envs(overlay.environment()),
-        None => command.envs(overlay::disabled_environment()),
-    };
     command.envs(&resolved.env);
-    command.envs(helper_environment.iter().cloned());
     match spawn_detached(command) {
         Ok(_) => true,
         Err(error) => {
@@ -633,6 +602,23 @@ pub fn launch_game(
     };
     let key = format!("{shop}:{object_id}");
     remember_launch(db, &key, executable, launch_options);
+    // Riot's games start through Riot's client, as its shortcuts do
+    if cfg!(windows)
+        && let Some(riot) = hydra_core::riot::launch_command(executable)
+    {
+        let (client, arguments) = riot?;
+        let mut command = hydra_core::process::command(&client);
+        restore_startup_environment(&mut command);
+        command
+            .args(arguments)
+            .current_dir(working_directory(&client.to_string_lossy()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        spawn_detached(command).map_err(|error| error.to_string())?;
+        log::info!("Launched {key} through Riot's client");
+        return Ok(Launch::Started(None));
+    }
     // A Steam install's executable goes through Steam
     let steam = (shop == "steam")
         .then(|| {
@@ -688,42 +674,6 @@ pub fn launch_game(
             paths.prefetch_prefix(&prefix.to_string_lossy());
         }
     }
-    let download: Option<Value> = db.get_in(keys::DOWNLOADS, &key);
-    let download = download.as_ref().and_then(Value::as_object);
-    let detection_roots = overlay::detection_roots(
-        executable,
-        game,
-        download,
-        steam
-            .as_ref()
-            .map(|target| target.install_directory.as_path()),
-    );
-    let overlay = overlay::wanted(&key, executable, game, &detection_roots)
-        .then(|| {
-            overlay::begin(
-                &key,
-                executable,
-                game,
-                download,
-                steam
-                    .as_ref()
-                    .map(|target| target.install_directory.as_path()),
-                steam.as_ref().map(|_| object_id),
-                compat_prefix.as_deref(),
-            )
-        })
-        .flatten();
-    let hook_root = achievement_hook::eligible(
-        &key,
-        game,
-        &detection_roots,
-        steam.is_some(),
-        compat_prefix.as_deref(),
-    );
-    #[cfg(windows)]
-    if let Some(root) = hook_root.clone() {
-        achievement_hook::start(&key, root);
-    }
 
     // autoRunMangohud / autoRunGamemode, globally or for this game, when installed
     let use_mangohud = (flag(prefs, "autoRunMangohud") || flag(game, "autoRunMangohud"))
@@ -749,9 +699,6 @@ pub fn launch_game(
                     power_save::mark_compatibility_launch_started(&key);
                 }
                 log::info!("Launched {key} through Steam");
-                if let Some(overlay) = overlay {
-                    overlay.started(None);
-                }
                 return Ok(Launch::Started(None));
             }
             // The launch below
@@ -778,29 +725,15 @@ pub fn launch_game(
         if steam.is_none() {
             cleanup_stale_compatibility_processes(object_id, context.wine_prefix.as_deref(), prefs);
         }
-        let helper = wine_helper::plan(&key, executable, hook_root.as_deref());
-        let started = helper
-            .as_ref()
-            .map(|plan| plan.helper.to_string_lossy().into_owned());
         if let Some(pid) = launch_windows_binary_on_linux(
             &key,
             object_id,
-            started.as_deref().unwrap_or(executable),
+            executable,
             &context,
             launch_options,
-            &LinuxExtras {
-                use_mangohud,
-                use_gamemode,
-                overlay: overlay.as_ref(),
-                helper_environment: helper
-                    .as_ref()
-                    .map(|plan| plan.environment.as_slice())
-                    .unwrap_or_default(),
-            },
+            use_mangohud,
+            use_gamemode,
         ) {
-            if let Some(overlay) = overlay {
-                overlay.started(pid);
-            }
             if let Some(pid) = pid {
                 watcher::remember_launched_pid(&key, pid);
             }
@@ -809,28 +742,16 @@ pub fn launch_game(
         // A direct launch when umu-run and Wine fail.
     }
 
-    universelan::start_server(&key, std::path::Path::new(executable));
     let pid = launch_natively(
         executable,
         launch_options,
         &wrappers(use_gamemode, use_mangohud),
         shortcut.as_ref(),
-        overlay.as_ref(),
     )?;
-    if let Some(overlay) = overlay {
-        overlay.started(pid);
-    }
     if let Some(pid) = pid {
         watcher::remember_launched_pid(&key, pid);
     }
     Ok(Launch::Started(pid))
-}
-
-struct LinuxExtras<'a> {
-    use_mangohud: bool,
-    use_gamemode: bool,
-    overlay: Option<&'a overlay::Prepared>,
-    helper_environment: &'a [(String, String)],
 }
 
 #[allow(clippy::option_option)]
@@ -842,14 +763,9 @@ fn launch_windows_binary_on_linux(
     executable: &str,
     context: &Compatibility,
     launch_options: Option<&str>,
-    extras: &LinuxExtras<'_>,
+    use_mangohud: bool,
+    use_gamemode: bool,
 ) -> Option<Option<u32>> {
-    let LinuxExtras {
-        use_mangohud,
-        use_gamemode,
-        overlay,
-        helper_environment,
-    } = *extras;
     umu_updater::check_for_updates();
     #[allow(unused_mut)]
     let mut umu_failure = "umu-run failed to launch the game".to_string();
@@ -863,17 +779,7 @@ fn launch_windows_binary_on_linux(
             use_mangohud,
             use_gamemode,
             status_key: Some(key.to_string()),
-            extra_env: overlay
-                .map(overlay::Prepared::environment)
-                .unwrap_or_else(|| {
-                    overlay::disabled_environment()
-                        .into_iter()
-                        .map(|(k, v)| (k.into(), v.into()))
-                        .collect()
-                })
-                .into_iter()
-                .chain(helper_environment.iter().cloned())
-                .collect(),
+            extra_env: Vec::new(),
         };
         match umu::launch_executable(executable, &options) {
             Ok(pid) => {
@@ -895,8 +801,6 @@ fn launch_windows_binary_on_linux(
         launch_options,
         &wrappers(use_gamemode, use_mangohud),
         context.wine_prefix.as_deref(),
-        overlay,
-        helper_environment,
     ) {
         launcher_status::report_umu(key, launcher_status::UmuStatus::Ready);
         power_save::mark_compatibility_launch_started(key);
@@ -1192,11 +1096,24 @@ fn windows_launcher_targets(
     None
 }
 
-/// Paths: case-insensitive on Windows, exact then parent-directory alias on
-/// Linux, exact on macOS.
+/// The same file under two folders, one of them a junction, symlink or mapped
+/// drive: the running process has the resolved path. Only paths with the same
+/// file name are looked up on disk.
+fn same_file_through_link(a: &str, b: &str) -> bool {
+    let (a, b) = (Path::new(a), Path::new(b));
+    let same_name = match (a.file_name(), b.file_name()) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    same_name
+        && std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
+}
+
+/// Paths: case-insensitive (then resolved) on Windows, exact then
+/// parent-directory alias on Linux, exact on macOS.
 pub fn same_path(a: &str, b: &str) -> bool {
     if cfg!(windows) {
-        a.eq_ignore_ascii_case(b)
+        a.eq_ignore_ascii_case(b) || same_file_through_link(a, b)
     } else if cfg!(target_os = "linux") {
         linux_match::same_path_or_canonical(a, b)
     } else {

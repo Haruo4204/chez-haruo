@@ -9,6 +9,7 @@ use hydra_core::library::LibraryGame;
 
 use super::{LibraryPage, page_handler};
 use crate::big_picture::app::BigPicture;
+use crate::big_picture::components::exact;
 use crate::big_picture::components::context_menu::ContextMenu as SharedContextMenu;
 use crate::big_picture::components::game_context_menu_items::{
     LibraryMenuHandlers, library_game_items,
@@ -204,22 +205,24 @@ impl LibraryPage {
         let modal = ConfirmationModal {
             layer_id: "library-pending-action-confirmation".into(),
             title: if action.remove_files {
-                "Remove downloaded files?".into()
+                exact("Remove downloaded files?")
             } else {
-                "Remove from library?".into()
+                exact("Remove from library?")
             },
             description: if action.remove_files {
-                "This deletes the downloaded game files from disk.".into()
+                exact("This deletes the downloaded game files from disk.")
             } else {
-                format!("Remove {title} from your library. Downloaded files will not be deleted.")
-                    .into()
+                crate::app::tr_with(
+                    "big_picture.remove_from_library_confirmation",
+                    &[("game", title.into())],
+                )
             },
             confirm_label: if action.remove_files {
-                "Remove files".into()
+                exact("Remove files")
             } else {
-                "Remove".into()
+                exact("Remove")
             },
-            cancel_label: "Cancel".into(),
+            cancel_label: exact("Cancel"),
             on_close: page_handler(&this, |page, window, _| page.close_pending(window)),
             on_confirm: page_handler(&this, |page, _, _| page.confirm_pending()),
             loading: self.pending.submitting,

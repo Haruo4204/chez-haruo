@@ -54,8 +54,22 @@ pub fn outline_button_in(
     enabled: bool,
 ) -> Stateful<Div> {
     use crate::custom_theme::apply;
-    let color = apply::text_color(slot).unwrap_or(hex(theme::MUTED));
+    // the page's main action (Play, Install) is filled with the accent
+    let main = enabled && slot == crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST;
+    let color = apply::text_color(slot).unwrap_or_else(|| {
+        if main {
+            crate::palette::on_accent()
+        } else {
+            hex(theme::MUTED)
+        }
+    });
     let glyph_color = apply::icon_color(slot).unwrap_or(color);
+    let (fill, fill_hover, border) = if main {
+        let accent = crate::palette::accent();
+        (accent, crate::palette::accent_hover(), accent)
+    } else {
+        (white(0.0), white(0.1), border)
+    };
     div()
         .id(id)
         .h(px(40.))
@@ -63,14 +77,14 @@ pub fn outline_button_in(
         .rounded(px(8.))
         .border_1()
         .border_color(border)
-        .bg(white(0.0))
+        .bg(fill)
         .map(|d| apply::text(apply::surface(d, slot, 8.), slot))
         .map(|d| apply::boxed(d, slot, apply::BoxProps::INNER_HEIGHT))
         .transitions(|t| {
             crate::custom_theme::apply::eased(t.bg(millis(200).with_easing(ease)), slot)
         })
         .when(enabled, |d| {
-            d.hover(move |s| apply::hover(s.bg(white(0.1)), slot))
+            d.hover(move |s| apply::hover(s.bg(fill_hover), slot))
                 .active(move |s| apply::active(s, slot))
                 .cursor_pointer()
         })

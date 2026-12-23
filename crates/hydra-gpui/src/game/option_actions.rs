@@ -91,8 +91,9 @@ pub(crate) fn opened(shop: &str, object_id: &str) {
     if shop != "custom" {
         refresh_steam_shortcut(shop, object_id, generation);
     }
-    // the game's save folder (Windows, not custom games)
-    if cfg!(windows) && shop != "custom" {
+    // the game's save folder (Windows, not custom games): the list of them is
+    // downloaded, so not when the app is local
+    if hydra_core::config::ONLINE_SERVICES && cfg!(windows) && shop != "custom" {
         with(|s| s.save_folder_loading = true);
         let game = hydra_cloud_save::model::GameId::new(shop, object_id);
         ui_thread::spawn(
@@ -125,12 +126,12 @@ fn probe_steam_target(shop: &str, object_id: &str, generation: u64) {
     if group.members.iter().any(|m| m.download().is_some()) {
         return;
     }
-    // the group's Steam member: an active Steam import
-    let Some(steam) = group
-        .members
-        .iter()
-        .find(|m| m.shop() == "steam" && m.flag("hasActiveSteamImport"))
-    else {
+    // the group's Steam member: an active Steam import (without an account,
+    // any Steam game; its program's place is checked below)
+    let Some(steam) = group.members.iter().find(|m| {
+        m.shop() == "steam"
+            && (!hydra_core::config::ONLINE_SERVICES || m.flag("hasActiveSteamImport"))
+    }) else {
         return;
     };
     let (app_id, title) = (steam.object_id().to_string(), steam.title().to_string());
@@ -900,6 +901,9 @@ impl GamePage {
 
     /// The page's achievements again (after a reset).
     pub(super) fn refetch_achievements(&self) {
+        if !hydra_core::config::ONLINE_SERVICES {
+            return;
+        }
         super::data::fetch_achievements(
             self.api.clone(),
             app::db(),

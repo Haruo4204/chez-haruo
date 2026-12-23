@@ -7,6 +7,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::config::ONLINE_SERVICES;
 use serde_json::{Map, Value};
 
 use super::section::{settings_section, text};
@@ -291,7 +292,7 @@ fn directories_section(state: &GeneralState, width: f32, window: &mut Window) ->
                         FocusOverrideTarget::item(DOWNLOAD_DIRECTORIES_DEFAULT_SELECT_ID),
                     );
                 add_overrides.set(FocusDirection::Down, down);
-                let add = Button::new(DOWNLOAD_DIRECTORIES_ADD_BUTTON_ID, "Add Directory")
+                let add = Button::new(DOWNLOAD_DIRECTORIES_ADD_BUTTON_ID, crate::big_picture::components::exact("Add Directory"))
                     .variant(Variant::Secondary)
                     .size(Size::Small)
                     .icon("plus-circle", 20.)
@@ -425,8 +426,7 @@ fn directories_section(state: &GeneralState, width: f32, window: &mut Window) ->
     )
 }
 
-/// The language section: the description's "Contribute!" link and the
-/// language row (a full-width secondary small button: flag, name, caret).
+/// The language section: the language row (a full-width secondary small button: flag, name, caret).
 fn language_section(window: &mut Window) -> AnyElement {
     let _ = window;
     let language = crate::app::preferences()
@@ -437,30 +437,7 @@ fn language_section(window: &mut Window) -> AnyElement {
     let (name, flag) = language_option(&language);
     let focus_visible = nav::is_focus_visible(LANGUAGE_SECTION_BUTTON_ID);
     let pointer = nav::pointer_events();
-    let description = div()
-        .flex()
-        .flex_wrap()
-        .child(crate::big_picture::components::exact(
-            "Don't see your language on the list?",
-        ))
-        .child("\u{a0}")
-        .child(
-            div()
-                .id("language-section-contribute")
-                .opacity(0.85)
-                .underline()
-                .when(pointer, |d| {
-                    d.cursor_pointer()
-                        .hover(|s| s.opacity(1.))
-                        .on_click(|_, _, _| {
-                            crate::services::checkout::open_external(
-                                "https://github.com/hydralauncher/hydra",
-                            )
-                        })
-                })
-                .child("Contribute!"),
-        )
-        .into_any_element();
+    let description = text("Choose your preferred system language.");
     let row = div()
         .id(LANGUAGE_SECTION_BUTTON_ID)
         .relative()
@@ -602,14 +579,14 @@ fn behavior_section() -> AnyElement {
     let mut items: Vec<(&str, &str, bool, bool, &str)> = vec![
         (
             "prefer-quit-instead-of-hiding",
-            "Don't hide Hydra when closing",
+            concat!("Don't hide ", hydra_brand::name!(), " when closing"),
             flag("preferQuitInsteadOfHiding"),
             false,
             "preferQuitInsteadOfHiding",
         ),
         (
             "hide-to-tray-on-game-start",
-            "Hide Hydra to tray on game startup",
+            concat!("Hide ", hydra_brand::name!(), " to tray on game startup"),
             flag("hideToTrayOnGameStart"),
             false,
             "hideToTrayOnGameStart",
@@ -618,25 +595,28 @@ fn behavior_section() -> AnyElement {
     // the start-up options
     items.push((
         "launch-with-system",
-        "Launch Hydra on system start-up",
+        concat!("Launch ", hydra_brand::name!(), " on system start-up"),
         run_at_startup,
         false,
         "runAtStartup",
     ));
     items.push((
         "launch-minimized",
-        "Launch Hydra minimized",
+        concat!("Launch ", hydra_brand::name!(), " minimized"),
         run_at_startup && flag("startMinimized"),
         !run_at_startup,
         "startMinimized",
     ));
-    items.push((
-        "launch-to-library-page",
-        "Launch Hydra in the Library page",
-        flag("launchToLibraryPage"),
-        false,
-        "launchToLibraryPage",
-    ));
+    // Home is the other start page
+    if ONLINE_SERVICES {
+        items.push((
+            "launch-to-library-page",
+            concat!("Launch ", hydra_brand::name!(), " in the Library page"),
+            flag("launchToLibraryPage"),
+            false,
+            "launchToLibraryPage",
+        ));
+    }
     // usage analytics, with its description
     let usage_label = crate::app::tr("settings.usage_analytics");
     if crate::services::analytics::available() {

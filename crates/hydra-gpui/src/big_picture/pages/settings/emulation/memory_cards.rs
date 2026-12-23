@@ -1173,24 +1173,27 @@ fn render_card(
             };
             ContextMenu {
                 key: format!("memcard-{}", token(&key)),
-                items: vec![
-                    ContextMenuItem::new("export", export_label)
+                items: [
+                    Some(ContextMenuItem::new("export", export_label)
                         .icon_asset("download-16", 16.)
                         .disabled(exporting)
                         .on_select({
                             let system = system.to_string();
                             let save = save.clone();
                             Handler::new(move |_, cx| export(system.clone(), save.clone(), cx))
-                        }),
-                    ContextMenuItem::new("backup", backup_label)
+                        })),
+                    hydra_core::config::ONLINE_SERVICES.then(|| ContextMenuItem::new("backup", backup_label)
                         .icon_asset("upload", 16.)
                         .disabled(!subscribed || backing)
                         .on_select({
                             let system = system.to_string();
                             let save = save.clone();
                             Handler::new(move |_, cx| backup(system.clone(), save.clone(), cx))
-                        }),
-                ],
+                        })),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
                 position: *position,
                 on_close: Handler::new(|_, cx| with(cx, |s| s.open_menu = None)),
                 restore_focus_id: Some(menu.clone()),

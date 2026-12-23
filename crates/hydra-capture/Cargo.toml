@@ -12,8 +12,6 @@ log.workspace = true
 # encode_bgra_screenshot (desktop_duplication.rs).
 image = { version = "0.25.8", default-features = false, features = ["jpeg"] }
 serde_json.workspace = true
-# processes.rs (parent pids, cwd, environ)
-sysinfo.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Desktop duplication, windows, focus and input, plus Windows Graphics Capture

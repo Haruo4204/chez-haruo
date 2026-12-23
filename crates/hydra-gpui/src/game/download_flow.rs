@@ -232,7 +232,7 @@ impl GamePage {
             publish(options.clone(), source_rows.clone());
             // the hosters' availability, after the list is on screen
             let urls = repacks::hoster_availability_uris(&options);
-            if urls.is_empty() {
+            if urls.is_empty() || !hydra_core::config::ONLINE_SERVICES {
                 return;
             }
             if let Ok(response) = api.post(
@@ -283,6 +283,10 @@ impl GamePage {
                 },
                 |_, cx| crate::shell::reload_library(cx),
             );
+        }
+        // the simple page only looks for them when they are asked for
+        if self.download.repacks_state.is_none() {
+            self.fetch_download_options(cx);
         }
         let r = self.flow();
         r.last_check = last_check;
@@ -669,6 +673,15 @@ impl GamePage {
                 term.is_empty() || "steam".contains(term) || title.to_lowercase().contains(term);
             return matches.then(|| (title.into(), self.route.object_id.clone()));
         }
+        // without an account, any Steam game that isn't installed
+        if !hydra_core::config::ONLINE_SERVICES
+            && let Some(app_id) = self.steam_install_target()
+        {
+            let matches = term.is_empty()
+                || "steam".contains(term)
+                || self.title.to_lowercase().contains(term);
+            return matches.then(|| (self.title.clone(), app_id));
+        }
         let entry = self.entry.as_ref()?;
         let member = entry
             .members
@@ -847,7 +860,7 @@ impl GamePage {
                     .map(repack_row)
                     // install through Steam, then close
                     .on_click(cx.listener(move |page: &mut GamePage, _, _, cx| {
-                        install_on_steam(&app_id);
+                        page.install_from_steam(&app_id, cx);
                         page.close_repacks(cx);
                     }))
                     .child(
@@ -1883,13 +1896,27 @@ impl GamePage {
     }
 }
 
-/// Installs through Steam: steam://install/<appid>
-fn install_on_steam(app_id: &str) {
+/// Installs through Steam: steam://install/<appid>. Steam shows the size and
+/// asks for the drive.
+pub(super) fn install_on_steam(app_id: &str) {
     if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
         return;
     }
-    crate::services::checkout::open_external(&format!("steam://install/{app_id}"));
-    crate::services::steam_install_watch::watch_app_install(app_id);
+    let url = format!("steam://install/{app_id}");
+    let app_id = app_id.to_string();
+    ui_thread::spawn(
+        "steam-install",
+        move || crate::services::checkout::open_external_checked(&url),
+        move |opened: Result<(), String>, cx| {
+            if let Err(error) = opened {
+                // the URL didn't open (no steam:// handler)
+                log::error!("[steam] install of {app_id} didn't open: {error}");
+                crate::components::toast::error(tr("game_simple.steam_open_failed"), cx);
+                return;
+            }
+            crate::services::steam_install_watch::watch_app_install(&app_id);
+        },
+    );
 }
 
 /// button.button--dark.repacks-modal__repack-button: 8px corners, 16px in

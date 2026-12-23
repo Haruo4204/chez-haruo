@@ -1,6 +1,6 @@
 # Release build of Hydra for Windows and its portable zip:
 #   Hydra-Neo-<version>-<commit>-windows-x64.zip
-#     Hydra\Hydra Neo.exe, the overlay hook DLL and Vulkan layer, the torrent bridge, the save stats library, the FFmpeg/dav1d DLLs,
+#     Hydra\Chez Haruo.exe, the torrent bridge, the save stats library, the FFmpeg/dav1d DLLs,
 #     the Visual C++ runtime, 7-Zip and Legendary (when prepared) beside it. check-dlls.py fails the run
 #     when a program in it needs a DLL that neither the package nor Windows has.
 #
@@ -31,14 +31,13 @@
 # skips that step and keeps the old behavior (a warning when it is missing).
 #
 # Usage (from anywhere):
-#   powershell -File tools/package/package-windows.ps1 [-OutDir <dir>] [-TargetDir <dir>] [-SkipBuild] [-SkipAchievementHook32] [-DebugBuild] [-SkipLegendary] [-LicensesHtml <path>]
+#   powershell -File tools/package/package-windows.ps1 [-OutDir <dir>] [-TargetDir <dir>] [-SkipBuild] [-DebugBuild] [-SkipLegendary] [-LicensesHtml <path>]
 #   -DebugBuild packages target\debug\hydra.exe (build or not): for checking
 #   the packaging itself, never for sharing.
 param(
   [string]$OutDir = "",
   [string]$TargetDir = "",
   [switch]$SkipBuild,
-  [switch]$SkipAchievementHook32,
   [switch]$DebugBuild,
   [switch]$SkipLegendary,
   [string]$LicensesHtml = ""
@@ -87,7 +86,7 @@ if (-not $SkipBuild) {
   $remaps.Add("$TargetDir=/target")
   # CARGO_ENCODED_RUSTFLAGS (0x1f-separated) keeps paths with spaces whole
   $flags = @($remaps | ForEach-Object { "--remap-path-prefix=$_" })
-  # The same code links to the same file, so an overlay DLL that didn't
+  # The same code links to the same file, so a DLL that didn't
   # change since the last release reuses its signed copy (sign-windows.ps1)
   # instead of spending a signing: /Brepro stamps a hash of the file instead
   # of the build time, and /DEBUG:NONE drops the PDB, whose ID changes every
@@ -105,18 +104,8 @@ if (-not $SkipBuild) {
   # argument '-'")
   $profileArgs = @()
   if (-not $DebugBuild) { $profileArgs += "--release" }
-  & cargo build --locked -p hydra-gpui -p hydra-overlay-hook -p hydra-overlay-vulkan -p hydra-achievement-hook @profileArgs
+  & cargo build --locked -p hydra-gpui @profileArgs
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
-  if (-not $SkipAchievementHook32) {
-    $installedTargets = @(& rustup target list --installed)
-    if ($LASTEXITCODE -ne 0) { throw "rustup target list failed ($LASTEXITCODE)" }
-    if ($installedTargets -notcontains "i686-pc-windows-msvc") {
-      & rustup target add i686-pc-windows-msvc
-      if ($LASTEXITCODE -ne 0) { throw "rustup target add failed ($LASTEXITCODE)" }
-    }
-    & cargo build --locked -p hydra-achievement-hook --lib --target i686-pc-windows-msvc @profileArgs
-    if ($LASTEXITCODE -ne 0) { throw "cargo build (i686 achievement hook) failed ($LASTEXITCODE)" }
-  }
   "build took {0:N0} min" -f ((Get-Date) - $start).TotalMinutes
 }
 
@@ -128,25 +117,13 @@ $version = (Get-Content (Join-Path $repo "VERSION") -Raw).Trim()
 if (-not $version) { throw "no version in VERSION" }
 $commit = (& git -C $repo rev-parse --short HEAD 2>$null)
 $commit = if ($LASTEXITCODE -eq 0 -and $commit) { $commit.Trim() } else { "local" }
-$name = "Hydra-Neo-$version-$commit-windows-x64"
+$name = "Chez-Haruo-$version-$commit-windows-x64"
 $stage = Join-Path $OutDir $name
 $app = Join-Path $stage "Hydra"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $app | Out-Null
 
-Copy-Item $exe (Join-Path $app "Hydra Neo.exe")
-$overlayHook = Join-Path $TargetDir "$profileDir\hydra_overlay_hook.dll"
-if (-not (Test-Path $overlayHook)) { throw "no overlay hook at $overlayHook" }
-Copy-Item $overlayHook $app
-$overlayLayer = Join-Path $TargetDir "$profileDir\hydra_overlay_vulkan.dll"
-if (-not (Test-Path $overlayLayer)) { throw "no overlay Vulkan layer at $overlayLayer" }
-Copy-Item $overlayLayer $app
-$achievementHook = Join-Path $TargetDir "$profileDir\hydra_achievement_hook.dll"
-if (-not (Test-Path $achievementHook)) { throw "no achievement hook at $achievementHook" }
-Copy-Item $achievementHook $app
-$achievementHook32 = Join-Path $TargetDir "i686-pc-windows-msvc\$profileDir\hydra_achievement_hook.dll"
-if (-not (Test-Path $achievementHook32)) { throw "no 32-bit achievement hook at $achievementHook32" }
-Copy-Item $achievementHook32 (Join-Path $app "hydra_achievement_hook32.dll")
+Copy-Item $exe (Join-Path $app "Chez Haruo.exe")
 Copy-Item (Join-Path $repo "crates\hydra-torrent\bridge\prebuilt\x64-windows-static\bin\hydra_torrent_bridge.dll") $app
 # The save stats library: the version tools/save-stats.json pins, checked
 # against its hash. It arrives code-signed.
@@ -155,7 +132,7 @@ if ($LASTEXITCODE -ne 0) { throw "fetching the save stats library failed ($LASTE
 # FFmpeg, dav1d and what they link (vcpkg's runtime DLLs) are copied below,
 # with their licenses
 # The Visual C++ runtime, app-local: Windows doesn't have it until something
-# installs the redistributable, and nothing installs the zip (Hydra Neo.exe
+# installs the redistributable, and nothing installs the zip (Chez Haruo.exe
 # wouldn't start: "MSVCP140.dll was not found"). From the newest Visual
 # Studio, not System32: C++ built with a newer toolset than its runtime can crash.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -234,7 +211,7 @@ $ffmpegNotice = @(
   "FFmpeg $ffmpegVersion is distributed under the GNU $ffmpegLicense, built by vcpkg's ffmpeg port (its build scripts and patches: $portSource).",
   "Source: https://ffmpeg.org/releases/ffmpeg-$ffmpegVersion.tar.xz",
   "License texts: ffmpeg-copyright.txt; dav1d (BSD-2-Clause), which FFmpeg uses for AV1: dav1d-copyright.txt.",
-  "The FFmpeg DLLs beside Hydra Neo.exe ($($ffmpegDlls -join ', ')) are dynamically linked and may be replaced with compatible builds."
+  "The FFmpeg DLLs beside Chez Haruo.exe ($($ffmpegDlls -join ', ')) are dynamically linked and may be replaced with compatible builds."
 )
 [IO.File]::WriteAllText((Join-Path $licenses "FFmpeg-NOTICE.txt"), ($ffmpegNotice -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
 # the Rust crates' licenses (cargo-about with about.toml and about.hbs). CI

@@ -10,6 +10,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use hydra_bp_nav::{FocusDirection, FocusOverrideTarget, FocusOverrides};
+use hydra_core::config::ONLINE_SERVICES;
 use serde_json::Value;
 
 use super::section::{header_return, settings_section, text, update_preference};
@@ -125,13 +126,12 @@ pub fn render(subscribed: bool, window: &mut Window) -> AnyElement {
             "enableSteamAchievements",
             true,
         ),
-        item(
-            "enable-gog-achievements",
-            "enable_gog_achievements",
-            "enableGogAchievements",
-            true,
-        ),
     ];
+    if !ONLINE_SERVICES {
+        // the other ones are about achievements, screenshots and the
+        // catalogue's filters
+        items.retain(|item| matches!(item.id, AUTOPLAY_GAME_TRAILERS | "disable-nsfw-alert"));
+    }
     if supports_souvenirs {
         items.push(Item {
             id: "enable-achievement-souvenirs",
@@ -336,9 +336,15 @@ pub fn render(subscribed: bool, window: &mut Window) -> AnyElement {
         .w_full()
         .child(settings_section(
             "Preferences",
-            text(
-                "Choose how Hydra should handle trailers, content warnings, and achievement details.",
-            ),
+            text(if ONLINE_SERVICES {
+                concat!(
+                    "Choose how ",
+                    hydra_brand::name!(),
+                    " should handle trailers, content warnings, and achievement details."
+                )
+            } else {
+                "Choose how trailers, content warnings and animated artwork behave."
+            }),
             Some(content),
         ))
         .children(wayland_warning(window))

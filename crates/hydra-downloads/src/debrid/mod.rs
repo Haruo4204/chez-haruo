@@ -46,7 +46,7 @@ pub fn tokens(db: &Db) -> Tokens {
 
 /// `Hydra/<version>`, the agent the debrid services see.
 pub fn agent() -> String {
-    format!("Hydra/{}", hydra_core::config::app_version())
+    format!("{}/{}", hydra_brand::ID, hydra_core::config::app_version())
 }
 
 /// Fails with [`DlError::Aborted`] once the signal is cancelled.

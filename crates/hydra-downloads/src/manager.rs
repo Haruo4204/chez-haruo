@@ -1114,15 +1114,9 @@ impl Manager {
     /// Startup: normalizes the saved downloads and restores the interrupted
     /// one.
     pub fn bootstrap(self: &Arc<Self>) {
-        // A GoFile guest token ready before the first GoFile link.
         // (a Big Picture test run starts no transfer: no GoFile guest
         // account, no seeding, no resumed download)
-        let test_run = hydra_core::test_mode::skip("download resume, seeding, GoFile guest token");
-        let hosters = self.hosters.clone();
-        if !test_run {
-            self.runtime
-                .spawn(async move { crate::hosters::gofile::initialize(&hosters).await });
-        }
+        let test_run = hydra_core::test_mode::skip("download resume, seeding");
         let downloads = layout::all(&self.db);
         let mut interrupted: Option<String> = None;
         for download in &downloads {

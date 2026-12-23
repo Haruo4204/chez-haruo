@@ -242,12 +242,22 @@ impl<'a> Mover<'a> {
         self
     }
 
-    /// `Err("cancelled")` once cancelled.
-    pub fn move_game(&self, src: &Path, dest: &Path) -> Result<(), String> {
-        std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-        self.copy_directory(src, dest)?;
-        let _ = std::fs::remove_dir_all(src);
-        Ok(())
+    /// `Err("cancelled")` once cancelled, with nothing removed from `src`.
+    /// `Ok(false)`: everything was copied, but some of `src` couldn't be
+    /// removed.
+    pub fn move_game(&self, src: &Path, dest: &Path) -> Result<bool, String> {
+        if let Err(error) = self.copy_directory(src, dest) {
+            // validate_destination: the folder didn't exist before
+            let _ = std::fs::remove_dir_all(dest);
+            return Err(error);
+        }
+        Ok(match std::fs::remove_dir_all(src) {
+            Ok(()) => true,
+            Err(error) => {
+                log::error!("Couldn't remove {}: {error}", src.display());
+                false
+            }
+        })
     }
 
     fn check_cancelled(&self) -> Result<(), String> {
@@ -268,6 +278,9 @@ impl<'a> Mover<'a> {
                 files.push(entry.path());
             } else if kind.is_dir() {
                 dirs.push(entry.path());
+            } else {
+                // a link or junction: a copy would lose it
+                return Err(format!("{} is a link", entry.path().display()));
             }
         }
         for batch in files.chunks(CONCURRENCY) {

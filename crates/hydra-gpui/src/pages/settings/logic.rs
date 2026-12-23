@@ -19,10 +19,14 @@ pub fn pref_bool(p: &Map<String, Value>, key: &str) -> bool {
             | "autoplayGameTrailers"
             | "enableNewDownloadOptionsBadges"
             | "usageAnalytics"
-            | "enableGogAchievements"
             | "enableSteamAchievements"
     ) || (key == "enableAchievementSouvenirs" && !cfg!(target_os = "linux"));
     p.get(key).and_then(Value::as_bool).unwrap_or(default)
+}
+
+/// None of the "hide" preferences `keys` is on.
+pub fn all_shown(p: &Map<String, Value>, keys: &[&str]) -> bool {
+    !keys.iter().any(|key| pref_bool(p, key))
 }
 
 pub fn format_limit(bytes: f64, megabytes: bool) -> String {

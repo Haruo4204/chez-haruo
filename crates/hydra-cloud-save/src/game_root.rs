@@ -1,49 +1,12 @@
-//! Guesses a game's install root from its executable (up to three folders
-//! up, scored by typical game files).
+//! A game's install root, from its executable: the program's own folder, or
+//! the one above `bin` and the like. It never climbs further on a guess: the
+//! root is what a move takes, and a parent can hold anything of the user's.
 
 use std::path::Path;
 
 const NESTED_EXECUTABLE_DIRS: &[&str] = &[
-    "bin", "bin32", "bin64", "binaries", "win32", "win64", "x64", "x86", "game", "runtime",
-    "engine",
-];
-
-const GAME_ROOT_INDICATORS: &[&str] = &[
-    "data",
-    "assets",
-    "content",
-    "paks",
-    "pak",
-    "resources",
-    "localization",
-    "languages",
-    "saves",
-    "mods",
-    "dlc",
-    "music",
-    "sound",
-    "sounds",
-    "audio",
-    "videos",
-    "movies",
-    "cinematics",
-    "textures",
-    "shaders",
-    "configs",
-    "config",
-    "settings",
-    "plugins",
-    "native",
-    "managed",
-    "mono",
-    "dotnet",
-    "engine",
-    "launcher",
-];
-
-const GAME_DATA_EXTENSIONS: &[&str] = &[
-    ".pak", ".dat", ".bundle", ".assets", ".forge", ".arc", ".pck", ".vpk", ".wad", ".bsa", ".ba2",
-    ".big", ".cpk", ".fsb", ".bank",
+    "bin", "bin32", "bin64", "binaries", "content", "engine", "game", "retail", "runtime",
+    "system", "win32", "win64", "wingdk", "x64", "x86",
 ];
 
 const UNSAFE_ROOTS: &[&str] = &[
@@ -61,28 +24,10 @@ const UNSAFE_ROOTS: &[&str] = &[
     "downloads",
 ];
 
-const GAME_ROOT_FILES: &[&str] = &[
-    "steam_api.dll",
-    "steam_api64.dll",
-    "version.txt",
-    "readme.txt",
-    "eula.txt",
-    "unins000.exe",
-    "uninstall.exe",
-];
-
-const MAX_UPWARD_LEVELS: usize = 3;
-
-struct Score {
-    path: String,
-    score: i32,
-    has_executable: bool,
-}
-
 fn basename(dir: &str) -> String {
     Path::new(dir)
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+        .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default()
 }
 
@@ -90,125 +35,78 @@ fn parent(dir: &str) -> String {
     crate::paths::dirname(dir)
 }
 
-fn is_nested_exe_dir(name: &str) -> bool {
-    NESTED_EXECUTABLE_DIRS.contains(&name.to_lowercase().as_str())
-}
-
+/// A drive, a folder directly on one, or a folder shared by many things.
 fn is_unsafe(dir: &str) -> bool {
-    let last = basename(dir).to_lowercase();
-    if UNSAFE_ROOTS.contains(&last.as_str()) {
+    if UNSAFE_ROOTS.contains(&basename(dir).as_str()) {
         return true;
     }
-    // path.parse: dir === root (a top-level folder) or the root itself.
-    let path = Path::new(dir);
-    match path.parent() {
+    match Path::new(dir).parent() {
         None => true,
         Some(p) => p.parent().is_none(),
     }
 }
 
-fn extension(name: &str) -> Option<&str> {
-    let dot = name.rfind('.')?;
-    (dot > 0).then(|| &name[dot..])
-}
-
-fn score_directory(dir: &str) -> Score {
-    let mut score = 0;
-    let mut has_executable = false;
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() {
-                if GAME_ROOT_INDICATORS.contains(&name.as_str()) {
-                    score += 2;
-                }
-                if name.ends_with("_data") {
-                    score += 3;
-                }
-                if name == "binaries" || name == "content" {
-                    score += 2;
-                }
-            } else if kind.is_file() {
-                if name.ends_with(".exe") {
-                    has_executable = true;
-                    score += 1;
-                }
-                if extension(&name).is_some_and(|e| GAME_DATA_EXTENSIONS.contains(&e)) {
-                    score += 2;
-                }
-                if GAME_ROOT_FILES.contains(&name.as_str()) {
-                    score += 1;
-                }
-            }
-        }
-    }
-    Score {
-        path: dir.to_string(),
-        score,
-        has_executable,
-    }
-}
-
-fn collect_candidates(exe_dir: &str) -> Vec<Score> {
-    let mut candidates = Vec::new();
-    let mut current = exe_dir.to_string();
-    let mut levels = 0;
-    while levels <= MAX_UPWARD_LEVELS {
-        if is_unsafe(&current) {
-            break;
-        }
-        let score = score_directory(&current);
-        let done = score.score >= 3 && score.has_executable;
-        let name = basename(&current);
-        candidates.push(score);
-        if levels == 0 && is_nested_exe_dir(&name) {
-            levels += 1;
-            current = parent(&current);
-            continue;
-        }
-        if done {
-            break;
-        }
-        let up = parent(&current);
-        if up == current {
-            break;
-        }
-        current = up;
-        levels += 1;
-    }
-    candidates
-}
-
 pub fn find_game_root_from_exe(exe_path: &str) -> Option<String> {
-    let exe_dir = parent(exe_path);
-    if is_unsafe(&exe_dir) {
+    let mut root = parent(exe_path);
+    if is_unsafe(&root) {
         return None;
     }
-    let candidates = collect_candidates(&exe_dir);
-    let Some(first) = candidates.first() else {
-        return Some(exe_dir);
-    };
-    let mut best = first;
-    for candidate in &candidates {
-        let better_with_exe = candidate.score >= 3
-            && candidate.has_executable
-            && (!best.has_executable || candidate.score > best.score);
-        let better_without_exe = !best.has_executable && candidate.score > best.score;
-        if better_with_exe || better_without_exe {
-            best = candidate;
+    let mut left_binaries = false;
+    while NESTED_EXECUTABLE_DIRS.contains(&basename(&root).as_str()) {
+        let up = parent(&root);
+        if up == root || is_unsafe(&up) {
+            break;
         }
+        left_binaries |= basename(&root) == "binaries";
+        root = up;
     }
-    if best.score < 2 {
-        if is_nested_exe_dir(&basename(&exe_dir)) {
-            let up = parent(&exe_dir);
-            if !is_unsafe(&up) {
-                return Some(up);
-            }
+    // Unreal: Foo\Engine beside Foo\Project\Binaries\Win64\foo.exe
+    let up = parent(&root);
+    if left_binaries && !is_unsafe(&up) && Path::new(&up).join("Engine").join("Binaries").is_dir() {
+        root = up;
+    }
+    Some(root)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    fn root(path: &str) -> Option<String> {
+        find_game_root_from_exe(path)
+    }
+
+    #[test]
+    fn leaves_the_folders_programs_are_put_in() {
+        let foo = Some(r"D:\Games\Foo".to_string());
+        assert_eq!(root(r"D:\Games\Foo\foo.exe"), foo);
+        assert_eq!(root(r"D:\Games\Foo\bin\x64\foo.exe"), foo);
+        assert_eq!(root(r"D:\foo.exe"), None);
+    }
+
+    #[test]
+    fn never_takes_a_parent_with_other_files() {
+        let base = std::env::temp_dir().join(format!("game-root-{}", std::process::id()));
+        for folder in [
+            r"Media\Foo",
+            r"Media\Music",
+            r"Media\Videos",
+            r"Media\Sound",
+        ] {
+            std::fs::create_dir_all(base.join(folder)).unwrap();
         }
-        return Some(exe_dir);
+        std::fs::write(base.join(r"Media\tool.exe"), "").unwrap();
+        let game = base.join(r"Media\Foo");
+        let found = root(&game.join("foo.exe").to_string_lossy());
+        // Unreal's two folders belong together
+        std::fs::create_dir_all(base.join(r"Bar\Engine\Binaries")).unwrap();
+        let unreal = root(
+            &base
+                .join(r"Bar\Bar\Binaries\Win64\bar.exe")
+                .to_string_lossy(),
+        );
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(found.as_deref(), game.to_str());
+        assert_eq!(unreal.as_deref(), base.join("Bar").to_str());
     }
-    Some(best.path.clone())
 }

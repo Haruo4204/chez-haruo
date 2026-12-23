@@ -206,6 +206,11 @@ pub fn fetch(
     let cached_assets: Option<Value> =
         db.and_then(|db| db.get_in(keys::GAME_SHOP_ASSETS, &game_key));
 
+    // without Hydra's servers, what is kept on this PC is all there is
+    if !hydra_core::config::ONLINE_SERVICES {
+        return (cached, cached_assets);
+    }
+
     if cached.as_ref().is_some_and(|c| has_new_fields(c, language)) {
         let assets_have_new_fields = cached_assets
             .as_ref()

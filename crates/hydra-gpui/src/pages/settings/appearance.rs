@@ -19,7 +19,64 @@ use crate::components::modal::{self, Confirm};
 use crate::components::{ButtonTheme, button, toast};
 use crate::custom_theme::{self as custom, apply, slot};
 use crate::nav::NavEvent;
+use crate::palette::{self, PALETTES};
 use crate::theme::{self, hex, white};
+
+/// The colour palettes, a card each; a click shows it at once.
+fn palettes(cx: &mut Context<SettingsPage>) -> AnyElement {
+    let active = palette::active().id;
+    let cards = PALETTES.iter().map(|p| {
+        let swatch = |rgb: u32| div().flex_1().h_full().bg(gpui::rgb(rgb));
+        let selected = p.id == active;
+        div()
+            .id(p.id)
+            .w(px(190.))
+            .p(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(if selected {
+                palette::accent()
+            } else {
+                theme::border()
+            })
+            .bg(gpui::rgb(p.surface))
+            .cursor_pointer()
+            .hover(|s| s.border_color(gpui::rgb(p.accent)))
+            .child(
+                div()
+                    .flex()
+                    .h(px(28.))
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .child(swatch(p.accent))
+                    .child(swatch(p.selected))
+                    .child(swatch(p.accent_2))
+                    .child(swatch(p.online))
+                    .child(swatch(p.error)),
+            )
+            .child(
+                div()
+                    .text_size(px(theme::BODY_SIZE))
+                    .text_color(gpui::rgb(p.text))
+                    .child(p.name),
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                palette::select(p.id, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    });
+    let cards: Vec<AnyElement> = cards.collect();
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(12.))
+        .children(cards)
+        .into_any_element()
+}
 
 /// `text-transform: capitalize`: each word's first letter in upper case.
 fn capitalize(name: &str) -> String {
@@ -182,6 +239,11 @@ impl SettingsPage {
     /// `div.settings-appearance`: the actions, then the cards (or the
     /// placeholder).
     pub(super) fn appearance(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let palettes = palettes(cx);
+        // Hydra's theme store is an online service
+        if !hydra_core::config::ONLINE_SERVICES && self.themes.is_empty() {
+            return palettes;
+        }
         let empty = self.themes.is_empty();
         let actions = div().flex().justify_between().items_center().child(
             div()
@@ -226,6 +288,7 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .gap(px(16.))
+            .child(palettes)
             .child(actions)
             .child(list)
             .into_any_element()

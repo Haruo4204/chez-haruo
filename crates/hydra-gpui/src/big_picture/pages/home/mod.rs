@@ -710,7 +710,7 @@ impl HomePage {
                 });
 
                 let weekly = self.render_carousel(
-                    "Popular on Hydra",
+                    concat!("Popular on ", hydra_brand::name!()),
                     CardVariant::Vertical,
                     WEEKLY_GAMES_CAROUSEL_REGION_ID,
                     Section::Weekly,

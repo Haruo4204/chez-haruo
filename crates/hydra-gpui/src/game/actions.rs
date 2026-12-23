@@ -4,6 +4,8 @@
 
 use gpui::Context;
 use hydra_core::library_actions;
+use hydra_db::keys;
+use serde_json::{Value, json};
 
 use super::GamePage;
 use crate::app::{self, tr};
@@ -90,10 +92,17 @@ impl GamePage {
         let (db, api) = (app::db(), app::api());
         let (shop, object_id) = (self.route.shop.clone(), self.route.object_id.clone());
         let title = self.title.to_string();
+        // the artwork the page found, for the library's card
+        let artwork = (!hydra_core::config::ONLINE_SERVICES && shop == "steam")
+            .then(|| self.assets.clone())
+            .flatten();
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "add-to-library",
             move || {
+                if let Some(artwork) = artwork {
+                    keep_artwork(&db, &shop, &object_id, &title, &artwork);
+                }
                 library_actions::add_to_library(&db, &api, &shop, &object_id, &title, None)
                     .map_err(|e| format!("{e:?}"))
             },
@@ -109,5 +118,42 @@ impl GamePage {
                 });
             },
         );
+    }
+}
+
+/// Keeps a store page's artwork as the game's, unless it already has some.
+fn keep_artwork(
+    db: &hydra_db::Db,
+    shop: &str,
+    object_id: &str,
+    title: &str,
+    artwork: &hydra_store::steam::Assets,
+) {
+    let key = keys::game(shop, object_id);
+    if db
+        .get_in::<Value>(keys::GAME_SHOP_ASSETS, &key)
+        .is_some_and(|stored| stored.is_object())
+    {
+        return;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default();
+    let assets = json!({
+        "updatedAt": now,
+        "objectId": object_id,
+        "shop": shop,
+        "title": title,
+        "iconUrl": artwork.icon,
+        "libraryHeroImageUrl": artwork.hero,
+        "libraryImageUrl": artwork.library,
+        "logoImageUrl": artwork.logo,
+        "logoPosition": null,
+        "coverImageUrl": artwork.cover,
+        "downloadSources": [],
+    });
+    if let Err(error) = db.put_in(keys::GAME_SHOP_ASSETS, &key, &assets) {
+        log::error!("Couldn't keep {key}'s artwork: {error}");
     }
 }

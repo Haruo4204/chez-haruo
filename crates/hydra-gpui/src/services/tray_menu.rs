@@ -11,11 +11,8 @@
 //! pointer (below it when the taskbar is at the top), inside the display's
 //! work area.
 //!
-//! It never takes the focus (WS_EX_NOACTIVATE): the hidden icons flyout the
-//! icon may sit in closes once it loses the focus and the pointer leaves it,
-//! and Windows' own tray menus leave it open. So it closes on a press
-//! anywhere outside it, which a low-level mouse hook sees while it is open,
-//! or after a row runs; the pointer highlights the rows.
+//! It comes to the front, and closes when another window does (a press
+//! anywhere outside it) or after a row runs; the pointer highlights the rows.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -26,7 +23,7 @@ use gpui::{
     RenderImage, SharedString, StatefulInteractiveElement, Styled, Window, WindowHandle, point,
     prelude::*, px, size,
 };
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::HWND;
 
 use crate::app::tr;
 use crate::components::menu_surface::{
@@ -63,8 +60,7 @@ thread_local! {
     static OPEN: RefCell<Option<WindowHandle<TrayMenu>>> = const { RefCell::new(None) };
 }
 
-/// The mouse hook while the menu is open, and the menu's window.
-static HOOK: AtomicIsize = AtomicIsize::new(0);
+/// The open menu's window.
 static POPUP: AtomicIsize = AtomicIsize::new(0);
 
 pub struct TrayMenu {
@@ -113,9 +109,9 @@ pub fn show(at: (f64, f64), games: Vec<MenuGame>, cx: &mut App) {
     let result = cx.open_window(options, move |window, cx| {
         let system_border = match hwnd(window) {
             Some(hwnd) => {
-                no_activate(hwnd);
                 let system_border = round_corners(hwnd);
-                hook_clicks(hwnd);
+                POPUP.store(hwnd as isize, Ordering::Relaxed);
+                close_when_left(hwnd, cx);
                 system_border
             }
             None => false,
@@ -131,7 +127,6 @@ pub fn show(at: (f64, f64), games: Vec<MenuGame>, cx: &mut App) {
     match result {
         Ok(handle) => OPEN.with(|o| *o.borrow_mut() = Some(handle)),
         Err(error) => {
-            unhook_clicks();
             log::error!("Failed to open the tray menu: {error}");
         }
     }
@@ -158,7 +153,7 @@ fn close_open(cx: &mut App) {
     if let Some(open) = OPEN.with(|o| o.borrow_mut().take()) {
         let _ = open.update(cx, |menu, window, _| menu.close(window));
     }
-    unhook_clicks();
+    POPUP.store(0, Ordering::Relaxed);
 }
 
 /// The box's size: the heading and the games (when there are any), Open,
@@ -260,18 +255,6 @@ fn hwnd(window: &Window) -> Option<HWND> {
     }
 }
 
-/// A press on the window doesn't make it the active one.
-fn no_activate(hwnd: HWND) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE,
-    };
-    // SAFETY: the window is ours and alive for the call.
-    unsafe {
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize);
-    }
-}
-
 /// Windows 11 rounds the window's corners and draws its border in the box's
 /// color. False when Windows can't draw the border (Windows 10).
 fn round_corners(hwnd: HWND) -> bool {
@@ -298,72 +281,29 @@ fn round_corners(hwnd: HWND) -> bool {
     }
 }
 
-/// Watches every press on the desktop while the menu is open: one outside
-/// it closes the menu.
-fn hook_clicks(popup: HWND) {
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_MOUSE_LL};
-    POPUP.store(popup as isize, Ordering::Relaxed);
-    if HOOK.load(Ordering::Relaxed) != 0 {
-        return;
-    }
-    // SAFETY: a low-level hook runs on this (the UI) thread, whose message
-    // loop the app pumps; `mouse_hook` only reads its arguments and queues
-    // the close.
-    let hook = unsafe {
-        SetWindowsHookExW(
-            WH_MOUSE_LL,
-            Some(mouse_hook),
-            GetModuleHandleW(std::ptr::null()),
-            0,
-        )
-    };
-    if hook.is_null() {
-        log::warn!("tray menu: no mouse hook; it closes only when a row runs");
-    }
-    HOOK.store(hook as isize, Ordering::Relaxed);
-}
-
-fn unhook_clicks() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx;
-    POPUP.store(0, Ordering::Relaxed);
-    let hook = HOOK.swap(0, Ordering::Relaxed);
-    if hook != 0 {
-        // SAFETY: the hook this module installed, removed once.
-        unsafe { UnhookWindowsHookEx(hook as _) };
-    }
-}
-
-/// The low-level mouse hook: a button pressed outside the menu's window
-/// closes it (from the app's queue, not inside the hook).
-unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    use windows_sys::Win32::Graphics::Gdi::PtInRect;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetWindowRect, HC_ACTION, MSLLHOOKSTRUCT, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-        WM_RBUTTONDOWN, WM_XBUTTONDOWN,
-    };
-    if code == HC_ACTION as i32
-        && matches!(
-            wparam as u32,
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
-        )
-    {
-        let popup = POPUP.load(Ordering::Relaxed) as HWND;
-        // SAFETY: for a mouse message, `lparam` points to the hook's
-        // MSLLHOOKSTRUCT; the window rect is a local.
-        let outside = unsafe {
-            let info = &*(lparam as *const MSLLHOOKSTRUCT);
-            let mut rect: RECT = std::mem::zeroed();
-            !popup.is_null()
-                && GetWindowRect(popup, &mut rect) != 0
-                && PtInRect(&rect, info.pt) == 0
-        };
-        if outside {
-            crate::ui_thread::invoke(close_open);
+/// Closes the menu once another window comes to the front. No mouse hook:
+/// it would see every click on the PC, which an anti-cheat may dislike.
+fn close_when_left(popup: HWND, cx: &mut App) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    const CHECK: std::time::Duration = std::time::Duration::from_millis(100);
+    let popup = popup as isize;
+    cx.spawn(async move |cx| {
+        // SAFETY: the window is ours; a refusal changes nothing.
+        unsafe { SetForegroundWindow(popup as HWND) };
+        cx.background_executor().timer(CHECK).await;
+        // SAFETY: takes nothing, reads which window is in front.
+        let front = || unsafe { GetForegroundWindow() } as isize;
+        // the menu, or what stayed in front of it when Windows refused
+        let first = front();
+        while POPUP.load(Ordering::Relaxed) == popup {
+            if front() != first {
+                cx.update(close_open);
+                return;
+            }
+            cx.background_executor().timer(CHECK).await;
         }
-    }
-    // SAFETY: passing the event on, as every hook must.
-    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+    })
+    .detach();
 }
 
 impl TrayMenu {
@@ -371,7 +311,7 @@ impl TrayMenu {
         if std::mem::replace(&mut self.closed, true) {
             return;
         }
-        unhook_clicks();
+        POPUP.store(0, Ordering::Relaxed);
         window.remove_window();
     }
 

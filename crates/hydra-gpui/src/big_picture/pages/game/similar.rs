@@ -56,7 +56,7 @@ pub fn render(state: &mut SimilarState, props: SimilarProps, window: &mut Window
             if index == 0 {
                 overrides = overrides.with(
                     FocusDirection::Left,
-                    nav::get_item_focus_target(nav_ids::sidebar_item_ids::HOME),
+                    nav::get_item_focus_target(crate::big_picture::layout::sidebar::first_item_id()),
                 );
             }
             if index + 1 == count {

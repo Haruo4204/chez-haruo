@@ -412,14 +412,6 @@ async fn create_guest_token(ctx: &Context) -> DlResult<String> {
     Err(DlError::msg("Account creation failed after all retries"))
 }
 
-/// Gets a guest token ready at startup.
-pub async fn initialize(ctx: &Context) {
-    log::info!("[Gofile] Initializing guest token");
-    if let Err(error) = authorize(ctx, false).await {
-        log::error!("[Gofile] Failed to initialize guest token: {error}");
-    }
-}
-
 pub async fn authorize(ctx: &Context, force_refresh: bool) -> DlResult<String> {
     if let Some(configured) = configured_token() {
         let mut s = lock();

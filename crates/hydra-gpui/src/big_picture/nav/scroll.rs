@@ -30,7 +30,7 @@ pub(super) fn reset() {
     ANIMATIONS.with(|a| a.borrow_mut().clear());
 }
 
-fn offsets(container: &str) -> Option<ScrollOffsets> {
+pub fn offsets(container: &str) -> Option<ScrollOffsets> {
     with(|nav| {
         nav.scrolls.get(container).map(|entry| {
             let offset = entry.handle.offset();

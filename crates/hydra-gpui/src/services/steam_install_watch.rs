@@ -218,6 +218,22 @@ fn refresh_installed_state(db: &Db, api: &HydraApi, paths: &SteamPaths, app_id: 
     }
     let refresh = steam_link::refresh_game(db, api, paths, app_id);
     if !refresh.changed() {
+        // Steam's own data names no program: the scan looks in the folder
+        let unlinked = db
+            .get_in::<serde_json::Value>(
+                hydra_db::keys::GAMES,
+                &hydra_db::keys::game("steam", app_id),
+            )
+            .is_some_and(|g| {
+                g.get("executablePath")
+                    .is_none_or(serde_json::Value::is_null)
+            });
+        if !hydra_core::config::ONLINE_SERVICES
+            && unlinked
+            && hydra_core::steam_apps::find_installed_app(app_id, &paths.libraries).is_some()
+        {
+            crate::ui_thread::invoke(|cx| super::local_games::scan(false, cx));
+        }
         return false;
     }
     log::info!(target: "steam-sync", "Steam install state changed for {app_id}");

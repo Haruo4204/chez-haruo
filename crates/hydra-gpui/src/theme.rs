@@ -43,7 +43,7 @@ const FONT_FALLBACKS: &[&str] = &[
     "DejaVu Sans",
 ];
 
-/// A design token's color. The active custom theme's text color stands in
+/// A design token's color, in the active palette (palette.rs). The active custom theme's text color stands in
 /// for [`BODY`] (a theme's `body { color }` reaches what inherits it).
 pub fn hex(rgb: u32) -> Rgba {
     if rgb == BODY
@@ -51,7 +51,7 @@ pub fn hex(rgb: u32) -> Rgba {
     {
         return body;
     }
-    gpui::rgb(rgb)
+    crate::palette::resolve(rgb).unwrap_or_else(|| gpui::rgb(rgb))
 }
 
 /// What the active custom theme replaces (custom_theme).
@@ -111,7 +111,6 @@ pub const BACKGROUND: u32 = 0x121212;
 pub const DARK_BACKGROUND: u32 = 0x0d0d0d;
 pub const MUTED: u32 = 0xf0f1f7;
 pub const BODY: u32 = 0xd0d1d7;
-pub const TEXT_SELECTION: u32 = 0x3e62c099;
 pub const HIDDEN_CARET: u32 = 0x00000000;
 pub const SUBTLE: u32 = 0x8e919b;
 pub const WARNING: u32 = 0xffc107;
@@ -124,7 +123,7 @@ pub const DISABLED_OPACITY: f32 = 0.5;
 pub const ACTIVE_OPACITY: f32 = 0.7;
 
 pub fn border() -> Rgba {
-    white(0.08)
+    gpui::rgb(crate::palette::active().border)
 }
 
 pub const BODY_SIZE: f32 = 14.0;

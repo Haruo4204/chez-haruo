@@ -56,6 +56,7 @@ impl Location {
         match parts.next().unwrap_or("") {
             "catalogue" => RouteName::Catalogue,
             "library" => RouteName::Library,
+            "storage" => RouteName::Storage,
             "downloads" => RouteName::Downloads,
             "game" => RouteName::Game,
             "recompilation" => RouteName::Recompilation,
@@ -65,7 +66,9 @@ impl Location {
             "notifications" => RouteName::Notifications,
             "shop" => RouteName::Shop,
             "leaderboards" => RouteName::Leaderboards,
-            _ => RouteName::Home,
+            "home" => RouteName::Home,
+            // the app opens on the installed games
+            _ => RouteName::Library,
         }
     }
 
@@ -114,6 +117,7 @@ pub enum RouteName {
     Home,
     Catalogue,
     Library,
+    Storage,
     Downloads,
     Game,
     Recompilation,

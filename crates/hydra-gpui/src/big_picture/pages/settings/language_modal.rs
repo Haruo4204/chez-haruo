@@ -205,7 +205,7 @@ pub fn render(state: &LanguageModalState, window: &mut Window, cx: &App) -> Opti
     };
     Modal {
         layer_id: "language-picker-modal".into(),
-        title: "Language Selector".into(),
+        title: crate::big_picture::components::exact("Language Selector"),
         description: Some("Choose your preferred system language.".into()),
         initial_focus_id: Some(SEARCH_INPUT_ID.into()),
         on_close: Handler::new(|_, cx| close(cx)),
@@ -225,7 +225,7 @@ pub fn render(state: &LanguageModalState, window: &mut Window, cx: &App) -> Opti
                     input: Input {
                         state: search,
                         focus_id: SEARCH_INPUT_ID,
-                        placeholder: "Search language".into(),
+                        placeholder: crate::big_picture::components::exact("Search language"),
                         icon_left: Some("magnifying-glass"),
                         navigation_overrides: Some(
                             FocusOverrides::new()
@@ -251,7 +251,7 @@ pub fn render(state: &LanguageModalState, window: &mut Window, cx: &App) -> Opti
                         .text_size(px(14.))
                         .text_center()
                         .text_color(theme::text_secondary())
-                        .child("No languages found.")
+                        .child(crate::big_picture::components::exact("No languages found."))
                         .into_any_element()
                 } else {
                     Group::grid(GRID_REGION_ID).scope(|| {

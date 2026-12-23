@@ -67,11 +67,18 @@ pub fn save_environment(environment: Environment) -> std::io::Result<()> {
     std::fs::write(path, environment.id())
 }
 
+/// Whether the app talks to Hydra's servers (accounts, cloud, catalogue,
+/// social, automatic downloads). Off: this fork is a local game manager.
+pub const ONLINE_SERVICES: bool = false;
+
 fn service_url(name: &str, built: &'static str, staging: &'static str) -> String {
     runtime_or(name, if staging_selected() { staging } else { built })
 }
 
 pub fn runtime_or(name: &str, built: &'static str) -> String {
+    if !ONLINE_SERVICES {
+        return String::new();
+    }
     std::env::var(name).unwrap_or_else(|_| built.to_string())
 }
 

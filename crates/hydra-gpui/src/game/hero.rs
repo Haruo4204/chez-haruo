@@ -24,6 +24,7 @@ use super::{GamePage, Recipe};
 use crate::assets::icon;
 use crate::gradients::paint_vertical;
 use crate::theme::{self, black, ease, hex, white};
+use hydra_core::config::ONLINE_SERVICES;
 
 const CLOUD_ACTION_HORIZONTAL_PADDING: f32 = 18.;
 
@@ -185,6 +186,15 @@ impl GamePage {
                 .then(|| self.images.get("classics-hero").cloned())
                 .flatten()
         });
+        // no artwork, or it didn't load: the title fills the hero
+        let no_art = !ONLINE_SERVICES
+            && loaded
+            && !classics
+            && hero.is_none()
+            && self
+                .assets
+                .as_ref()
+                .is_some_and(|a| a.hero.is_none() || self.images.settled("hero"));
         let backdrop = self
             .images
             .get("classics-backdrop")
@@ -212,10 +222,16 @@ impl GamePage {
                         GamePage::paint_classics_art(window, bounds, radii, backdrop.clone());
                         return;
                     }
+                    let top = if no_art { 0x2a2a2a } else { 0x101010 };
+                    let bottom = if no_art {
+                        theme::DARK_BACKGROUND
+                    } else {
+                        0x0a0a0a
+                    };
                     paint_vertical(
                         window,
                         bounds,
-                        &[(hex(0x101010), 0.0), (hex(0x0a0a0a), 1.0)],
+                        &[(hex(top), 0.0), (hex(bottom), 1.0)],
                         radii,
                     );
                     if let Some(hero) = hero {
@@ -244,13 +260,48 @@ impl GamePage {
                 .top(px(content_bottom - 24.0))
                 .child(chips)
         });
+        // without artwork, the title's first letter large and faint behind it
+        let initial = no_art
+            .then(|| self.title.trim().chars().next())
+            .flatten()
+            .map(|letter| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .px(px(64.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(320.))
+                            .line_height(gpui::relative(1.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(white(0.04))
+                            .child(letter.to_uppercase().to_string()),
+                    )
+            });
         // the logo's place without a logo: the title as text
+        let title_w = if ONLINE_SERVICES {
+            300.0
+        } else {
+            let page = self
+                .viewport
+                .get()
+                .map_or(1200.0, |b| f32::from(b.size.width));
+            (page - 57.0).clamp(300.0, 720.0)
+        };
         let logo_text = (loaded
             && !classics
-            && self.assets.as_ref().is_some_and(|a| a.logo.is_none())
+            && self.assets.as_ref().is_some_and(|a| {
+                a.logo.is_none()
+                    || (!ONLINE_SERVICES && logo.is_none() && self.images.settled("logo"))
+            })
             && !self.title.is_empty())
         .then(|| {
-            super::widgets::shadowed_text(self.title.clone(), 40.0, 1.2, 300.0)
+            super::widgets::shadowed_text(self.title.clone(), 40.0, 1.2, title_w)
                 .absolute()
                 .left(px(24.))
                 .bottom(px(hero_h - meta_bottom))
@@ -286,18 +337,20 @@ impl GamePage {
         // the slide-in: up from 56px below and opacity 0 -> 1, 0.3s
         let t = self.slide_in.value(now);
         let in_library = self.entry.is_some();
-        let cloud_widget = if in_library {
+        let cloud_widget = if ONLINE_SERVICES && in_library {
             crate::cloud_save::hero_widget(window)
         } else {
             None
         };
         // the "Cloud save" button of a classics game's emulation saves (it
         // opens them in the options)
-        let emulation_cloud = in_library
+        let emulation_cloud = ONLINE_SERVICES
+            && in_library
             && crate::emulation_saves::game_platform(&self.route.shop, &self.route.object_id)
                 .is_some();
         let (route_shop, route_id) = (self.route.shop.clone(), self.route.object_id.clone());
-        let edit = (loaded && in_library).then(|| {
+        // (the simple page has them all in Options)
+        let edit = (ONLINE_SERVICES && loaded && in_library).then(|| {
             // the glass button: the tint lightens to .5 on hover and a press
             // dims it to .9 (0.2s); the frost is tinted .5 and a .2 veil
             // over it makes the resting .6
@@ -516,6 +569,7 @@ impl GamePage {
                 )
             })
             .child(art)
+            .children(initial)
             .children(bookmark)
             .children(classics_content)
             .children(logo_el)
@@ -548,6 +602,10 @@ impl GamePage {
                 .into_any_element()
         };
         let download = self.hero_download_state(cx);
+        // the simple page's button for a game that isn't installed
+        let steam_app = (!ONLINE_SERVICES)
+            .then(|| self.steam_install_target())
+            .flatten();
         match &self.entry {
             Some(entry) => {
                 let game = &entry.game;
@@ -561,11 +619,18 @@ impl GamePage {
                     cx,
                 );
                 let not_played = last.is_none() && ms <= 0.0;
+                let not_installed = !ONLINE_SERVICES
+                    && !running
+                    && !operational.is_playable()
+                    && !download.has_download
+                    && download.extraction.is_none();
                 // a manually changed playtime: the warning icon and its
                 // tooltip on the play time line only
                 let manual = !running && !not_played && game.flag("hasManuallyUpdatedPlaytime");
                 let text: SharedString = if running {
                     self.tr("game_details.playing_now")
+                } else if not_installed && not_played {
+                    self.tr("game_simple.not_installed")
                 } else if not_played {
                     i18n.t_with(
                         "game_details.not_played_yet",
@@ -686,15 +751,34 @@ impl GamePage {
                         .map(|d| d.as_millis() as i64)
                         .unwrap_or_default();
                     let period = hydra_i18n::date::format_distance(i18n.language(), at, now, true);
-                    info.push(label(
-                        i18n.t_with(
-                            "game_details.last_time_played",
-                            &[("period", period.into())],
-                        )
-                        .into(),
-                        false,
-                    ));
+                    let played = i18n.t_with(
+                        "game_details.last_time_played",
+                        &[("period", period.into())],
+                    );
+                    let text = if not_installed {
+                        format!("{} · {played}", self.tr("game_simple.not_installed"))
+                    } else {
+                        played
+                    };
+                    info.push(label(text.into(), false));
+                } else if not_installed && !not_played {
+                    info.push(label(self.tr("game_simple.not_installed"), false));
                 }
+            }
+            None if !ONLINE_SERVICES => {
+                info.push(label(
+                    self.tr(
+                        if steam_app
+                            .as_ref()
+                            .is_some_and(|app| !self.steam_has_game(app))
+                        {
+                            "game_simple.not_installed"
+                        } else {
+                            "game_simple.not_in_library"
+                        },
+                    ),
+                    true,
+                ));
             }
             None => match self.download_summary() {
                 Some((date, count)) => {
@@ -756,8 +840,9 @@ impl GamePage {
             let playable = operational.is_playable();
             let favorite = entry.game.flag("favorite");
             let pinned = entry.game.flag("isPinned");
-            let show_pin =
-                entry.game.shop() != "custom" && crate::app::session(cx).read(cx).signed_in;
+            let show_pin = ONLINE_SERVICES
+                && entry.game.shop() != "custom"
+                && crate::app::session(cx).read(cx).signed_in;
             let (op_shop, op_id) = (
                 operational.shop().to_string(),
                 operational.object_id().to_string(),
@@ -769,6 +854,11 @@ impl GamePage {
                 .map(|m| (m.shop().to_string(), m.object_id().to_string()))
                 .collect();
             let busy = self.library_action_pending;
+            // a download in progress keeps the Download button
+            let choose = !ONLINE_SERVICES
+                && !download.has_download
+                && download.extraction.is_none()
+                && !hydra_core::library::is_downloading(operational);
             // a transfer in progress: the move's percentage (an English-only
             // label), opening Locations
             let transfer = crate::services::game_transfer::state(&op_shop, &op_id)
@@ -836,6 +926,36 @@ impl GamePage {
                     .into_any_element()
                 } else if let Some(finished) = finished_button {
                     finished
+                } else if let Some(app_id) = steam_app.clone().filter(|_| choose) {
+                    {
+                        let has = self.steam_has_game(&app_id);
+                        install_button(app_id, has, border, cx)
+                    }
+                } else if choose {
+                    // a game from elsewhere: its program on this PC (a
+                    // console game's discs are in the options)
+                    let discs = op_shop == "launchbox";
+                    let (shop, id) = (op_shop.clone(), op_id.clone());
+                    outline_button_in(
+                        crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
+                        "hero-choose-program",
+                        Some("file"),
+                        Some(self.tr(if discs {
+                            "game_simple.choose_game_file"
+                        } else {
+                            "game_simple.choose_program"
+                        })),
+                        border,
+                        true,
+                    )
+                    .on_click(cx.listener(move |page: &mut GamePage, _, window, cx| {
+                        if discs {
+                            page.open_options("general", window, cx)
+                        } else {
+                            crate::services::installer::pick_executable(&shop, &id, cx)
+                        }
+                    }))
+                    .into_any_element()
                 } else {
                     // disabled while the download member downloads; dimmed
                     // (opacity .5, still clickable) with no repacks, no Steam
@@ -950,6 +1070,11 @@ impl GamePage {
                     )),
                 )
                 .into_any_element()
+        } else if let Some(app_id) = steam_app {
+            {
+                let has = self.steam_has_game(&app_id);
+                install_button(app_id, has, border, cx)
+            }
         } else {
             // not in the library: Add to library and Open download options;
             // with no repacks only Add to library
@@ -1085,6 +1210,31 @@ impl GamePage {
             // the bars over the theme's background layer
             .children(bars)
     }
+}
+
+/// "Install on Steam", in Play's place.
+fn install_button(
+    app_id: String,
+    installed: bool,
+    border: gpui::Rgba,
+    cx: &mut Context<GamePage>,
+) -> gpui::AnyElement {
+    outline_button_in(
+        crate::custom_theme::slot::HERO_PANEL_ACTION_FIRST,
+        "hero-install-steam",
+        Some("steam-logo"),
+        Some(crate::app::tr(if installed {
+            "game_details.add_to_library"
+        } else {
+            "game_simple.install_on_steam"
+        })),
+        border,
+        true,
+    )
+    .on_click(
+        cx.listener(move |page: &mut GamePage, _, _, cx| page.install_from_steam(&app_id, cx)),
+    )
+    .into_any_element()
 }
 
 /// The hero panel's view of the open game's extraction and download.
