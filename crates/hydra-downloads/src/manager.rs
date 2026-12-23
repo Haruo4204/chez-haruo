@@ -364,6 +364,72 @@ impl Manager {
         Ok(())
     }
 
+    /// Downloads again what couldn't be unpacked, in place of the damaged
+    /// archive and the part of it that was.
+    pub fn download_again(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        if hydra_core::test_mode::block_download("download again") {
+            return Ok(());
+        }
+        let download = self
+            .db
+            .get_in::<Download>(keys::DOWNLOADS, id)
+            .ok_or("This download is no longer in the list.")?;
+        let text = |key: &str| download.get(key).and_then(Value::as_str);
+        let (Some(shop), Some(object_id), Some(uri), Some(folder)) = (
+            text("shop"),
+            text("objectId"),
+            text("uri"),
+            text("downloadPath"),
+        ) else {
+            return Err("This download has no link to start from.".into());
+        };
+        let downloader = download
+            .get("downloader")
+            .and_then(Value::as_i64)
+            .and_then(Downloader::from_i64)
+            .ok_or("This download has no link to start from.")?;
+        let flag = |key: &str| download.get(key).and_then(Value::as_bool) == Some(true);
+        // a torrent's own folder is made again below the one chosen for it
+        let folder = std::path::Path::new(folder);
+        let folder = if flag(torrent::OWN_FOLDER) {
+            folder.parent().unwrap_or(folder)
+        } else {
+            folder
+        };
+        let title = self
+            .db
+            .get_in::<Value>(keys::GAMES, id)
+            .and_then(|game| game.get("title")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let list = |key: &str| download.get(key).and_then(Value::as_array);
+        let payload = StartPayload {
+            object_id: object_id.into(),
+            title,
+            shop: shop.into(),
+            download_path: folder.to_string_lossy().into_owned(),
+            downloader,
+            uri: uri.into(),
+            parts: list("parts").map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|part| part.as_str().map(str::to_string))
+                    .collect()
+            }),
+            automatically_extract: flag("automaticallyExtract"),
+            automatically_delete_archive_files: flag("automaticallyDeleteArchiveFiles"),
+            file_size: None,
+            file_indices: list("fileIndices")
+                .map(|indices| indices.iter().filter_map(Value::as_i64).collect()),
+            selected_files_size: download.get("selectedFilesSize").and_then(Value::as_u64),
+        };
+        crate::removal::delete_damaged_archive(&download)?;
+        if self.has_active_download() {
+            self.add_game_to_queue(payload)
+        } else {
+            self.start_game_download(payload)
+        }
+    }
+
     /// Checked like a start, then queued without starting (a running queue
     /// continues with it).
     pub fn add_game_to_queue(self: &Arc<Self>, payload: StartPayload) -> Result<(), String> {

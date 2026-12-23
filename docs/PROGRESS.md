@@ -30,9 +30,12 @@ source, and no downloaded installer run without a yes.
    corners in `third_party/gpui-ce-render`
 6. [x] How long to beat without Hydra's server; system requirements at the
    side; settings and controls tested; review findings fixed
-7. [ ] A real source: download, install, start
-8. [ ] A last independent review, then publishing
-9. [ ] Windows installer, only if wanted
+7. [x] A real source: Shattered Pixel Dungeon 4.0.4 from its own GitHub
+   release, downloaded, checked against GitHub's hash, unpacked, started,
+   counted, closed and removed; broken lists, links, servers and archives
+8. [x] A last independent review
+9. [ ] Publishing: needs a GitHub repository of the user's own
+10. [ ] Windows installer, only if wanted
 
 ## Bugs
 
@@ -63,6 +66,14 @@ source, and no downloaded installer run without a yes.
 | Tab reached buttons outside the view | High | Nothing scrolled to them | `RevealFocused` | Test, on screen |
 | A deleted game still said it was ready | Medium | Only the saved path was read | `services/missing_programs.rs` | On screen |
 | A failed removal of a source said it worked | Low | The result was only logged | An error message | Code only |
+| Tab didn't reach Play or Install on a game's page | High | `outline_button_in` wasn't a tab stop | `keyboard_button` | On screen |
+| A damaged archive was a dead end and left files | Medium | Only Extract was offered; the half-filled folder was forgotten | "Download again"; the folder goes too | Test, and a real damaged download |
+| Two waiting torrents of one name shared a folder | Medium | Only folders on the disk were checked | The other downloads are checked too | Test |
+| Moving a game removed the original before the copy was written out | Medium | The copy could still be in Windows' memory | `sync_all` for each file | Tests of the move, not with a real power cut |
+| Tab in a dialog scrolled the page behind it | Medium | Dialogs didn't answer `RevealFocused` | `focus::scrolls_to_focus`, `focus::pinned` | On screen |
+| Home offered deleted games | Medium | Read once, before the disk had answered | `Lead::follow_programs` | On screen |
+| A downloaded game had no cover | Low | The page's pictures weren't kept | `keep_artwork` at the download's start | On screen |
+| "Extract files" read "Extract Ales" | Low | The pixel font joins f and i | `theme::pixel_features` | On screen |
 
 ## Known limits
 
@@ -73,5 +84,8 @@ source, and no downloaded installer run without a yes.
 - IGDB's times were never read with a real key.
 - With a debrid service (off in this version), a batch of files still goes
   straight into the downloads folder.
-- Not tested: dragging games into an order, the notification area menu, start
+- A download checks the disk for the archive's size, not for the unpacked one.
+- Removing files leaves the game's desktop shortcut.
+- Not tested: a real torrent, `.exe` installers and split archives from a
+  source, the packaged app's upload workflow, dragging games into an order, the notification area menu, start
   with Windows, and anything on Linux.

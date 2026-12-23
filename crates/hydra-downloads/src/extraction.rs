@@ -14,7 +14,8 @@ use crate::layout::{self, Download};
 use crate::manager::{Event, Manager};
 
 /// The record's folder an archive is being extracted to.
-const EXTRACT_TO: &str = "extractTo";
+/// The folder an extraction began to fill, until it finishes.
+pub const EXTRACT_TO: &str = "extractTo";
 
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(1000);
 const MAX_ARCHIVE_EXTRACTION_PASSES: usize = 2;

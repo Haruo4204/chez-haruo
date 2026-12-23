@@ -491,6 +491,8 @@ pub fn format_play_time(i18n: &I18n, ms: f64, short: bool) -> String {
     if minutes < 120.0 {
         let key = if short {
             "library.amount_minutes_short"
+        } else if minutes.round() as i64 == 1 {
+            "library.amount_minute"
         } else {
             "library.amount_minutes"
         };

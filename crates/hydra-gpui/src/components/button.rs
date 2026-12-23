@@ -161,7 +161,9 @@ impl Button {
                         d.text_size(px(size))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                     } else {
-                        d.font_family(theme::PIXEL).text_size(px(22.))
+                        d.font_family(theme::PIXEL)
+                            .font_features(theme::pixel_features())
+                            .text_size(px(22.))
                     }
                 })
                 .whitespace_nowrap()
@@ -186,7 +188,9 @@ impl Button {
                         d.text_size(px(size))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                     } else {
-                        d.font_family(theme::PIXEL).text_size(px(22.))
+                        d.font_family(theme::PIXEL)
+                            .font_features(theme::pixel_features())
+                            .text_size(px(22.))
                     }
                 })
                 .whitespace_nowrap()

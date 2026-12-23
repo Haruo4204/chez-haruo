@@ -1394,6 +1394,7 @@ impl Render for StoragePage {
                     .child(
                         div()
                             .font_family(theme::PIXEL)
+                            .font_features(theme::pixel_features())
                             .text_size(px(33.))
                             .child(tr("storage.title")),
                     )

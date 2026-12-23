@@ -379,6 +379,7 @@ fn modal_frame_inner(
                                     .line_clamp(MODAL_TITLE_LINES)
                                     .text_ellipsis()
                                     .font_family(theme::PIXEL)
+                                    .font_features(theme::pixel_features())
                                     .text_size(px(22.))
                                     .text_color(hex(if setup_title {
                                         theme::MUTED

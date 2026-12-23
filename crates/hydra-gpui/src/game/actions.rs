@@ -122,7 +122,7 @@ impl GamePage {
 }
 
 /// Keeps a store page's artwork as the game's, unless it already has some.
-fn keep_artwork(
+pub(super) fn keep_artwork(
     db: &hydra_db::Db,
     shop: &str,
     object_id: &str,

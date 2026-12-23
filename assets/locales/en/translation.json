@@ -390,6 +390,8 @@
     "pagination": "Pagination"
   },
   "game_details": {
+    "amount_minute": "{{amount}} minute",
+    "folder_missing": "This folder isn't there any more. Choose another one.",
     "launch_failed_title": "The game didn't start",
     "launch_failed_description": "Windows refused to run it, or you answered No to its question.",
     "open_download_options": "Open download options",
@@ -987,7 +989,7 @@
     "enable_automatic_cloud_sync": "Enable automatic cloud sync",
     "custom_backup_location_set": "Custom backup location set",
     "no_directory_selected": "No directory selected",
-    "no_write_permission": "Cannot download into this directory. Click here to learn more.",
+    "no_write_permission": "Chez Haruo can't save into this folder. Choose another one.",
     "not_enough_space_on_disk": "Not enough space on this drive. {{required}} needed, {{available}} available.",
     "reset_achievements": "Reset achievements",
     "reset_achievements_description": "This will reset all achievements for {{game}}",
@@ -1318,6 +1320,7 @@
     "add_hint": "Install from lists of downloads you add yourself"
   },
   "game_page": {
+    "minute": "minute",
     "program_missing": "Program not found",
     "ready": "Ready to play",
     "overview": "Overview",
@@ -1412,6 +1415,7 @@
     "loading": "Loading…"
   },
   "downloads": {
+    "download_again": "Download again",
     "failed_title": "{{title}} stopped downloading",
     "failed_without_reason": "The link didn't answer as expected. Try again, or choose another source.",
     "eta_very_long": "in a really long time",
@@ -1459,7 +1463,7 @@
     "extract": "Extract files",
     "extracting": "Extracting files…",
     "extraction_failed_title": "Extraction failed",
-    "extraction_failed_description": "Hydra could not extract this archive. Check the archive integrity/disk space and try extracting again.",
+    "extraction_failed_description": "The archive may be damaged, or the disk full. In Downloads you can extract it again or download it again.",
     "extraction_unsupported_format_title": "Can't extract this file",
     "extraction_unsupported_format_description": "Hydra can't extract {{format}} files. The downloaded file was kept as is.",
     "extraction_file_not_found_title": "File not found",
@@ -3424,6 +3428,7 @@
     "widget_hk_ui_charms_collected": "Charms collected"
   },
   "library": {
+    "amount_minute": "{{amount}} minute",
     "home": "Home",
     "played_recently": "Played recently",
     "see_all": "See all {{count}} games",

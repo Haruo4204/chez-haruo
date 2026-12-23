@@ -633,6 +633,26 @@ pub fn torrent_files(
     run("torrent-files", move |m| m.torrent_files(&magnet), done);
 }
 
+/// Downloads again what couldn't be unpacked.
+pub fn download_again(id: &str) {
+    let id = id.to_string();
+    run(
+        "download-again",
+        move |m| m.download_again(&id),
+        |result: Result<(), String>, cx| {
+            if let Err(error) = result {
+                let reason = if error.starts_with("download_error_") {
+                    tr(&format!("game_details.{error}"))
+                } else {
+                    error.into()
+                };
+                toast::error_with(tr("game_details.download_error"), reason, 4_000, cx);
+            }
+            touch(cx);
+        },
+    );
+}
+
 /// Extracts the finished download.
 pub fn extract(id: &str) {
     let id = id.to_string();

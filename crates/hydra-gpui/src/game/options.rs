@@ -902,6 +902,7 @@ impl GamePage {
                         .flex()
                         .items_center()
                         .font_family(theme::PIXEL)
+                        .font_features(theme::pixel_features())
                         .text_size(px(22.))
                         .text_color(hex(theme::BODY))
                         .child(title),
@@ -1249,6 +1250,7 @@ impl GamePage {
                                 .flex()
                                 .items_center()
                                 .font_family(theme::PIXEL)
+                                .font_features(theme::pixel_features())
                                 .text_size(px(22.))
                                 .text_color(hex(theme::BODY))
                                 .child(tr("game_details.cloud_save_v2_modal_title")),
@@ -1299,10 +1301,13 @@ impl GamePage {
                     .sum();
                     let minutes = ms / 60_000.0;
                     if minutes < 120.0 {
-                        tr_with(
-                            "game_details.amount_minutes",
-                            &[("amount", format!("{minutes:.0}").into())],
-                        )
+                        let amount = format!("{minutes:.0}");
+                        let key = if amount == "1" {
+                            "game_details.amount_minute"
+                        } else {
+                            "game_details.amount_minutes"
+                        };
+                        tr_with(key, &[("amount", amount.into())])
                     } else {
                         tr_with(
                             "game_details.amount_hours",

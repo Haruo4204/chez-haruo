@@ -253,6 +253,7 @@ impl GamePage {
                     .min_w_0()
                     .max_w(px(720.))
                     .font_family(theme::PIXEL)
+                    .font_features(theme::pixel_features())
                     .text_size(px(44.))
                     .line_height(gpui::relative(1.15))
                     .text_color(hex(theme::MUTED))

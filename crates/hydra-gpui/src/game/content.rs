@@ -55,6 +55,7 @@ fn contain_rect(b: Bounds<gpui::Pixels>, aspect: f32) -> Bounds<gpui::Pixels> {
 pub fn section_title(text: SharedString) -> impl IntoElement {
     div()
         .font_family(theme::PIXEL)
+        .font_features(theme::pixel_features())
         .text_size(px(22.))
         .text_color(hex(theme::MUTED))
         .map(|d| crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H2))
@@ -746,6 +747,7 @@ impl GamePage {
                 DescBlock::Heading(text) => div()
                     .py(px(16.))
                     .font_family(theme::PIXEL)
+                    .font_features(theme::pixel_features())
                     .text_size(px(22.))
                     .line_height(px(28.))
                     .child(text.clone())

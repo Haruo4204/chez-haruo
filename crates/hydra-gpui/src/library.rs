@@ -1117,6 +1117,7 @@ impl LibraryPage {
                 .child(
                     div()
                         .font_family(theme::PIXEL)
+                        .font_features(theme::pixel_features())
                         .text_size(px(22.))
                         .text_color(hex(0xdadbe1))
                         .whitespace_nowrap()
@@ -1860,6 +1861,7 @@ impl Render for LibraryPage {
                 .child(
                     div()
                         .font_family(theme::PIXEL)
+                        .font_features(theme::pixel_features())
                         .text_size(px(22.))
                         .line_height(px(28.))
                         .text_color(hex(theme::BODY))

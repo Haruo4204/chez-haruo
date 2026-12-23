@@ -444,6 +444,7 @@ impl SettingsPage {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .font_family(theme::PIXEL)
+                            .font_features(theme::pixel_features())
                             .text_size(px(22.))
                             .when(!enabled, |d| d.text_color(hex(theme::SUBTLE)))
                             .child(name),

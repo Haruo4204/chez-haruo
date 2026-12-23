@@ -216,17 +216,39 @@ fn download(value: Value) -> Option<Download> {
     let fields = &mut fields;
     let platform = optional(fields, "platform", 0..=TEXT_MAX_LENGTH)?;
     Some(Download {
-        title: required(fields, "title")?,
+        title: readable(&required(fields, "title")?),
         uris: strings(fields.remove("uris")?)?,
         uri_groups: uri_groups(fields.remove("uriGroups"))?,
         upload_date: iso_date(&required(fields, "uploadDate")?),
-        file_size: required(fields, "fileSize")?,
+        file_size: size(&required(fields, "fileSize")?),
         platform,
         tags: tags(fields.remove("tags"))?,
         file_password: optional(fields, "filePassword", 1..=TEXT_MAX_LENGTH)?,
         launch_args: optional(fields, "defaultCommandArgs", 0..=LAUNCH_ARGS_MAX_LENGTH)?,
         game: game(fields)?,
     })
+}
+
+/// Without the characters that aren't seen but turn the text around or break
+/// its line.
+fn readable(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// The size as the source writes it; empty when it says none ("N/A", "0", a
+/// negative one).
+fn size(text: &str) -> String {
+    let text = readable(text);
+    let text = trim(&text);
+    if text.starts_with('-') || !text.contains(|c: char| ('1'..='9').contains(&c)) {
+        return String::new();
+    }
+    text.to_string()
 }
 
 /// The date formats sources use besides RFC 3339 and RFC 2822.
@@ -296,4 +318,23 @@ fn iso_date(text: &str) -> String {
             || UNKNOWN_DATE.to_string(),
             |date| date.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{readable, size};
+
+    #[test]
+    fn only_a_real_size_is_shown() {
+        assert_eq!(size(" 12.5 GB "), "12.5 GB");
+        for none in ["", "N/A", "0", "0 MB", "-5 GB"] {
+            assert_eq!(size(none), "", "{none}");
+        }
+    }
+
+    #[test]
+    fn a_title_reads_the_way_it_is_written() {
+        assert_eq!(readable("Game\u{202e}exe\nv2"), "Gameexe v2");
+        assert_eq!(readable("ゼルダ é ™"), "ゼルダ é ™");
+    }
 }

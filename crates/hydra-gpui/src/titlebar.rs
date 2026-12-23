@@ -376,6 +376,7 @@ impl TitleBar {
                     div()
                         .whitespace_nowrap()
                         .font_family(theme::PIXEL)
+                        .font_features(theme::pixel_features())
                         .text_size(px(22.))
                         .text_color(color)
                         .child(crate::app::tr(label)),
@@ -420,6 +421,7 @@ impl TitleBar {
                     div()
                         .whitespace_nowrap()
                         .font_family(theme::PIXEL)
+                        .font_features(theme::pixel_features())
                         .text_size(px(22.))
                         .text_color(ink)
                         .child(crate::app::tr("discover.install_a_game")),
@@ -906,6 +908,7 @@ impl Render for TitleBar {
                     .caret_w(px(3.))
                     .flex_1()
                     .font_family(theme::PIXEL)
+                    .font_features(theme::pixel_features())
                     .text_size(px(22.))
                     .text_color(
                         apply::text_color(slot::TITLE_BAR_SEARCH_INPUT).unwrap_or(hex(0xdadbe1)),

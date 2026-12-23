@@ -97,6 +97,8 @@ pub struct Settings {
     pub path: String,
     pub free_space: Option<u64>,
     pub writable: Option<bool>,
+    /// The folder isn't there (deleted, or its drive isn't connected).
+    pub missing: bool,
     pub generation: u64,
     pub extract: bool,
     pub delete_archives: bool,
@@ -172,6 +174,17 @@ impl DownloadFlow {
             s.starting || (!s.anim.closing && s.options.iter().any(|o| o.available))
         })
     }
+}
+
+/// The day a source says the download was put up; `None` when it didn't say
+/// (sources without a date are kept as 1970).
+fn upload_day(repack: &Value, language: &str) -> Option<String> {
+    let at = repack
+        .get("uploadDate")
+        .and_then(Value::as_str)
+        .and_then(hydra_core::library::parse_iso_millis)
+        .filter(|at| *at > 0)?;
+    Some(hydra_i18n::date::format_date(language, at))
 }
 
 impl GamePage {
@@ -371,6 +384,7 @@ impl GamePage {
             path: String::new(),
             free_space: None,
             writable: None,
+            missing: false,
             generation: 0,
             extract: flag("extractFilesByDefault"),
             delete_archives: flag("deleteArchiveFilesAfterExtractionByDefault"),
@@ -404,15 +418,16 @@ impl GamePage {
                     let test = folder.join(".hydra-write-test");
                     std::fs::write(&test, b"").is_ok() && std::fs::remove_file(&test).is_ok()
                 };
-                (free, writable)
+                (free, writable, !folder.is_dir())
             },
-            move |(free, writable), cx| {
+            move |(free, writable, missing), cx| {
                 let _ = weak.update(cx, |page, cx| {
                     if let Some(s) = page.download.settings.as_mut()
                         && s.generation == generation
                     {
                         s.free_space = free;
-                        s.writable = Some(writable);
+                        s.writable = Some(writable && !missing);
+                        s.missing = missing;
                         cx.notify();
                     }
                 });
@@ -539,6 +554,18 @@ impl GamePage {
             selected_files_size,
         };
         s.starting = true;
+        // for its card in the library and its row in Downloads
+        if !hydra_core::config::ONLINE_SERVICES
+            && let Some(artwork) = &self.assets
+        {
+            super::actions::keep_artwork(
+                &app::db(),
+                &payload.shop,
+                &payload.object_id,
+                &payload.title,
+                artwork,
+            );
+        }
         let add_to_queue = s.has_active_download;
         crate::services::download_indicator::begin(cx);
         let weak = cx.entity().downgrade();
@@ -754,12 +781,7 @@ impl GamePage {
                             .unwrap_or_else(|| x.to_string())
                     })
                     .unwrap_or_default();
-                let upload = v
-                    .get("uploadDate")
-                    .and_then(Value::as_str)
-                    .and_then(hydra_core::library::parse_iso_millis)
-                    .map(|ms| hydra_i18n::date::format_date(&language, ms))
-                    .unwrap_or_default();
+                let upload = upload_day(v, &language).unwrap_or_default();
                 let is_new = r.badges
                     && !r.viewed.contains(&id)
                     && r.last_check
@@ -776,12 +798,14 @@ impl GamePage {
                 (
                     id,
                     collapse(text("title")),
-                    collapse(format!(
-                        "{} - {} - {}",
-                        text("fileSize"),
-                        text("downloadSourceName"),
-                        upload
-                    )),
+                    // a source doesn't always say them all
+                    collapse(
+                        [text("fileSize"), text("downloadSourceName"), upload]
+                            .into_iter()
+                            .filter(|part| !part.trim().is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" - "),
+                    ),
                     v.as_object()
                         .map(repacks::availability)
                         .unwrap_or("offline"),
@@ -1253,7 +1277,11 @@ impl GamePage {
             && option_ok;
         let no_write_permission = s.writable == Some(false);
         let error: Option<SharedString> = if no_write_permission {
-            Some(tr("game_details.no_write_permission"))
+            Some(tr(if s.missing {
+                "game_details.folder_missing"
+            } else {
+                "game_details.no_write_permission"
+            }))
         } else if !enough_space {
             Some(tr_with(
                 "game_details.not_enough_space_on_disk",
@@ -1790,9 +1818,7 @@ impl GamePage {
         let date = r
             .list
             .first()
-            .and_then(|v| v.get("uploadDate").and_then(Value::as_str))
-            .and_then(hydra_core::library::parse_iso_millis)
-            .map(|ms| hydra_i18n::date::format_date(&language, ms))
+            .and_then(|v| upload_day(v, &language))
             .unwrap_or_default();
         Some((date, r.list.len()))
     }

@@ -110,6 +110,7 @@ pub fn outline_button_in(
             d.child(
                 div()
                     .font_family(theme::PIXEL)
+                    .font_features(theme::pixel_features())
                     .text_size(px(22.))
                     .text_color(color)
                     .whitespace_nowrap()

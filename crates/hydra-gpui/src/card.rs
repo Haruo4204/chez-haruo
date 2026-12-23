@@ -640,6 +640,7 @@ pub fn card(
                     .w_full()
                     .text_center()
                     .font_family(theme::PIXEL)
+                    .font_features(theme::pixel_features())
                     .text_size(px(22.))
                     .line_height(px(26.))
                     .text_color(crate::palette::accent())

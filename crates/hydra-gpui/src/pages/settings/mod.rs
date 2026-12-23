@@ -716,6 +716,7 @@ fn group_title(text: SharedString) -> gpui::Div {
         .flex()
         .items_center()
         .font_family(theme::PIXEL)
+        .font_features(theme::pixel_features())
         .text_size(px(22.))
         .text_color(hex(theme::MUTED))
         .map(|d| crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H3))
@@ -2238,6 +2239,7 @@ impl Render for SettingsPage {
                     .flex()
                     .items_center()
                     .font_family(theme::PIXEL)
+                    .font_features(theme::pixel_features())
                     .text_size(px(33.))
                     .text_color(hex(theme::MUTED))
                     // .settings__panel > h2

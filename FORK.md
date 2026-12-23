@@ -899,6 +899,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/components/prompt.rs`
 - `crates/hydra-gpui/src/components/ra_connect.rs` (removed)
 - `crates/hydra-gpui/src/components/scroll_area.rs`
+- `crates/hydra-gpui/src/components/select.rs`
 - `crates/hydra-gpui/src/components/selectable_text.rs`
 - `crates/hydra-gpui/src/components/switch.rs`
 - `crates/hydra-gpui/src/components/text_field.rs`

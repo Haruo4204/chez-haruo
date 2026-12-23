@@ -597,6 +597,7 @@ impl GamePage {
                         .child(
                             div()
                                 .font_family(theme::PIXEL)
+                                .font_features(theme::pixel_features())
                                 .text_size(px(22.))
                                 .text_color(hex(theme::MUTED))
                                 .child(self.tr("game_page.details_failed")),

@@ -80,7 +80,13 @@ impl GamePage {
             .and_then(hydra_core::library::parse_iso_millis);
         let minutes = ms / 60_000.0;
         let (amount, unit) = if minutes < 120.0 {
-            (format!("{minutes:.0}"), "game_page.minutes")
+            let amount = format!("{minutes:.0}");
+            let unit = if amount == "1" {
+                "game_page.minute"
+            } else {
+                "game_page.minutes"
+            };
+            (amount, unit)
         } else {
             (
                 i18n().format_number((minutes / 60.0).round()),
@@ -129,6 +135,7 @@ impl GamePage {
                             div()
                                 .pb(px(6.))
                                 .font_family(theme::PIXEL)
+                                .font_features(theme::pixel_features())
                                 .text_size(px(22.))
                                 .text_color(hex(theme::BODY))
                                 .child(self.tr(unit)),
@@ -164,7 +171,9 @@ impl GamePage {
             rows.push(fact(
                 self.tr("game_page.source"),
                 install.as_ref().map(|i| {
+                    let ours = entry.members.iter().any(|m| m.download().is_some());
                     i.store
+                        .or(ours.then_some(hydra_brand::NAME))
                         .map_or_else(|| self.tr("game_page.source_pc"), SharedString::from)
                         .into_any_element()
                 }),

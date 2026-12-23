@@ -255,6 +255,7 @@ impl LibraryPage {
             .child(
                 div()
                     .font_family(theme::PIXEL)
+                    .font_features(theme::pixel_features())
                     .text_size(px(33.))
                     .text_color(hex(theme::MUTED))
                     .child(self.shared.tr("sidebar.library")),
@@ -262,6 +263,7 @@ impl LibraryPage {
             .child(
                 div()
                     .font_family(theme::PIXEL)
+                    .font_features(theme::pixel_features())
                     .text_size(px(22.))
                     .text_color(hex(theme::SUBTLE))
                     .child(self.groups.len().to_string()),
@@ -315,6 +317,7 @@ impl LibraryPage {
                 .hover(|s| s.bg(key::over(key::plain())))
                 .cursor_pointer()
                 .font_family(theme::PIXEL)
+                .font_features(theme::pixel_features())
                 .text_size(px(22.))
                 .text_color(hex(theme::MUTED))
                 .map(crate::components::focus::keyboard_button)
@@ -440,6 +443,7 @@ impl LibraryPage {
             .unwrap_or(22.0);
         let name = div()
             .font_family(theme::PIXEL)
+            .font_features(theme::pixel_features())
             .text_size(px(letters))
             .line_height(px((letters * 1.05).round()))
             .text_color(hex(theme::MUTED))
@@ -483,6 +487,7 @@ impl LibraryPage {
                             .child(
                                 div()
                                     .font_family(theme::PIXEL)
+                                    .font_features(theme::pixel_features())
                                     .text_size(px(22.))
                                     .text_color(crate::palette::accent())
                                     .child(self.shared.tr(if running {
@@ -661,6 +666,7 @@ fn heading(text: SharedString) -> gpui::Div {
         .h(px(HEADING))
         .mb(px(UNDER_HEADING))
         .font_family(theme::PIXEL)
+        .font_features(theme::pixel_features())
         .text_size(px(33.))
         .line_height(px(HEADING))
         .text_color(hex(theme::MUTED))
@@ -726,6 +732,7 @@ pub(super) fn play_button(
             div()
                 .whitespace_nowrap()
                 .font_family(theme::PIXEL)
+                .font_features(theme::pixel_features())
                 .text_size(px(words))
                 .text_color(ink)
                 .child(crate::app::tr(if running {

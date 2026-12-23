@@ -650,6 +650,7 @@ impl DiscoverPage {
                     .child(
                         div()
                             .font_family(theme::PIXEL)
+                            .font_features(theme::pixel_features())
                             .text_size(px(44.))
                             .line_height(px(42.))
                             .text_color(white(1.0))
@@ -674,6 +675,7 @@ impl DiscoverPage {
                             .bg(crate::palette::accent())
                             .text_color(crate::palette::on_accent())
                             .font_family(theme::PIXEL)
+                            .font_features(theme::pixel_features())
                             .text_size(px(22.))
                             .child(tr("discover.see_game")),
                     ),
@@ -751,6 +753,7 @@ fn price_line(price: &Price, size: f32) -> gpui::Div {
 fn heading(text: SharedString) -> gpui::Div {
     div()
         .font_family(theme::PIXEL)
+        .font_features(theme::pixel_features())
         .text_size(px(33.))
         .child(text)
 }
@@ -789,6 +792,7 @@ impl Render for DiscoverPage {
                     .child(
                         div()
                             .font_family(theme::PIXEL)
+                            .font_features(theme::pixel_features())
                             .text_size(px(33.))
                             .child(tr("discover.title")),
                     )

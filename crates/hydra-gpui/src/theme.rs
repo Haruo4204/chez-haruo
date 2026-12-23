@@ -8,6 +8,11 @@ pub const FONT: &str = "Hanken Grotesk";
 /// The 8-bit letters: names, headings and buttons. Never long text.
 pub const PIXEL: &str = "Pixelify Sans";
 
+/// `PIXEL` without its joined letters: its "fi" reads as an "A".
+pub fn pixel_features() -> gpui::FontFeatures {
+    gpui::FontFeatures(std::sync::Arc::new(vec![("liga".into(), 0)]))
+}
+
 /// The window root's font: [`FONT`] with Noto Sans for the scripts it lacks, and the fonts Chromium's system
 /// fallback finds for what Noto Sans lacks (math letters, symbols, historic
 /// scripts). Parley's own fallback looks fonts up per script, and for the

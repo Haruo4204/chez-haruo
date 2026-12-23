@@ -661,6 +661,7 @@ impl DownloadsPage {
             .child(
                 div()
                     .font_family(theme::PIXEL)
+                    .font_features(theme::pixel_features())
                     .text_size(px(22.))
                     .text_color(ink)
                     .child(label),
@@ -1506,6 +1507,25 @@ impl DownloadsPage {
                 .on_click(action(id.clone(), "close"))
                 .into_any_element(),
             ),
+            // unpacking it failed: the archive may be damaged
+            "extract" if download.contains_key(hydra_downloads::extraction::EXTRACT_TO) => {
+                actions.push(
+                    step_button("extract-retry", false, None, tr("downloads.extract"), true)
+                        .on_click(action(id.clone(), "extract"))
+                        .into_any_element(),
+                );
+                actions.push(
+                    step_button(
+                        "download-again",
+                        false,
+                        Some("sync"),
+                        tr("downloads.download_again"),
+                        true,
+                    )
+                    .on_click(action(id.clone(), "download-again"))
+                    .into_any_element(),
+                );
+            }
             "extract" => actions.push(
                 step_button(
                     "extract",
@@ -1684,6 +1704,7 @@ impl DownloadsPage {
                         // .download-group__header-title-group > h2
                         div()
                             .font_family(theme::PIXEL)
+                            .font_features(theme::pixel_features())
                             .text_size(px(22.))
                             .text_color(white(0.95))
                             .map(|d| {
@@ -1934,6 +1955,7 @@ fn completed_action(id: &str, step: &str, cx: &mut gpui::App) {
             crate::services::games::close(shop, object_id);
         }
         "extract" => downloads::extract(id),
+        "download-again" => downloads::download_again(id),
         "install" => {
             let (shop, object_id) = split_id(id);
             crate::services::installer::open_from_downloads(shop, object_id, cx);
@@ -2008,6 +2030,7 @@ impl Render for DownloadsPage {
                 .child(
                     div()
                         .font_family(theme::PIXEL)
+                        .font_features(theme::pixel_features())
                         .text_size(px(22.))
                         .child(tr("downloads.no_downloads_title")),
                 )

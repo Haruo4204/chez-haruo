@@ -197,6 +197,38 @@ pub fn remove_own_folder(download: &Map<String, Value>) {
     }
 }
 
+/// What an extraction that failed left behind: the folder it was filling.
+pub fn delete_unfinished_extraction(download: &Map<String, Value>) -> Result<(), String> {
+    let Some(name) = text(download, crate::extraction::EXTRACT_TO)
+        .filter(|name| crate::filename::is_inside(name))
+    else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(text(download, "downloadPath").unwrap_or_default()).join(&name);
+    let mut extracted = download.clone();
+    extracted.insert("folderName".into(), Value::String(name));
+    if folder.exists() && !is_removable(&extracted, &folder) {
+        return Err(format!("{} isn't a download's folder", folder.display()));
+    }
+    remove(&folder, true)
+}
+
+/// An archive that couldn't be unpacked, with its other volumes and what came
+/// out of it.
+pub fn delete_damaged_archive(download: &Map<String, Value>) -> Result<(), String> {
+    delete_unfinished_extraction(download)?;
+    let Some(archive) = folder_path(download).filter(|path| path.is_file()) else {
+        return Ok(());
+    };
+    if !is_removable(download, &archive) {
+        return Err(format!("{} isn't a download", archive.display()));
+    }
+    for volume in archive_volumes(&archive) {
+        remove(&volume, false)?;
+    }
+    Ok(())
+}
+
 /// Removes a Hydra download's files (Epic installs are a TODO).
 pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Result<(), String> {
     let Some(download) = db.get_in::<Map<String, Value>>(keys::DOWNLOADS, id) else {
@@ -206,6 +238,10 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
         == Some(hydra_core::repacks::Downloader::Epic as i64)
     {
         return Err("TODO(downloads): removing Epic installations".into());
+    }
+    // the download itself can still go
+    if let Err(error) = delete_unfinished_extraction(&download) {
+        log::error!("[deleteGameFolder] {error}");
     }
     let folder = folder_path(&download);
     if let Some(folder) = &folder {
@@ -248,4 +284,35 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_damaged_archive_goes_with_what_came_out_of_it() {
+        let root = std::env::temp_dir().join(format!("damaged-{}", std::process::id()));
+        for folder in ["Portal", "Mine"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+            std::fs::write(root.join(folder).join("a.bin"), b"x").unwrap();
+        }
+        std::fs::write(root.join("Portal.zip"), b"half").unwrap();
+        std::fs::write(root.join("Other.zip"), b"mine").unwrap();
+        let record = |to: &str| {
+            json!({ "downloadPath": root, "folderName": "Portal.zip", "extractTo": to })
+                .as_object()
+                .cloned()
+                .unwrap()
+        };
+        delete_damaged_archive(&record("Portal")).unwrap();
+        assert!(!root.join("Portal").exists() && !root.join("Portal.zip").exists());
+        assert!(root.join("Mine/a.bin").exists() && root.join("Other.zip").exists());
+        // a record can't point outside its folder
+        delete_unfinished_extraction(&record("../Mine")).unwrap();
+        delete_unfinished_extraction(&record("")).unwrap();
+        assert!(root.join("Mine/a.bin").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
