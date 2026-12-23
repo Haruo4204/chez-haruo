@@ -25,7 +25,7 @@ use crate::app::{self, tr, tr_with};
 use crate::theme;
 use crate::ui_thread;
 
-const ICON: &[u8] = include_bytes!("../../assets/images/decky.png");
+const ICON: &[u8] = include_bytes!("../../../../resources/icon.png");
 
 /// The API client is the UI thread's, handed over (app::api() is UI-only).
 struct RealHost {

@@ -1,20 +1,20 @@
 # Development
 
-Notes for the people working on Hydra: how to build, run, test and release
-it. The public build guide is at
-[hydralauncher.gg/docs](https://hydralauncher.gg/docs/building-from-source).
+How to build, run and test Chez Haruo: a Rust backend and a
+[GPUI CE](https://crates.io/crates/gpui-ce) UI in one Cargo workspace. It
+follows Hydra's code closely, so crates and many names still say `hydra`; the
+name shown is set in `crates/hydra-brand`.
 
-Hydra is a game launcher: a Rust backend and a
-[GPUI CE](https://crates.io/crates/gpui-ce) UI, one codebase for Windows and
-Linux (macOS builds everything but the torrent bridge so far). It replaces
-the Electron app, keeps the same account and data, and uses a fraction of
-the memory.
+Rules that every change keeps:
 
-The repository is one Cargo workspace: the crates, the assets and locales
-they embed, the sidecar binaries, the build tools and the docs. Beside it,
-[`web/`](../web/README.md) holds Hydra in the browser, a Vite + React app with
-its own Node toolchain. Both apps draw the same interface and share the
-locale files.
+- Nothing is injected into a game, no game process is hooked or patched.
+- `hydra_core::config::ONLINE_SERVICES` stays off: no Hydra server is used.
+- No source comes with the app, and no downloaded installer runs without a yes.
+- Tests use a copy of the data (`HYDRA_USER_DATA`) and `HYDRA_TEST_MODE=1`,
+  which blocks starting games, installers and downloads.
+
+Only Windows is tested. [`web/`](../web/README.md) and the Linux and macOS
+parts are Hydra's, unchanged and unused.
 
 ## Requirements
 
@@ -26,11 +26,6 @@ locale files.
     them on the path.
   - Linux: see "Building on Linux" below.
   - macOS: `brew install ffmpeg pkg-config`.
-- The API URLs and analytics settings at build time: copy [`.env.example`](../.env.example) to `.env`
-  (gitignored) and fill it in, or set the variables in the environment.
-  hydra-core, hydra-gpui and hydra-update read them when they compile, so
-  rebuild them (`cargo clean -p hydra-core -p hydra-gpui -p hydra-update`)
-  after changing them.
 
 ### Building on Linux
 
@@ -66,12 +61,10 @@ executable.
 | Sidecar | Where | How to get it |
 |---|---|---|
 | 7-Zip (`7z.exe`/`7z.dll`, `7zzs`, `7zz`) and umu-run | `binaries/` | committed. `7z.exe` and `7z.dll` are the official 7-Zip x64 build (26.06), unchanged, so they are files Windows already knows; a rebuilt or modified copy is new to Smart App Control and may be blocked. Replace them only with another official build |
-| The libtorrent bridge | `crates/hydra-torrent/bridge/prebuilt/` | committed; `bridge/prebuilt.ps1 update` rebuilds it (the "Torrent bridge prebuilts" workflow does on every platform) |
+| The libtorrent bridge | `crates/hydra-torrent/bridge/prebuilt/` | committed; `bridge/prebuilt.ps1 update` rebuilds it |
 | Legendary (Epic) | `legendary/<win32\|linux>/x64/` | `python tools/package/prepare-legendary.py [--platform win32\|linux]` (downloads the pinned release, and on Linux its private Python and glibc, and checks their hashes; `package-windows.ps1` and `package-linux.sh` run it; the Linux bundle needs a Linux host for its symlinks), or point `HYDRA_LEGENDARY_DIR` at one |
 | The Epic prerequisite runner (Linux) | `binaries/epic-prerequisite-runner/x64/` | `tools/package/build-epic-prerequisite-runner.sh` (rustup's `x86_64-pc-windows-gnu` target and mingw) |
-| The save stats library (reads game saves for profile stats) | `binaries/save-stats/` | `python tools/save-stats.py fetch` (the version `tools/save-stats.json` pins; `fetch latest` for the newest, `use <file>` for a local build). A running debug build takes a new file the next time it reads saves. `python tools/save-stats.py pin` moves packages to the newest version |
 
-Without the save stats library no save stats are sent.
 Without Legendary the app runs; Epic says what is missing.
 `HYDRA_DEV_PACKAGE_PROBE=1` logs where each sidecar resolves.
 
@@ -90,26 +83,6 @@ build machine's paths and check the package for them.
 
 On Windows, `. tools/env-windows.ps1` first; `--features console` keeps a
 console for the logs.
-
-Games launched by Hydra can show achievement and screenshot cards inside the game.
-Alt+H opens or closes the diagnostic panel without taking input from the game.
-The panel plots recent frame times and overlay draws per second.
-If the game cannot draw the overlay, Hydra uses its regular notification path.
-The browser cannot access the game's local rendering surface.
-
-The in-game overlay is two libraries of its own: the DirectX hook DLL
-(`hydra-overlay-hook`, Windows) and the Vulkan layer (`hydra-overlay-vulkan`,
-Windows and Linux). Run `cargo build --workspace` once so
-`hydra_overlay_hook.dll`, `hydra_overlay_vulkan.dll` (`libhydra_overlay_vulkan.so`
-on Linux) sit beside `target/debug/hydra`; without them games launch without
-the overlay. Hydra copies the layer to a versioned folder of its data directory
-(`%LOCALAPPDATA%\hydra-neo\overlay`, `~/.local/share/hydra-neo/overlay`) and
-registers it for the current user: `hydra_overlay.json` enables the layer when
-`HYDRA_OVERLAY=1` (set for games Hydra launches directly) or when `SteamAppId`
-matches a game Hydra is launching or tracking. `HYDRA_OVERLAY_DISABLE=1` turns
-the layer off. To remove it, delete the `hydra_overlay.json` value under
-`HKCU\Software\Khronos\Vulkan\ImplicitLayers` (Windows) or
-`~/.local/share/vulkan/implicit_layer.d/hydra_overlay.json` (Linux). `tools/overlay-shaders.sh` regenerates the layer's SPIR-V from its GLSL.
 
 Big Picture on Windows uses SDL's controller drivers and mapping database.
 Set `SDL_GAMECONTROLLERCONFIG_FILE` to an SDL mapping file before launching
@@ -139,47 +112,8 @@ Optional environment:
 
 ## Releasing
 
-The **Release** workflow (`.github/workflows/release.yml`, run by hand)
-ships the version in `VERSION`: bump it in
-a pull request first. It builds the shipping packages, uploads them to the
-builds bucket under `neo/releases/<version>/`, signs the manifest
-(`tools/release/manifest.py`) and creates the GitHub release `v<version>`
-with the manifest and a copy of the packages.
-Inputs: the channel (`stable`, or `beta` for a prerelease version, which
-only "Get updates early" receives), the rollout schedule (percentages, one
-step per interval; the default `100` ships to everyone at once), whether early access gets it at once, and an optional
-minimum version.
-
-**Code signing:** the Release workflow's `sign-windows` job code-signs the
-Windows zip, stable and beta, with the HYDRA SOFTWARE LTDA certificate
-(SSL.com eSigner). Smart App Control blocks unsigned programs and DLLs that
-Windows doesn't already know, so `tools/package/sign-windows.ps1` signs
-every one in the package except files signed by their maker (Microsoft,
-the Python Software Foundation) and the unchanged public files in
-`tools/package/public-binaries.json` (7-Zip, and Legendary's folder). Each
-signing counts against the plan (240 a year), so signed copies are kept in
-the builds bucket under `neo/signing-cache/`, named by the hash of the
-unsigned file: a file that didn't change since an earlier release reuses
-its copy, and most releases sign `Hydra Neo.exe` only. The job stops before
-signing more than 20 files. The eSigner secrets (`ES_*`) live in the
-`release` environment; without them the zip ships unsigned, with a
-warning. The environment takes runs from `main` only and asks for no
-approval. Per-commit packages stay unsigned.
-
-**AUR:** after a stable release, the Release workflow moves the AUR package
-`hydra-launcher-bin` to it (`.github/workflows/aur.yml`, from
-`packaging/aur/PKGBUILD`), in the `release` environment too. To retry, or
-to ship a PKGBUILD change for the same version, run **AUR package** by hand
-with the version: `pkgrel` goes up when only the PKGBUILD changed.
-
-**Release control** (`release-control.yml`) halts, resumes or reschedules
-a release's rollout, and pulls or unpulls a version, without a new build.
-The apps see a change within about five minutes.
-
-An install keeps its old files until the new build ran for a minute or quit
-cleanly; a build that fails to start three times is rolled back. Outcomes go
-to the API's `hydra_api.neo_update_outcomes` metric unless the user turned
-update reports off.
+`tools/package/package-windows.ps1` makes a zip to share, unsigned. The
+**Build** workflow runs the tests and a release build on GitHub, by hand.
 
 ## Validating work
 
@@ -216,7 +150,7 @@ crates/hydra-downloads/, hydra-torrent/, hydra-archive/, hydra-cloud-save/,
 hydra-emulators/, hydra-epic/, hydra-capture/
   (hydra-torrent/bridge/ is the C++ libtorrent bridge)
 assets/                       the locales (shared with web/), Big Picture's
-                              locales and sounds, emulation and cloud gift art
+                              locales and sounds
 web/                          Hydra in the browser (Vite + React; web/README.md)
 resources/                    the app and tray icons, sounds, Legendary's and umu's notices
 about.toml, about.hbs         cargo-about's settings and template (the packages' Rust licenses)

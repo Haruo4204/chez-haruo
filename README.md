@@ -1,107 +1,138 @@
-# Chez Haruo
-
-A personal, modified version of [Hydra](https://github.com/hydralauncher/hydra).
-It is not made, endorsed or supported by the Hydra team. The name is set
-in `crates/hydra-brand/src/lib.rs`. What differs
-from Hydra is in [FORK.md](FORK.md). It may be used, changed and shared, but
-not sold ([LICENSE](LICENSE)).
-
-Hydra's original README follows.
-
----
-
 <div align="center">
 
-[<img src="resources/icon.png" width="144"/>](https://hydralauncher.gg)
+<img src="resources/icon.png" width="112" alt="" />
 
-  <h1 align="center">Hydra Launcher</h1>
+# Chez Haruo
 
-  <p align="center">
-    <strong>Hydra Launcher is a gaming platform created to be the single tool that you need in order to manage your gaming library, from PC games to the classics.</strong>
-  </p>
+**All the games on your PC in one place.**
 
-[![build](https://img.shields.io/github/actions/workflow/status/hydralauncher/hydra/build.yml?branch=main)](https://github.com/hydralauncher/hydra/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/hydralauncher/hydra)](https://github.com/hydralauncher/hydra/releases)
-
-![Hydra Launcher Home Page](docs/screenshot.png)
+A local-first game library for Windows: it finds what you have installed,
+starts it, keeps track of your hours, and helps you install more.
 
 </div>
 
-## Download
+![A game's page](docs/screenshot-game.png)
 
-Get Hydra for Windows and Linux at [hydralauncher.gg](https://hydralauncher.gg). There are no official macOS builds for now.
+Chez Haruo is a personal, modified version of
+[Hydra](https://github.com/hydralauncher/hydra). It is not made, endorsed or
+supported by the Hydra team. [FORK.md](FORK.md) lists what differs.
 
-## Features
+## What it does
 
-### Library
+- **Finds your games.** It reads what Steam, Epic Games, Riot and others have
+  installed, and can look through your own folders. Nothing is moved.
+- **Starts them.** Play from the home page, the library or the search bar.
+  Steam and Epic games still start through their own launcher.
+- **Counts your hours**, using Steam's own numbers for Steam games. You can
+  correct the rest.
+- **Shows useful pages** for each game: pictures, details, system
+  requirements, size on disk and how long it takes.
+- **Manages space.** Storage shows what fills each drive, and can move or
+  uninstall games.
+- **Installs games** from Steam, from your own installers, or from lists of
+  downloads (*sources*) that you add.
+- **Looks like an arcade**, in eight colour palettes.
 
-- Add games you own, or any executable as a custom game, and organize them with collections, favorites and pins
-- Import your Steam library, playtime and achievements by connecting your Steam account
-- Link your Epic Games account to import, install and launch your Epic library
-- Scan your drives for games that are already installed
-- Track playtime for everything you launch through Hydra
-- Customize covers, heroes, logos and icons, or pick artwork from SteamGridDB
-- Create desktop and Steam shortcuts for any game
+## What it doesn't do
 
-### Catalogue
+- It has no account, no servers of its own and no telemetry.
+- It comes with no sources. You choose what to add, and you are responsible
+  for having the right to download it.
+- It never runs a downloaded installer without asking you.
+- It doesn't inject code into games, change their memory or draw over them.
 
-- Navigate through a rich catalogue with a powerful suggestion algorithm
-- Discover new games that you haven't played before
-- Read and write reviews, unlocked once you have played a game for a while
-- See ProtonDB ratings on Linux before you install
+Chez Haruo starts games the way a shortcut does. No launcher can promise how
+an anti-cheat behaves, but nothing here touches a running game.
 
-### Downloads
+## Install
 
-- Built-in download manager with a queue, pause and resume, seeding control and automatic extraction
-- Debrid service support for faster downloads
+There is no ready-made download yet: [build it](#build) for now. Windows 10 or
+11, 64-bit. Linux code from Hydra is still in the repository but isn't tested.
 
-### Hydra Classics
+## Use
 
-- Point Hydra at your ROM folders and get a matched library with covers, metadata and one-click play
-- Works with DuckStation, PCSX2, RPCS3, shadPS4, PPSSPP, Dolphin and RetroArch, and can find or install them for you
-- Recomps: install community recompiled classics that run natively on PC, then point Hydra to your ROM and play
+1. Open the app. Your installed games appear by themselves.
+2. Something missing? Press **+**: choose its program, or let the app look
+   through folders you pick.
+3. To install from a list of downloads, open **Settings > Sources**, press
+   **Add a source** and paste the address of its `.json` file. Matching games
+   then offer **Install**.
+4. **Settings** also has the palettes, the downloads folder, the speed limit
+   and **Storage**.
 
-### Achievements
+Ctrl+K opens the search. Tab, Enter and Esc work everywhere.
 
-- Unlock achievements with in-game notifications and a custom unlock sound
-- Steam and Epic achievements merged into a single list per game
-- RetroAchievements integration for classic games, plus trophy tracking in RPCS3 and shadPS4
+### Format of a source
 
-### Hydra Cloud
+```json
+{
+  "name": "My games",
+  "downloads": [
+    {
+      "title": "Example Game 1.2",
+      "uris": ["https://example.com/example-game-1.2.zip"],
+      "uploadDate": "2026-12-01T00:00:00Z",
+      "fileSize": "150 MB"
+    }
+  ]
+}
+```
 
-- Save your game progress in the cloud, with automatic sync and conflict resolution
-- Cloud saves for emulator games, memory cards included
-- Save your achievements on the cloud, then show and compare them with other users
-- Souvenirs: a screenshot saved at the moment an achievement unlocks
-- Animated profile pictures and banners
+Links may be magnet links, or `https` links to `.zip`, `.7z`, `.rar`, `.exe` or
+`.msi` files.
 
-### Social
+### How long to beat
 
-- Have a nice profile that shows what you are playing to your friends, with visibility controls
-- Add friends by friend code and chat with them without leaving the launcher
-- Capture screenshots with a hotkey or your gamepad, then share them on your profile
-- Climb the leaderboards for playtime, achievements, sessions and more
+- Without any setup, a game shows its **typical playtime** from
+  [SteamSpy](https://steamspy.com): half of its players on Steam have played
+  longer. It isn't the time to finish the game, and the page says so.
+- For **main story, extras and completionist** times, add a free key from
+  [IGDB](https://api-docs.igdb.com/#getting-started) in **Settings > Library**.
+- You can also type your own.
 
-### Everything else
+## Privacy
 
-- Big Picture mode for controller-first play on the TV or a handheld
-- Decky Loader plugin for Steam Deck
-- Run Windows games on Linux through Proton and UMU, with per-game Proton versions, Wine prefixes, Winetricks, GameMode and MangoHud
-- [Custom themes](https://hydralauncher.gg/docs/custom-themes) with a built-in editor and a theme store
-- Available in more than 30 languages
+Your library, hours and settings stay in `%APPDATA%\chezharuo` on your PC. The app
+connects to:
 
-## Build from source and contributing
+| To | For | Sent |
+|---|---|---|
+| Steam's store | search, pictures, details | the game's number, or what you search |
+| SteamSpy, IGDB | how long games take (can be turned off) | the game's number or name |
+| the sources you add, and the hosts they link to | lists and downloads | an ordinary web request |
+| other people, for torrents | downloading | your IP address, as with any torrent |
 
-Please refer to our documentation: [hydralauncher.gg/docs](https://hydralauncher.gg/docs/building-from-source)
+An IGDB key is stored encrypted for your Windows account.
 
-Hydra doesn't accept outside pull requests. Issues are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+## Build
 
-## Contributors
+You need Windows, [Rust](https://rustup.rs) (stable), Visual Studio's C++ build
+tools, CMake, LLVM, and [vcpkg](https://github.com/microsoft/vcpkg) with FFmpeg
+and dav1d:
 
-<a href="https://github.com/hydralauncher/hydra/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=hydralauncher/hydra" />
-</a>
+```powershell
+vcpkg install "ffmpeg[core,avcodec,avformat,avfilter,avdevice,swscale,swresample,dav1d,network]:x64-windows" dav1d:x64-windows pkgconf:x64-windows
+. .\tools\env-windows.ps1
+cargo run -p hydra-gpui
+```
+
+Tests: `cargo test --workspace`. A folder to share:
+`powershell -File tools\package\package-windows.ps1`. More in
+[docs/development.md](docs/development.md).
+
+## Known limits
+
+- Windows may warn about the program, as it isn't signed.
+- The app doesn't update itself.
+- Story times from IGDB need your own key.
+- Some settings and texts that only matter on Linux are Hydra's.
+
+[docs/PROGRESS.md](docs/PROGRESS.md) has the full list, with what was tested
+and how.
 
 ## License
 
-Hydra is licensed under the [Apache License 2.0 with the Commons Clause](LICENSE): you may use, change and share Hydra, but you may not sell it. Versions published before this license change stay under the MIT License. Some bundled components keep their own licenses; [NOTICE](NOTICE) lists them.
+[Apache License 2.0 with the Commons Clause](LICENSE), like Hydra: you may use,
+change and share it, but not sell it. Bundled parts keep their own licences,
+listed in [NOTICE](NOTICE). Game names, pictures and logos belong to their
+owners.

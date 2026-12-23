@@ -1,6 +1,6 @@
-# Release build of Hydra for Windows and its portable zip:
-#   Hydra-Neo-<version>-<commit>-windows-x64.zip
-#     Hydra\Chez Haruo.exe, the torrent bridge, the save stats library, the FFmpeg/dav1d DLLs,
+# Release build of Chez Haruo for Windows and its portable zip:
+#   Chez-Haruo-<version>-<commit>-windows-x64.zip
+#     Chez Haruo\Chez Haruo.exe, the torrent bridge, the FFmpeg/dav1d DLLs,
 #     the Visual C++ runtime, 7-Zip and Legendary (when prepared) beside it. check-dlls.py fails the run
 #     when a program in it needs a DLL that neither the package nor Windows has.
 #
@@ -26,12 +26,11 @@
 # still anywhere in the package.
 #
 # Needs what tools/env-windows.ps1 needs (vcpkg FFmpeg/dav1d, LLVM) and
-# Python 3. Legendary comes from legendary/win32/x64, which
-# tools/package/prepare-legendary.py downloads and verifies first; -SkipLegendary
-# skips that step and keeps the old behavior (a warning when it is missing).
+# Python 3. Legendary (Epic installs without Epic's launcher) is only added with
+# -WithLegendary: tools/package/prepare-legendary.py downloads and verifies it.
 #
 # Usage (from anywhere):
-#   powershell -File tools/package/package-windows.ps1 [-OutDir <dir>] [-TargetDir <dir>] [-SkipBuild] [-DebugBuild] [-SkipLegendary] [-LicensesHtml <path>]
+#   powershell -File tools/package/package-windows.ps1 [-OutDir <dir>] [-TargetDir <dir>] [-SkipBuild] [-DebugBuild] [-WithLegendary] [-LicensesHtml <path>]
 #   -DebugBuild packages target\debug\hydra.exe (build or not): for checking
 #   the packaging itself, never for sharing.
 param(
@@ -39,7 +38,7 @@ param(
   [string]$TargetDir = "",
   [switch]$SkipBuild,
   [switch]$DebugBuild,
-  [switch]$SkipLegendary,
+  [switch]$WithLegendary,
   [string]$LicensesHtml = ""
 )
 $profileDir = if ($DebugBuild) { "debug" } else { "release" }
@@ -119,16 +118,12 @@ $commit = (& git -C $repo rev-parse --short HEAD 2>$null)
 $commit = if ($LASTEXITCODE -eq 0 -and $commit) { $commit.Trim() } else { "local" }
 $name = "Chez-Haruo-$version-$commit-windows-x64"
 $stage = Join-Path $OutDir $name
-$app = Join-Path $stage "Hydra"
+$app = Join-Path $stage "Chez Haruo"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $app | Out-Null
 
 Copy-Item $exe (Join-Path $app "Chez Haruo.exe")
 Copy-Item (Join-Path $repo "crates\hydra-torrent\bridge\prebuilt\x64-windows-static\bin\hydra_torrent_bridge.dll") $app
-# The save stats library: the version tools/save-stats.json pins, checked
-# against its hash. It arrives code-signed.
-& $python -I (Join-Path $repo "tools\save-stats.py") fetch --platform windows --out $app
-if ($LASTEXITCODE -ne 0) { throw "fetching the save stats library failed ($LASTEXITCODE)" }
 # FFmpeg, dav1d and what they link (vcpkg's runtime DLLs) are copied below,
 # with their licenses
 # The Visual C++ runtime, app-local: Windows doesn't have it until something
@@ -162,6 +157,8 @@ Copy-Item (Join-Path $repo "crates\hydra-gpui\assets\fonts\OFL.txt") (Join-Path 
 foreach ($font in "OFL-PixelifySans.txt", "OFL-HankenGrotesk.txt") {
     Copy-Item (Join-Path $repo "crates\hydra-gpui\assets\fonts\$font") (Join-Path $licenses $font)
 }
+# the icon sets
+Copy-Item (Join-Path $repo "crates\hydra-gpui\assets\icons\LICENSES.txt") (Join-Path $licenses "icons-LICENSES.txt")
 # The DLLs in vcpkg's bin\ (FFmpeg, dav1d and anything else there), with
 # vcpkg's copyright file for the port of each as <port>-copyright.txt. The
 # owners come from vcpkg's installed\vcpkg\info\<port>_<version>_<triplet>.list.
@@ -231,13 +228,13 @@ if ($LicensesHtml) {
   Write-Warning "cargo-about isn't installed ($aboutInstall): this package has no licenses\THIRD-PARTY-RUST.html"
 }
 # Legendary (a Job Object stops its process trees, no hydra-epic-process.exe)
-if (-not $SkipLegendary) {
+if ($WithLegendary) {
   & $python -I (Join-Path $PSScriptRoot "prepare-legendary.py") --platform win32 --arch x64
   if ($LASTEXITCODE -ne 0) { throw "prepare-legendary failed" }
 }
 $legendary = Join-Path $repo "legendary\win32\x64"
 $dst = Join-Path $app "legendary"
-$hasLegendary = Test-Path (Join-Path $legendary "legendary.exe")
+$hasLegendary = $WithLegendary -and (Test-Path (Join-Path $legendary "legendary.exe"))
 if ($hasLegendary) {
   New-Item -ItemType Directory -Force $dst | Out-Null
   foreach ($item in "legendary.exe", "managed.py", "managed-legendary.pyz", "managed-native", "managed-runtime.json", "python") {
@@ -247,8 +244,6 @@ if ($hasLegendary) {
   foreach ($item in "LICENSE", "NOTICE.md") {
     Copy-Item (Join-Path $repo "resources\legendary\$item") $dst
   }
-} else {
-  Write-Warning "no legendary\win32\x64 (-SkipLegendary): Epic installs won't work in this package"
 }
 
 & $python -I (Join-Path $PSScriptRoot "check-dlls.py") $app

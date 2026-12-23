@@ -28,9 +28,11 @@ source, and no downloaded installer run without a yes.
    (buttons), `pixel_icons.rs`, `theme::PIXEL` (names, headings and buttons at
    22, 33, 44 or 55px only, never bold: a bold 2 reads as an 8), stepped
    corners in `third_party/gpui-ce-render`
-6. [ ] Testing, then independent reviews
-7. [ ] Windows installer
-8. [ ] README, changelog, release files
+6. [x] How long to beat without Hydra's server; system requirements at the
+   side; settings and controls tested; review findings fixed
+7. [ ] A real source: download, install, start
+8. [ ] A last independent review, then publishing
+9. [ ] Windows installer, only if wanted
 
 ## Bugs
 
@@ -53,6 +55,14 @@ source, and no downloaded installer run without a yes.
 | The scan added Steam's folder as a game, and moved games twice | Low | No check of known games | `holds_games`, `lost` | Tests |
 | An environment variable could switch the updater on | Low | Read whatever the build says | Off while `ONLINE_SERVICES` is false | Code only |
 | Links to other hosts counted as a known site's | Low | Compared by prefix | `on_host` | Code only |
+| How long to beat was always empty | High | It asked Hydra's server, which is off | SteamSpy, or IGDB with the user's key | 13 games on SteamSpy; IGDB only against a local stand-in |
+| Two moves at once could remove a game whose copy was incomplete | High | Moves overlapped, and the copy wasn't checked | One at a time; files and bytes compared before the original goes | Test |
+| A torrent's removal could delete a folder of the user's | High | Torrents wrote straight into the downloads folder | A folder of its own for each | Test |
+| Enter in the search started the wrong game | High | Any name with the letters counted | Only a whole name, or one picked with the arrows | Test, on screen |
+| Windows couldn't be used with the keyboard | High | The window took the focus back at every frame | `focus::trap` | On screen |
+| Tab reached buttons outside the view | High | Nothing scrolled to them | `RevealFocused` | Test, on screen |
+| A deleted game still said it was ready | Medium | Only the saved path was read | `services/missing_programs.rs` | On screen |
+| A failed removal of a source said it worked | Low | The result was only logged | An error message | Code only |
 
 ## Known limits
 
@@ -60,3 +70,8 @@ source, and no downloaded installer run without a yes.
   library, after the browser's own question.
 - A source can be added by `http://`; its list isn't protected on the way.
 - Unpacked files don't carry Windows' internet mark: it would stop some games.
+- IGDB's times were never read with a real key.
+- With a debrid service (off in this version), a batch of files still goes
+  straight into the downloads folder.
+- Not tested: dragging games into an order, the notification area menu, start
+  with Windows, and anything on Linux.

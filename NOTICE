@@ -63,6 +63,10 @@ Hydra executable.
   weights made from the variable font; in Pixelify Sans, 2 B C D E G and Z
   are redrawn to be told apart: SIL Open Font License 1.1. Texts:
   OFL-PixelifySans.txt and OFL-HankenGrotesk.txt there (packages: licenses/).
+- The icons from Octicons (MIT), Phosphor (MIT) and Lucide (ISC), and the
+  rounded corner maths of figma-squircle (MIT). Texts:
+  crates/hydra-gpui/assets/icons/LICENSES.txt (packages:
+  licenses/icons-LICENSES.txt).
 - gpui-ce's shaders (third_party/gpui-ce-render, with Chez Haruo's changes
   listed in its CHEZ-HARUO.md): Apache License 2.0. Text: LICENSE-APACHE
   there.

@@ -1019,11 +1019,11 @@ mod tests {
             r"C:\Program Files (x86)",
             r"C:\ProgramData",
             r"C:\Users",
-            r"C:\Users\Haruo",
-            r"C:\Users\Haruo\Desktop",
-            r"C:\Users\Haruo\Downloads",
-            r"C:\Users\Haruo\OneDrive - Perso",
-            r"C:\Users\Haruo\AppData\Local",
+            r"C:\Users\Player",
+            r"C:\Users\Player\Desktop",
+            r"C:\Users\Player\Downloads",
+            r"C:\Users\Player\OneDrive - Perso",
+            r"C:\Users\Player\AppData\Local",
             // moved by the user, and a folder above it
             r"E:\Perso\Mes documents",
             r"E:\Perso",
@@ -1055,7 +1055,7 @@ mod tests {
             r"D:\Cyberpunk 2077",
             r"D:\SteamLibrary\steamapps\common\Portal 2",
             r"C:\Program Files\Epic Games\Fortnite",
-            r"C:\Users\Haruo\Desktop\Celeste",
+            r"C:\Users\Player\Desktop\Celeste",
         ] {
             assert!(is_game_folder(path), "{path}");
         }

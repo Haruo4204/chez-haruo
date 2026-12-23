@@ -28,3 +28,10 @@ TO-DO.md
 # Node dependencies and package output
 node_modules/
 /dist/
+
+# Signing keys, installer output and local databases: never committed
+*.pfx
+*.p12
+*.key
+/installer-output/
+/hydra-db/

@@ -4,7 +4,7 @@ Based on Hydra commit b6210dc.
 
 - **Name:** the name and identifiers come from `crates/hydra-brand`.
   "Hydra Cloud" keeps its name, since it is Hydra's own paid service.
-- **Icons:** Hydra's logo is replaced with a placeholder.
+- **Icons:** Chez Haruo has its own logo (`tools/brand-icons.py`).
 - **Separate from Hydra:** its own data folder, `chezharuo://` links, startup
   item, notifications and taskbar identity. It doesn't import a Hydra
   install's data.
@@ -16,25 +16,44 @@ Based on Hydra commit b6210dc.
 - **Added:** a storage manager, a search of Steam's store and of the user's
   own installer folders, and colour palettes.
 - **Layout:** a menu across the top instead of the sidebar, a redesigned
-  game page, rounded buttons, and a Discover page that installs games.
+  game page, a home page, and a Discover page that installs games.
 - **Sources:** the lists of downloads a user adds are matched to games on the
   PC, without Hydra's server; none comes with the app. Direct file links work,
   and a downloaded installer only runs after a confirmation.
 - **Simpler:** the options and the settings.
-- **Removed:** everything that loaded code into games or replaced their files
+- **How long to beat:** from SteamSpy, or IGDB with the user's own key.
+- **Look:** pixel letters, stepped corners, drawn icons and own sounds.
+- **Removed:** Hydra's old home page, yearly recap and cloud gifts, its release
+  workflows, and everything that loaded code into games or replaced their files
   (the in-game overlay, the achievement hook), and the step
   that uninstalled the older Hydra app.
 - **Off:** Hydra's support chat and release notes.
-- **Not updated yet:** `web/`, the Linux and macOS packaging, the build
-  workflows, `docs/` and the Hydra Cloud artwork.
+- **Unchanged and unused:** `web/`, the Linux and macOS packaging and the Hydra
+  Cloud artwork.
 
 ## Changed files
 
+- `.env.example` (removed)
+- `.github/actions/linux-deps/action.yml` (removed)
+- `.github/cargo/per-commit.toml` (removed)
+- `.github/pull-request-template.md` (removed)
+- `.github/workflows/analytics-control.yml` (removed)
+- `.github/workflows/aur.yml` (removed)
+- `.github/workflows/build.yml`
+- `.github/workflows/greptile-score.yml` (removed)
+- `.github/workflows/release-control.yml` (removed)
+- `.github/workflows/release.yml` (removed)
+- `.github/workflows/torrent-bridge-prebuilt.yml` (removed)
+- `.github/workflows/web-deploy.yml` (removed)
+- `.gitignore`
+- `CONTRIBUTING.md`
 - `Cargo.lock`
 - `Cargo.toml`
 - `FORK.md` (added)
 - `NOTICE`
 - `README.md`
+- `SECURITY.md`
+- `VERSION`
 - `assets/big-picture/audio/Back sound effect.wav` (removed)
 - `assets/big-picture/audio/Favorite Sound.wav` (removed)
 - `assets/big-picture/audio/Launch Sound.wav` (removed)
@@ -47,6 +66,11 @@ Based on Hydra commit b6210dc.
 - `assets/big-picture/locales/pt-BR/translation.json` (removed)
 - `assets/big-picture/locales/ru/translation.json` (removed)
 - `assets/big-picture/locales/vi/translation.json` (removed)
+- `assets/cloud-gift/logo-figma.svg` (removed)
+- `assets/cloud-gift/logo-stroke.png` (removed)
+- `assets/cloud-gift/logo-vector.png` (removed)
+- `assets/cloud-gift/rays-inner.png` (removed)
+- `assets/cloud-gift/rays-outer.png` (removed)
 - `assets/emulation/ps1.png` (removed)
 - `assets/emulation/ps2.png` (removed)
 - `assets/emulation/ps3.png` (removed)
@@ -200,6 +224,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-cloud-save/src/sync.rs`
 - `crates/hydra-cloud-save/src/upload.rs`
 - `crates/hydra-core/Cargo.toml`
+- `crates/hydra-core/build.rs`
 - `crates/hydra-core/src/achievement_games.rs`
 - `crates/hydra-core/src/achievement_watcher.rs`
 - `crates/hydra-core/src/api.rs`
@@ -220,6 +245,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-core/src/download_sources/segments.rs`
 - `crates/hydra-core/src/download_sources/tests.rs` (added)
 - `crates/hydra-core/src/emulation.rs` (removed)
+- `crates/hydra-core/src/executables.rs`
 - `crates/hydra-core/src/file_explorer.rs` (removed)
 - `crates/hydra-core/src/installers.rs` (added)
 - `crates/hydra-core/src/integrations.rs`
@@ -248,11 +274,16 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-downloads/Cargo.toml`
 - `crates/hydra-downloads/src/debrid/mod.rs`
 - `crates/hydra-downloads/src/extraction.rs`
+- `crates/hydra-downloads/src/filename.rs`
 - `crates/hydra-downloads/src/hosters/gofile.rs`
+- `crates/hydra-downloads/src/hosters/mod.rs`
+- `crates/hydra-downloads/src/http.rs`
 - `crates/hydra-downloads/src/installer.rs`
 - `crates/hydra-downloads/src/layout.rs`
 - `crates/hydra-downloads/src/lib.rs`
 - `crates/hydra-downloads/src/manager.rs`
+- `crates/hydra-downloads/src/manager/batches.rs`
+- `crates/hydra-downloads/src/manager/network.rs`
 - `crates/hydra-downloads/src/manager/orchestrate.rs`
 - `crates/hydra-downloads/src/manager/resolve.rs`
 - `crates/hydra-downloads/src/manager/torrent.rs`
@@ -351,12 +382,30 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gamepad/src/service.rs` (removed)
 - `crates/hydra-gamepad/src/types.rs` (removed)
 - `crates/hydra-gpui/Cargo.toml`
+- `crates/hydra-gpui/assets/fonts/HankenGrotesk-Bold.ttf` (added)
+- `crates/hydra-gpui/assets/fonts/HankenGrotesk-Medium.ttf` (added)
+- `crates/hydra-gpui/assets/fonts/HankenGrotesk-Regular.ttf` (added)
+- `crates/hydra-gpui/assets/fonts/HankenGrotesk-SemiBold.ttf` (added)
+- `crates/hydra-gpui/assets/fonts/NotoSans-BoldItalic.ttf` (removed)
+- `crates/hydra-gpui/assets/fonts/NotoSans-Italic.ttf` (removed)
+- `crates/hydra-gpui/assets/fonts/OFL-HankenGrotesk.txt` (added)
+- `crates/hydra-gpui/assets/fonts/OFL-PixelifySans.txt` (added)
 - `crates/hydra-gpui/assets/fonts/OFL-SpaceGrotesk.txt` (removed)
+- `crates/hydra-gpui/assets/fonts/PixelifySans-Bold.ttf` (added)
+- `crates/hydra-gpui/assets/fonts/PixelifySans-Medium.ttf` (added)
+- `crates/hydra-gpui/assets/fonts/PixelifySans-Regular.ttf` (added)
+- `crates/hydra-gpui/assets/fonts/PixelifySans-SemiBold.ttf` (added)
 - `crates/hydra-gpui/assets/fonts/SpaceGrotesk-Bold.ttf` (removed)
 - `crates/hydra-gpui/assets/fonts/SpaceGrotesk-Light.ttf` (removed)
 - `crates/hydra-gpui/assets/fonts/SpaceGrotesk-Medium.ttf` (removed)
 - `crates/hydra-gpui/assets/fonts/SpaceGrotesk-Regular.ttf` (removed)
 - `crates/hydra-gpui/assets/fonts/SpaceGrotesk-SemiBold.ttf` (removed)
+- `crates/hydra-gpui/assets/gifs/cloud-animated.gif` (removed)
+- `crates/hydra-gpui/assets/icons/LICENSES.txt` (added)
+- `crates/hydra-gpui/assets/icons/alert-fill-14.svg` (removed)
+- `crates/hydra-gpui/assets/icons/alert-fill-16.svg` (removed)
+- `crates/hydra-gpui/assets/icons/arrow-left-16.svg` (removed)
+- `crates/hydra-gpui/assets/icons/bell-12.svg` (removed)
 - `crates/hydra-gpui/assets/icons/bp-archive.svg` (removed)
 - `crates/hydra-gpui/assets/icons/bp-arrow-clockwise.svg` (removed)
 - `crates/hydra-gpui/assets/icons/bp-arrow-counter-clockwise.svg` (removed)
@@ -550,16 +599,56 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/assets/icons/bp-x-circle.svg` (removed)
 - `crates/hydra-gpui/assets/icons/bp-x.svg` (removed)
 - `crates/hydra-gpui/assets/icons/bp-xbox-button-x.svg` (removed)
+- `crates/hydra-gpui/assets/icons/brand-arch.svg` (removed)
+- `crates/hydra-gpui/assets/icons/brand-flatpak.svg` (removed)
+- `crates/hydra-gpui/assets/icons/brand-github.svg` (removed)
+- `crates/hydra-gpui/assets/icons/brand-mark-sun.svg` (added)
+- `crates/hydra-gpui/assets/icons/brand-mark.svg` (added)
+- `crates/hydra-gpui/assets/icons/brand-word-sun.svg` (added)
+- `crates/hydra-gpui/assets/icons/brand-word.svg` (added)
+- `crates/hydra-gpui/assets/icons/check-16.svg` (removed)
+- `crates/hydra-gpui/assets/icons/check-circle-fill-11.svg` (removed)
+- `crates/hydra-gpui/assets/icons/check-circle-fill-12.svg` (removed)
+- `crates/hydra-gpui/assets/icons/check-circle-fill-24.svg` (removed)
+- `crates/hydra-gpui/assets/icons/chevron-left-12.svg` (removed)
+- `crates/hydra-gpui/assets/icons/chevron-left-16.svg` (removed)
 - `crates/hydra-gpui/assets/icons/classics.svg` (removed)
+- `crates/hydra-gpui/assets/icons/clock-24.svg` (removed)
+- `crates/hydra-gpui/assets/icons/copy-14.svg` (removed)
+- `crates/hydra-gpui/assets/icons/cpu-16.svg` (removed)
+- `crates/hydra-gpui/assets/icons/database-16.svg` (removed)
+- `crates/hydra-gpui/assets/icons/device-desktop-14.svg` (removed)
+- `crates/hydra-gpui/assets/icons/device-desktop-20.svg` (removed)
 - `crates/hydra-gpui/assets/icons/disc-3-16.svg` (removed)
 - `crates/hydra-gpui/assets/icons/disc-3-20.svg` (removed)
 - `crates/hydra-gpui/assets/icons/emulation-gamepad-16.svg` (removed)
+- `crates/hydra-gpui/assets/icons/file-20.svg` (removed)
+- `crates/hydra-gpui/assets/icons/file-directory-16.svg` (removed)
+- `crates/hydra-gpui/assets/icons/heart-fill-12.svg` (removed)
+- `crates/hydra-gpui/assets/icons/hourglass.svg` (removed)
 - `crates/hydra-gpui/assets/icons/hydra-logo.svg`
 - `crates/hydra-gpui/assets/icons/hydra-notification.svg`
 - `crates/hydra-gpui/assets/icons/hydra-source.svg`
+- `crates/hydra-gpui/assets/icons/law-14.svg` (removed)
+- `crates/hydra-gpui/assets/icons/link-external-16.svg` (removed)
+- `crates/hydra-gpui/assets/icons/lucide-circle-x-16.svg` (removed)
+- `crates/hydra-gpui/assets/icons/no-entry.svg` (removed)
+- `crates/hydra-gpui/assets/icons/package-plus-lucide-14.svg` (removed)
+- `crates/hydra-gpui/assets/icons/playstation.svg` (removed)
 - `crates/hydra-gpui/assets/icons/recomp-onboarding-dots.svg` (removed)
+- `crates/hydra-gpui/assets/icons/refresh-cw-lucide-14.svg` (removed)
 - `crates/hydra-gpui/assets/icons/retroachievements.png` (removed)
+- `crates/hydra-gpui/assets/icons/sliders.svg` (removed)
+- `crates/hydra-gpui/assets/icons/star-24.svg` (removed)
+- `crates/hydra-gpui/assets/icons/status-spinner-arc.svg` (removed)
+- `crates/hydra-gpui/assets/icons/status-spinner-ring.svg` (removed)
+- `crates/hydra-gpui/assets/icons/sync-13.svg` (removed)
+- `crates/hydra-gpui/assets/icons/thumbsup-oct.svg` (removed)
+- `crates/hydra-gpui/assets/icons/x-lucide-14.svg` (removed)
+- `crates/hydra-gpui/assets/icons/xbox.svg` (removed)
+- `crates/hydra-gpui/assets/images/checker-20.svg` (removed)
 - `crates/hydra-gpui/assets/images/classics-spinner.svg` (removed)
+- `crates/hydra-gpui/assets/images/decky.png` (removed)
 - `crates/hydra-gpui/assets/images/emulation/console-backside.svg` (removed)
 - `crates/hydra-gpui/assets/images/emulation/gamecube.png` (removed)
 - `crates/hydra-gpui/assets/images/emulation/hydra-save-card.png` (removed)
@@ -619,6 +708,10 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/assets/images/language-flags/us.svg` (removed)
 - `crates/hydra-gpui/assets/images/language-flags/uz.svg` (removed)
 - `crates/hydra-gpui/assets/images/language-flags/vn.svg` (removed)
+- `crates/hydra-gpui/assets/recap/recap-2026-banner-poster.webp` (removed)
+- `crates/hydra-gpui/assets/recap/recap-2026-banner.webm` (removed)
+- `crates/hydra-gpui/assets/recap/recap-2026-takeover-poster.webp` (removed)
+- `crates/hydra-gpui/assets/recap/recap-2026-takeover.webm` (removed)
 - `crates/hydra-gpui/build.rs`
 - `crates/hydra-gpui/resources/hydra.ico`
 - `crates/hydra-gpui/resources/hydra.png`
@@ -775,7 +868,8 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/big_picture/theme.rs` (removed)
 - `crates/hydra-gpui/src/card.rs`
 - `crates/hydra-gpui/src/card_large.rs`
-- `crates/hydra-gpui/src/cloud_gift.rs`
+- `crates/hydra-gpui/src/cloud_gift.rs` (removed)
+- `crates/hydra-gpui/src/cloud_mark.rs`
 - `crates/hydra-gpui/src/cloud_save/destinations.rs` (removed)
 - `crates/hydra-gpui/src/cloud_save/emulator.rs` (removed)
 - `crates/hydra-gpui/src/cloud_save/files.rs`
@@ -792,14 +886,22 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/components/classics_onboarding.rs` (removed)
 - `crates/hydra-gpui/src/components/download_icon.rs`
 - `crates/hydra-gpui/src/components/dropdown.rs`
+- `crates/hydra-gpui/src/components/error_fallback.rs`
+- `crates/hydra-gpui/src/components/focus.rs`
 - `crates/hydra-gpui/src/components/gamification/mod.rs`
 - `crates/hydra-gpui/src/components/guide_link.rs`
 - `crates/hydra-gpui/src/components/inline_edit.rs`
+- `crates/hydra-gpui/src/components/key.rs` (added)
 - `crates/hydra-gpui/src/components/menu_surface.rs`
 - `crates/hydra-gpui/src/components/mod.rs`
 - `crates/hydra-gpui/src/components/modal.rs`
+- `crates/hydra-gpui/src/components/painted_line.rs` (added)
+- `crates/hydra-gpui/src/components/prompt.rs`
 - `crates/hydra-gpui/src/components/ra_connect.rs` (removed)
+- `crates/hydra-gpui/src/components/scroll_area.rs`
 - `crates/hydra-gpui/src/components/selectable_text.rs`
+- `crates/hydra-gpui/src/components/switch.rs`
+- `crates/hydra-gpui/src/components/text_field.rs`
 - `crates/hydra-gpui/src/components/tooltip.rs`
 - `crates/hydra-gpui/src/components/transform_check.rs`
 - `crates/hydra-gpui/src/components/window_title_bar.rs` (removed)
@@ -827,6 +929,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/game/hero.rs`
 - `crates/hydra-gpui/src/game/launchbox_details.rs` (removed)
 - `crates/hydra-gpui/src/game/lazy.rs`
+- `crates/hydra-gpui/src/game/lightbox.rs`
 - `crates/hydra-gpui/src/game/media.rs`
 - `crates/hydra-gpui/src/game/mod.rs`
 - `crates/hydra-gpui/src/game/my_screenshots.rs`
@@ -835,6 +938,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/game/options_discs.rs` (removed)
 - `crates/hydra-gpui/src/game/page.rs` (added)
 - `crates/hydra-gpui/src/game/player_ui.rs`
+- `crates/hydra-gpui/src/game/playtime.rs`
 - `crates/hydra-gpui/src/game/port_tip.rs` (removed)
 - `crates/hydra-gpui/src/game/prefetch.rs`
 - `crates/hydra-gpui/src/game/reviews.rs`
@@ -860,6 +964,8 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/hydra_cloud.rs`
 - `crates/hydra-gpui/src/images.rs`
 - `crates/hydra-gpui/src/library.rs`
+- `crates/hydra-gpui/src/library/drag.rs`
+- `crates/hydra-gpui/src/library/lead.rs` (added)
 - `crates/hydra-gpui/src/library/menu_keys.rs`
 - `crates/hydra-gpui/src/library_modals.rs`
 - `crates/hydra-gpui/src/main.rs`
@@ -905,12 +1011,15 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/pages/settings/integrations_steam.rs`
 - `crates/hydra-gpui/src/pages/settings/logic.rs`
 - `crates/hydra-gpui/src/pages/settings/mod.rs`
+- `crates/hydra-gpui/src/pages/settings/play_times.rs` (added)
 - `crates/hydra-gpui/src/pages/settings/pr_builds.rs`
 - `crates/hydra-gpui/src/pages/settings/replacement.rs`
 - `crates/hydra-gpui/src/pages/settings/screenshots.rs`
 - `crates/hydra-gpui/src/pages/settings/sources.rs`
 - `crates/hydra-gpui/src/pages/storage.rs` (added)
 - `crates/hydra-gpui/src/palette.rs` (added)
+- `crates/hydra-gpui/src/pixel_icons.rs` (added)
+- `crates/hydra-gpui/src/recap_takeover.rs` (removed)
 - `crates/hydra-gpui/src/retroachievements_window.rs` (removed)
 - `crates/hydra-gpui/src/screenshot_ui/hub.rs`
 - `crates/hydra-gpui/src/screenshot_ui/mod.rs`
@@ -960,12 +1069,16 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/services/hoster_browser.rs`
 - `crates/hydra-gpui/src/services/installer.rs`
 - `crates/hydra-gpui/src/services/installers.rs` (added)
+- `crates/hydra-gpui/src/services/instance.rs`
 - `crates/hydra-gpui/src/services/leaderboard_notifications.rs`
 - `crates/hydra-gpui/src/services/library_sync.rs`
 - `crates/hydra-gpui/src/services/local_games.rs` (added)
 - `crates/hydra-gpui/src/services/main_window.rs`
+- `crates/hydra-gpui/src/services/missing_programs.rs` (added)
 - `crates/hydra-gpui/src/services/mod.rs`
+- `crates/hydra-gpui/src/services/notifications.rs`
 - `crates/hydra-gpui/src/services/notify.rs`
+- `crates/hydra-gpui/src/services/play_times.rs` (added)
 - `crates/hydra-gpui/src/services/power_save.rs`
 - `crates/hydra-gpui/src/services/prefs.rs`
 - `crates/hydra-gpui/src/services/ps4_pkg.rs` (removed)
@@ -1107,10 +1220,48 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-store/Cargo.toml`
 - `crates/hydra-store/src/html.rs`
 - `crates/hydra-store/src/lib.rs`
+- `crates/hydra-store/src/times.rs` (added)
+- `crates/hydra-update/build.rs`
+- `docs/PROGRESS.md` (added)
+- `docs/development.md`
+- `docs/screenshot-game.png` (added)
+- `docs/screenshot.png` (removed)
+- `packaging/aur/PKGBUILD` (removed)
+- `resources/achievement.wav`
 - `resources/icon.png`
 - `resources/message.wav` (added)
+- `resources/screenshot-error.mp3` (removed)
+- `resources/screenshot-error.wav` (added)
+- `resources/screenshot.mp3` (removed)
+- `resources/screenshot.wav` (added)
 - `resources/tray-icon-dark.png`
 - `resources/tray-icon.png`
+- `third_party/gpui-ce-render/CHEZ-HARUO.md` (added)
+- `third_party/gpui-ce-render/Cargo.toml` (added)
+- `third_party/gpui-ce-render/LICENSE-APACHE` (added)
+- `third_party/gpui-ce-render/THIRD_PARTY_NOTICES.md` (added)
+- `third_party/gpui-ce-render/build.rs` (added)
+- `third_party/gpui-ce-render/src/artifacts.rs` (added)
+- `third_party/gpui-ce-render/src/blur.rs` (added)
+- `third_party/gpui-ce-render/src/gpui_render.rs` (added)
+- `third_party/gpui-ce-render/src/instances.rs` (added)
+- `third_party/gpui-ce-render/src/path_types.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/common.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/corner_smoothing.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/emoji.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/filters.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/host.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/interface.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/linkage.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/mod.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/paths.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/pipelines.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/quads.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/shadows.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/sprites.rs` (added)
+- `third_party/gpui-ce-render/src/shaders/tests.rs` (added)
+- `third_party/gpui-ce-render/src/target_stack.rs` (added)
+- `tools/brand-icons.py` (added)
 - `tools/overlay-shaders.ps1` (removed)
 - `tools/overlay-shaders.sh` (removed)
 - `tools/package/package-linux.sh`

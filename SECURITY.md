@@ -1,37 +1,11 @@
-# Security Policy
+# Security
 
-## Reporting a vulnerability
+Report a vulnerability privately, with the **Report a vulnerability** button in
+this repository's Security tab, not in a public issue. Say what is affected,
+how to reproduce it and what an attacker gains.
 
-Report vulnerabilities privately through GitHub:
-[Report a vulnerability](https://github.com/hydralauncher/hydra/security/advisories/new).
-Only the maintainers see the report.
+Only the newest version gets fixes. This is a personal project, so there is no
+promised response time, and no claim that the app is free of problems.
 
-Don't report a vulnerability in a public issue, a pull request, Discord or any
-other public channel.
-
-Please include:
-
-- what is affected (the desktop app, the web app, the update system, an API
-  endpoint) and which version;
-- the steps to reproduce it, with a proof of concept if you have one;
-- what an attacker gains.
-
-We reply in the advisory, keep you posted while we work on a fix, and credit
-you in the published advisory unless you ask us not to.
-
-## Supported versions
-
-Only the newest releases get security fixes:
-
-- the desktop app's latest stable release (5.x);
-- the Electron app's latest release (4.4.x), until it is retired;
-- the web app at [app.hydralauncher.gg](https://app.hydralauncher.gg).
-
-## Scope
-
-In scope: the code in this repository and Hydra's own services on
-hydralauncher.gg and its subdomains.
-
-Out of scope: the games, download sources and file hosters Hydra lets you
-use, which Hydra doesn't run, and reports from automated scanners without a
-working proof of concept.
+Not covered: the games, sources and file hosts you use with the app, and
+Hydra's own services, which this version doesn't use.
