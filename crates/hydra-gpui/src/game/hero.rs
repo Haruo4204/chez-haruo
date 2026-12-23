@@ -593,7 +593,7 @@ impl GamePage {
                 } else if let Some(app_id) = steam_app.clone().filter(|_| choose) {
                     {
                         let has = self.steam_has_game(&app_id);
-                        install_button(app_id, has, border, cx)
+                        install_button(app_id, has, self.entry.is_some(), border, cx)
                     }
                 } else if choose {
                     // a game from elsewhere: its program on this PC
@@ -721,7 +721,7 @@ impl GamePage {
         } else if let Some(app_id) = steam_app {
             {
                 let has = self.steam_has_game(&app_id);
-                install_button(app_id, has, border, cx)
+                install_button(app_id, has, self.entry.is_some(), border, cx)
             }
         } else {
             // not in the library: Add to library and Open download options;
@@ -813,6 +813,7 @@ fn choose_install_button(border: gpui::Rgba) -> gpui::Stateful<gpui::Div> {
 fn install_button(
     app_id: String,
     installed: bool,
+    in_library: bool,
     border: gpui::Rgba,
     cx: &mut Context<GamePage>,
 ) -> gpui::AnyElement {
@@ -822,8 +823,10 @@ fn install_button(
         Some("steam-logo"),
         Some(crate::app::tr(if installed {
             "game_details.add_to_library"
-        } else {
+        } else if in_library {
             "game_simple.install_on_steam"
+        } else {
+            "game_simple.get_on_steam"
         })),
         border,
         true,

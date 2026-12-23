@@ -1,7 +1,7 @@
 //! Discover: where a game is installed from. Steam's store (its search, best
 //! sellers, new releases and offers), the sources the user added, an installer
-//! file, or the games this PC already has. Steam does its own installs: Install opens the game's page,
-//! which asks Steam.
+//! file, or the games this PC already has. A card opens the game's page, where
+//! it is installed from.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,11 +22,11 @@ use crate::assets::icon;
 use crate::components::text_field::{FieldTheme, text_field, text_state};
 use crate::components::{ButtonTheme, ScrollArea, button, focus};
 use crate::nav::{GameRoute, NavEvent};
-use crate::search::{self, Suggestion};
+use crate::search::{self, Price, Suggestion};
 use crate::theme::{self, ease, hex, white};
 use crate::ui_thread;
 
-const FRONT: &str = "https://store.steampowered.com/api/featuredcategories/?cc=us&l=english";
+const FRONT: &str = "https://store.steampowered.com/api/featuredcategories/";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const DEBOUNCE: Duration = Duration::from_millis(350);
 const SOURCES_LIMIT: usize = 24;
@@ -34,6 +34,7 @@ const GAP: f32 = 20.0;
 const PADDING: f32 = 32.0;
 const MAX_WIDTH: f32 = 1800.0;
 const CARD: f32 = 290.0;
+const CORNER: f32 = 8.0;
 /// Steam's header picture.
 const ASPECT: f32 = 460.0 / 215.0;
 
@@ -79,9 +80,9 @@ impl EventEmitter<NavEvent> for DiscoverPage {}
 fn sections(answer: &Value) -> Vec<Section> {
     let mut seen = std::collections::HashSet::new();
     [
+        ("specials", "discover.offers"),
         ("top_sellers", "discover.popular"),
         ("new_releases", "discover.new"),
-        ("specials", "discover.offers"),
     ]
     .into_iter()
     .filter_map(|(key, title)| {
@@ -107,9 +108,17 @@ fn sections(answer: &Value) -> Vec<Section> {
                         .and_then(Value::as_str)
                         .filter(|url| url.starts_with("https://"))
                         .map(str::to_string),
+                    price: item
+                        .get("final_price")
+                        .and_then(Value::as_u64)
+                        .zip(item.get("currency").and_then(Value::as_str))
+                        .and_then(|(now, currency)| {
+                            let before = item.get("original_price").and_then(Value::as_u64);
+                            Price::new(currency, before.unwrap_or(now), now)
+                        }),
                 })
             })
-            .take(12)
+            .take(20)
             .collect();
         (!games.is_empty()).then_some((title, games))
     })
@@ -117,13 +126,15 @@ fn sections(answer: &Value) -> Vec<Section> {
 }
 
 fn fetch_front() -> Result<Vec<Section>, String> {
+    let params = [("cc", search::country()), ("l", "english")];
+    let url = reqwest::Url::parse_with_params(FRONT, &params).map_err(|error| error.to_string())?;
     let answer: Value = hydra_store::http_client()
-        .get(FRONT)
+        .get(url)
         .timeout(TIMEOUT)
         .send()
         .and_then(|response| response.error_for_status())
         .and_then(|response| response.json())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.without_url().to_string())?;
     Ok(sections(&answer))
 }
 
@@ -272,6 +283,12 @@ impl DiscoverPage {
             width: width as u32,
             height: (width / ASPECT).ceil() as u32,
         };
+        self.load(key, urls, op, cx);
+        None
+    }
+
+    /// Reads the first of `urls` that answers.
+    fn load(&self, key: String, urls: Vec<String>, op: Op, cx: &mut Context<Self>) {
         let page = cx.entity().downgrade();
         app::loader().run(move |http| {
             let decoded = urls.into_iter().find_map(|url| {
@@ -289,7 +306,6 @@ impl DiscoverPage {
                 });
             });
         });
-        None
     }
 
     fn game_card(
@@ -300,64 +316,49 @@ impl DiscoverPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let picture = self.picture(game, cx);
-        let owned = search::in_library(game);
-        let path = GameRoute {
-            shop: game.shop.clone(),
-            object_id: game.object_id.clone(),
-            title: game.title.clone(),
-        }
-        .path();
-        let open = path.clone();
-        let install = format!(
-            "{path}{}install=1",
-            if path.contains('?') { '&' } else { '?' }
-        );
+        let open = path(game);
         let id = SharedString::from(format!("{section}-{}", game.object_id));
-        let action = if owned {
+        let under = if search::in_library(game) {
             div()
-                .h(px(28.))
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .text_size(px(theme::SMALL_SIZE))
-                .text_color(hex(theme::SUCCESS))
+                .text_color(hex(theme::WARNING))
                 .child(
                     svg()
                         .path(icon("check"))
-                        .size(px(12.))
-                        .text_color(hex(theme::SUCCESS)),
+                        .size(px(13.))
+                        .text_color(hex(theme::WARNING)),
                 )
                 .child(tr("discover.in_library"))
-                .into_any_element()
+        } else if let Some(price) = &game.price {
+            price_line(price, 14.0)
+        } else if game.shop != "steam" {
+            div().child(tr("discover.from_sources"))
         } else {
-            button("install", ButtonTheme::Primary)
-                .small(true)
-                .glyph("download", 13.)
-                .label(tr("discover.install"))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    // not the card's own click under it
-                    cx.stop_propagation();
-                    cx.emit(NavEvent::Navigate(install.clone()));
-                }))
-                .into_any_element()
+            // the store gives none: not out yet, or not sold alone
+            div().child(tr("discover.no_price"))
         };
         div()
             .id(id)
+            .group("discover-card")
             .w(px(width))
             .flex_none()
-            .rounded(px(14.))
-            .overflow_hidden()
-            .bg(hex(theme::DARK_BACKGROUND))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .rounded(px(CORNER))
             .cursor_pointer()
-            .transitions(|t| t.bg(millis(200).with_easing(ease)))
-            .hover(|s| s.bg(theme::mix(hex(theme::DARK_BACKGROUND), white(1.0), 0.07)))
             .map(focus::keyboard_button)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Navigate(open.clone()))))
             .child(
                 div()
+                    .relative()
                     .w_full()
-                    .h(px(width / ASPECT))
-                    .bg(white(0.04))
+                    .h(px((width / ASPECT).floor()))
+                    .rounded(px(CORNER))
+                    .overflow_hidden()
+                    .bg(white(0.05))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -372,29 +373,33 @@ impl DiscoverPage {
                     .children(picture.map(|image| {
                         img(image)
                             .size_full()
-                            .rounded_t(px(14.))
+                            .rounded(px(CORNER))
                             .object_fit(gpui::ObjectFit::Cover)
-                    })),
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(CORNER))
+                            .group_hover("discover-card", |s| s.bg(white(0.08))),
+                    ),
             )
             .child(
                 div()
-                    .px(px(14.))
-                    .py(px(12.))
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
+                    .flex_col()
+                    .gap(px(3.))
                     .child(
                         div()
-                            .flex_1()
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::MEDIUM)
                             .child(game.title.clone()),
                     )
-                    .child(div().flex_none().child(action)),
+                    .child(div().text_size(px(14.)).text_color(hex(theme::BODY)).child(under)),
             )
             .into_any_element()
     }
@@ -403,10 +408,18 @@ impl DiscoverPage {
         &mut self,
         key: &'static str,
         games: &[Suggestion],
+        rows: usize,
         width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let across = ((width + GAP) / (CARD + GAP)).floor().max(1.0);
+        // of a store's list, only the rows it fills
+        let games = if rows == usize::MAX {
+            games
+        } else {
+            let full = (games.len() / across as usize).clamp(1, rows);
+            &games[..games.len().min(full * across as usize)]
+        };
         // whole pixels, or the last card of a row wraps
         let card = ((width - (across - 1.0) * GAP) / across).floor();
         let cards: Vec<AnyElement> = games
@@ -416,7 +429,8 @@ impl DiscoverPage {
         div()
             .flex()
             .flex_wrap()
-            .gap(px(GAP))
+            .gap_x(px(GAP))
+            .gap_y(px(28.))
             .children(cards)
             .into_any_element()
     }
@@ -433,7 +447,7 @@ impl DiscoverPage {
                 .flex()
                 .items_center()
                 .gap(px(16.))
-                .rounded(px(14.))
+                .rounded(px(CORNER))
                 .bg(hex(theme::DARK_BACKGROUND))
                 .cursor_pointer()
                 .transitions(|t| t.bg(millis(200).with_easing(ease)))
@@ -525,13 +539,6 @@ impl DiscoverPage {
     }
 
     fn results(&mut self, width: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let heading = |text: SharedString| {
-            div()
-                .text_size(px(18.))
-                .font_weight(FontWeight::BOLD)
-                .child(text)
-                .into_any_element()
-        };
         if !self.query.is_empty() {
             let content = match &self.found {
                 Load::Waiting => self.message(tr("discover.searching"), None, cx),
@@ -545,17 +552,16 @@ impl DiscoverPage {
                 }
                 Load::Done(games) => {
                     let games = games.clone();
-                    self.grid("found", &games, width, cx)
+                    self.grid("found", &games, usize::MAX, width, cx)
                 }
             };
             let mut results = Vec::new();
             if !self.in_sources.is_empty() {
                 let games = self.in_sources.clone();
-                results.push(heading(tr("sources.your_sources")));
-                results.push(self.grid("sources", &games, width, cx));
+                let grid = self.grid("sources", &games, usize::MAX, width, cx);
+                results.push(titled(tr("sources.your_sources"), grid));
             }
-            results.push(heading(tr("search.steam_store")));
-            results.push(content);
+            results.push(titled(tr("search.steam_store"), content));
             return results;
         }
         let sections = match &self.front {
@@ -569,19 +575,180 @@ impl DiscoverPage {
             }
             Load::Done(sections) => sections.clone(),
         };
-        sections
-            .into_iter()
-            .map(|(title, games)| {
+        let mut shown = Vec::new();
+        // the largest discount opens the page
+        let best = sections
+            .iter()
+            .flat_map(|(_, games)| games)
+            .filter(|game| !search::in_library(game))
+            .max_by_key(|game| discount(game))
+            .filter(|game| discount(game) > 0)
+            .cloned();
+        if let Some(game) = &best {
+            shown.push(self.feature(game, width, cx));
+        }
+        for (title, games) in sections {
+            let games: Vec<Suggestion> =
+                games.into_iter().filter(|game| best.as_ref() != Some(game)).collect();
+            let grid = self.grid(title, &games, 2, width, cx);
+            shown.push(titled(tr(title), grid));
+        }
+        shown
+    }
+
+    /// The page's opening: one game, large, with its price.
+    fn feature(&mut self, game: &Suggestion, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let height = (width * 0.3).clamp(260.0, 420.0).floor();
+        let art = self.wide(game, width, height, cx);
+        let open = path(game);
+        div()
+            .id("discover-feature")
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .rounded(px(CORNER))
+            .overflow_hidden()
+            .bg(hex(theme::DARK_BACKGROUND))
+            .cursor_pointer()
+            .map(focus::keyboard_button)
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Navigate(open.clone()))))
+            .children(art.map(|art| {
+                img(art)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(px(CORNER))
+                    .object_fit(gpui::ObjectFit::Cover)
+            }))
+            .child(div().absolute().inset_0().bg(gpui::linear_gradient(
+                90.0,
+                gpui::linear_color_stop(theme::black(0.85), 0.0),
+                gpui::linear_color_stop(theme::black(0.0), 0.7),
+            )))
+            .child(
                 div()
+                    .absolute()
+                    .left(px(40.))
+                    .bottom(px(36.))
+                    .w(relative(0.5))
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
-                    .child(heading(tr(title)))
-                    .child(self.grid(title, &games, width, cx))
-                    .into_any_element()
-            })
-            .collect()
+                    .items_start()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .text_size(px(36.))
+                            .line_height(px(42.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(white(1.0))
+                            .child(game.title.clone()),
+                    )
+                    .children(
+                        game.price
+                            .as_ref()
+                            .map(|price| price_line(price, 20.0).text_color(white(0.95))),
+                    )
+                    // a look, not a second target: the whole picture opens it
+                    .child(
+                        div()
+                            .mt(px(4.))
+                            .h(px(48.))
+                            .px(px(24.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(crate::palette::accent())
+                            .text_color(theme::black(0.9))
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(tr("discover.see_game")),
+                    ),
+            )
+            .into_any_element()
     }
+
+    /// The game's widest art, for the opening.
+    fn wide(
+        &mut self,
+        game: &Suggestion,
+        width: f32,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
+        let key = format!("wide:{}", game.object_id);
+        if let Some(image) = self.images.get(&key) {
+            return image.clone();
+        }
+        self.images.insert(key.clone(), None);
+        let mut urls = vec![format!(
+            "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{}/library_hero.jpg",
+            game.object_id
+        )];
+        urls.extend(game.icon_url.clone());
+        let op = Op::Cover {
+            width: (width * app::scale()).ceil() as u32,
+            height: (height * app::scale()).ceil() as u32,
+        };
+        self.load(key, urls, op, cx);
+        None
+    }
+}
+
+/// How much is off a game's price (percent).
+fn discount(game: &Suggestion) -> u64 {
+    let before = game.price.as_ref().and_then(|price| price.before.as_ref());
+    before.map_or(0, |(_, percent)| *percent)
+}
+
+fn path(game: &Suggestion) -> String {
+    GameRoute {
+        shop: game.shop.clone(),
+        object_id: game.object_id.clone(),
+        title: game.title.clone(),
+    }
+    .path()
+}
+
+/// "-50%  SAR 57.25", with the price before it crossed out.
+fn price_line(price: &Price, size: f32) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(size * 0.6))
+        .text_size(px(size))
+        .children(price.before.as_ref().map(|(_, percent)| {
+            div()
+                .px(px(size * 0.45))
+                .rounded(px(4.))
+                .bg(crate::palette::selected())
+                .text_color(crate::palette::accent())
+                .font_weight(FontWeight::BOLD)
+                .child(format!("-{percent}%"))
+        }))
+        .child(price.now.clone().unwrap_or_else(|| tr("discover.free")))
+        .children(price.before.as_ref().map(|(before, _)| {
+            div()
+                .text_color(white(0.55))
+                .line_through()
+                .child(before.clone())
+        }))
+}
+
+fn heading(text: SharedString) -> gpui::Div {
+    div()
+        .text_size(px(24.))
+        .font_weight(FontWeight::BOLD)
+        .child(text)
+}
+
+fn titled(title: SharedString, content: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(heading(title))
+        .child(content)
+        .into_any_element()
 }
 
 impl Render for DiscoverPage {
@@ -599,7 +766,7 @@ impl Render for DiscoverPage {
             .py(px(32.))
             .flex()
             .flex_col()
-            .gap(px(28.))
+            .gap(px(40.))
             .child(
                 div()
                     .flex()
@@ -623,11 +790,16 @@ impl Render for DiscoverPage {
                         FieldTheme::Primary,
                     ))),
             )
-            .when(self.query.is_empty(), |d| {
-                let ways = self.ways(width, cx);
-                d.child(ways)
-            })
-            .children(results);
+            .children(results)
+            .child(
+                div()
+                    .pt(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(heading(tr("discover.have_it")))
+                    .child(self.ways(width, cx)),
+            );
         let body = self.scroll.render(Instant::now(), window, content);
         div()
             .id("discover")
@@ -657,9 +829,14 @@ mod tests {
         let answer = json!({
             "top_sellers": { "items": [game(1, "Steam Deck"), game(2, "Hades"), game(2, "Hades")] },
             "new_releases": { "items": [game(2, "Hades"), game(3, "Hades Soundtrack")] },
-            "specials": { "items": [game(4, "Balatro")] },
+            "specials": { "items": [{
+                "id": 4, "name": "Balatro", "currency": "USD",
+                "original_price": 1400, "final_price": 700,
+            }] },
         });
         let found = sections(&answer);
+        let price = found[0].1[0].price.clone().unwrap();
+        assert_eq!(price.before.unwrap().1, 50);
         let names: Vec<_> = found
             .iter()
             .map(|(title, games)| (*title, games[0].title.as_str(), games.len()))
@@ -667,8 +844,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                ("discover.popular", "Hades", 1),
-                ("discover.offers", "Balatro", 1)
+                ("discover.offers", "Balatro", 1),
+                ("discover.popular", "Hades", 1)
             ]
         );
     }

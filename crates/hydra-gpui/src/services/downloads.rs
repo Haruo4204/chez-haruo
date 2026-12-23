@@ -158,18 +158,31 @@ fn downloader_code(downloader: Downloader) -> &'static str {
     }
 }
 
+fn failure_key(game_id: &str) -> String {
+    format!("download-failure:{game_id}")
+}
+
+/// Why a download stopped, in words.
+pub fn failure_reason(game_id: &str) -> gpui::SharedString {
+    reason_text(&app::storage_get(&failure_key(game_id)).unwrap_or_default())
+}
+
+fn reason_text(error: &str) -> gpui::SharedString {
+    if hydra_downloads::errors::key::ALL.contains(&error) {
+        app::tr(&format!("game_details.{error}"))
+    } else {
+        app::tr("downloads.failed_without_reason")
+    }
+}
+
 /// Says which download failed, and why.
 fn failed(game_id: &str, error: &str, cx: &mut App) {
     let title = app::db()
         .get_in::<Value>(hydra_db::keys::GAMES, game_id)
         .and_then(|game| Some(game.get("title")?.as_str()?.to_string()))
         .unwrap_or_default();
-    let known = hydra_downloads::errors::key::ALL.contains(&error);
-    let reason = if known {
-        app::tr(&format!("game_details.{error}"))
-    } else {
-        app::tr("downloads.failed_without_reason")
-    };
+    app::storage_set(&failure_key(game_id), error);
+    let reason = reason_text(error);
     crate::components::toast::error_with(
         app::tr_with("downloads.failed_title", &[("title", title.into())]),
         reason,

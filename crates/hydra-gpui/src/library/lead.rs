@@ -150,7 +150,7 @@ fn calm(rgb: [f32; 3]) -> gpui::Rgba {
 }
 
 /// The mean colour, the vivid pixels counting more.
-fn cover_color(url: &str) -> Option<gpui::Rgba> {
+pub(crate) fn cover_color(url: &str) -> Option<gpui::Rgba> {
     let client = hydra_store::http_client();
     let bytes = hydra_media::images::fetch(&client, &images::source_of(url))?;
     let small = hydra_media::images::open_bytes(&bytes)?
@@ -183,13 +183,12 @@ fn open_page(group: &Presentation) -> OnClick {
 }
 
 /// "2 days ago"
+pub(crate) fn time_ago(at: i64) -> String {
+    hydra_i18n::date::format_distance(at, crate::app::now_ms(), true)
+}
+
 fn ago(group: &Presentation) -> Option<String> {
-    let at = last_played(group)?;
-    Some(hydra_i18n::date::format_distance(
-        at,
-        crate::app::now_ms(),
-        true,
-    ))
+    last_played(group).map(time_ago)
 }
 
 impl LibraryPage {

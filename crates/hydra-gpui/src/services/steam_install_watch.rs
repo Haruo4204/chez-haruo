@@ -35,6 +35,9 @@ struct Watch {
     check_timers: HashMap<String, Instant>,
     recheck_timers: HashMap<String, Instant>,
     rewatch_at: Option<Instant>,
+    /// The apps Steam was asked for, with their titles: they join the library
+    /// once they are installed.
+    asked: HashMap<String, String>,
     last_poll: Option<Instant>,
 }
 
@@ -85,6 +88,35 @@ pub fn watch_app_install(steam_app_id: &str) {
         w.check_timers
             .insert(app, Instant::now() + MANIFEST_CHECK_DELAY);
     });
+}
+
+/// UI thread: adds the app to the library when Steam has installed it.
+pub fn add_when_installed(steam_app_id: &str, title: &str) {
+    if !take_handles() {
+        return;
+    }
+    with(|w| w.asked.insert(steam_app_id.to_string(), title.to_string()));
+}
+
+/// Adds an app Steam was asked for, now that it is installed.
+fn add_asked(db: &Db, api: &HydraApi, paths: &SteamPaths, app_id: &str) -> bool {
+    let Some(title) = with(|w| w.asked.get(app_id).cloned()) else {
+        return false;
+    };
+    if hydra_core::steam_apps::find_installed_app(app_id, &paths.libraries).is_none() {
+        return false;
+    }
+    with(|w| w.asked.remove(app_id));
+    if steam_link::is_library_game(db, app_id) {
+        return false;
+    }
+    match hydra_core::library_actions::add_to_library(db, api, "steam", app_id, &title, None) {
+        Ok(()) => true,
+        Err(error) => {
+            log::error!(target: "steam-sync", "Couldn't add {app_id}: {error:?}");
+            false
+        }
+    }
 }
 
 fn snapshot(directory: &Path) -> std::io::Result<Snapshot> {
@@ -184,6 +216,7 @@ fn run() {
         let paths = SteamPaths::detect();
         let mut changed = false;
         for app_id in &due {
+            changed |= add_asked(&db, &api, &paths, app_id);
             changed |= refresh_installed_state(&db, &api, &paths, app_id);
         }
         if changed {

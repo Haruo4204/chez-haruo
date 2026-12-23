@@ -1,5 +1,5 @@
-//! pages/storage: each fixed drive with its bar (library games, the rest,
-//! free), then the selected drive's games by size, with what can be done to
+//! pages/storage: each fixed drive as a line cut into its games, the rest and
+//! the free space, then the games by size or by when they were played, with what can be done to
 //! each: open its folder, move it, uninstall it.
 //!
 //! What may be done comes from `hydra_core::storage`. The actions are the
@@ -32,6 +32,7 @@ use crate::app::{self, tr, tr_with};
 use crate::assets::icon;
 use crate::components::focus;
 use crate::components::modal::{self, Confirm};
+use crate::components::painted_line::{Piece, painted_line};
 use crate::components::{ButtonTheme, ScrollArea, button, toast};
 use crate::data::format_bytes;
 use crate::nav::NavEvent;
@@ -39,8 +40,14 @@ use crate::services::{deleting, downloads, game_transfer, games};
 use crate::theme::{self, hex, white};
 use crate::{shell, ui_thread};
 
-const GAMES_COLOR: u32 = theme::BRAND_BLUE;
-const THUMB: (f32, f32) = (92., 43.);
+const THUMB: (f32, f32) = (86., 40.);
+const ICON: f32 = 28.;
+/// A game's row.
+const ROW: f32 = 60.;
+/// A drive's line.
+const LINE: f32 = 34.;
+/// The most games with a piece of their own on a line.
+const NAMED: usize = 10;
 
 thread_local! {
     /// The games an action is checking or moving, also once the page is left.
@@ -62,7 +69,16 @@ pub struct StoragePage {
     scroll: ScrollArea,
     drives: Vec<Drive>,
     rows: Vec<Row>,
-    selected: Option<char>,
+    /// The game a piece of a drive's line was clicked for.
+    lit: Option<String>,
+    /// What wasn't played for long comes first, not what is large.
+    rarely: bool,
+    /// Each game's play time (ms) and when it was last played (ms).
+    played: HashMap<String, (f64, Option<i64>)>,
+    /// Each game's icon.
+    icons: HashMap<String, String>,
+    /// Each cover's colour (`None`: being read, or unreadable).
+    colors: HashMap<String, Option<Rgba>>,
     /// The row whose destinations are shown.
     picking: Option<String>,
     /// The library the page last looked at, and what storage needs of it.
@@ -572,7 +588,11 @@ impl StoragePage {
             scroll: ScrollArea::new(),
             drives: Vec::new(),
             rows: Vec::new(),
-            selected: None,
+            lit: None,
+            rarely: false,
+            played: HashMap::new(),
+            icons: HashMap::new(),
+            colors: HashMap::new(),
             picking: None,
             library: None,
             inputs: Vec::new(),
@@ -613,6 +633,24 @@ impl StoragePage {
         }
         let first = self.library.is_none();
         let inputs = inputs(&library);
+        self.icons = library
+            .iter()
+            .flat_map(|group| &group.members)
+            .filter_map(|game| {
+                let icon = game.str("iconUrl").filter(|url| !url.is_empty())?;
+                Some((game.identity_key(), icon.to_string()))
+            })
+            .collect();
+        self.played = library
+            .iter()
+            .flat_map(|group| &group.members)
+            .map(|game| {
+                let last = game
+                    .str("lastTimePlayed")
+                    .and_then(hydra_core::library::parse_iso_millis);
+                (game.identity_key(), (game.displayed_play_time(), last))
+            })
+            .collect();
         self.library = Some(library);
         if first || inputs != self.inputs {
             self.inputs = inputs;
@@ -653,21 +691,6 @@ impl StoragePage {
                     page.drives = drives;
                     page.rows = rows;
                     page.loaded = true;
-                    let shown = |letter: char| page.drives.iter().any(|d| d.letter == letter);
-                    if !page.selected.is_some_and(shown) {
-                        page.selected = page
-                            .drives
-                            .iter()
-                            .min_by_key(|drive| {
-                                // the most games; the first drive on a tie
-                                let games = page
-                                    .rows
-                                    .iter()
-                                    .filter(|row| row.game.drive == drive.letter);
-                                std::cmp::Reverse(games.count())
-                            })
-                            .map(|drive| drive.letter);
-                    }
                     page.sort();
                     page.measure(cx);
                     cx.notify();
@@ -730,33 +753,37 @@ impl StoragePage {
         }
     }
 
-    /// The largest first, the ones without a size last.
+    /// The largest first, or the ones played longest ago first; the ones without
+    /// a size last.
     fn sort(&mut self) {
+        let last = |row: &Row| self.played.get(&row.game.key).and_then(|p| p.1).unwrap_or(0);
         self.rows.sort_by(|a, b| {
-            b.bytes()
-                .cmp(&a.bytes())
+            let rarely = if self.rarely {
+                last(a).cmp(&last(b))
+            } else {
+                std::cmp::Ordering::Equal
+            };
+            rarely
+                .then_with(|| b.bytes().cmp(&a.bytes()))
                 .then_with(|| a.game.title.cmp(&b.game.title))
                 .then_with(|| a.game.id.cmp(&b.game.id))
         });
     }
 
-    fn games_size(&self, drive: char) -> u64 {
-        self.rows
-            .iter()
-            .filter(|row| row.game.drive == drive && !row.game.nested)
-            .map(Row::bytes)
-            .sum()
-    }
-
     /// The game's art cropped to its box, requested once.
-    fn thumb(&mut self, url: Option<&str>, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+    fn thumb(
+        &mut self,
+        url: Option<&str>,
+        size: (f32, f32),
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
         let url = url?;
         if let Some(image) = self.images.get(url) {
             return image.clone();
         }
         self.images.insert(url.to_string(), None);
         let scale = app::scale();
-        let (w, h) = ((THUMB.0 * scale) as u32, (THUMB.1 * scale) as u32);
+        let (w, h) = ((size.0 * scale) as u32, (size.1 * scale) as u32);
         let key = url.to_string();
         let page = cx.entity().downgrade();
         crate::images::load_processed(
@@ -775,104 +802,189 @@ impl StoragePage {
         None
     }
 
-    fn drive_card(&self, index: usize, drive: &Drive, cx: &mut Context<Self>) -> AnyElement {
-        let letter = drive.letter;
-        let selected = self.selected == Some(letter);
-        let games = self.games_size(letter).min(drive.used());
-        let other = drive.used() - games;
-        let share = |bytes: u64| relative((bytes as f64 / drive.total.max(1) as f64) as f32);
-        let name = if drive.label.is_empty() {
-            format!("{letter}:")
-        } else {
-            format!("{} ({letter}:)", drive.label)
+    /// The colour of a game's cover, read once.
+    fn color(&mut self, url: Option<String>, cx: &mut Context<Self>) -> Rgba {
+        const UNREAD: u32 = 0x555555;
+        let Some(url) = url else {
+            return hex(UNREAD);
         };
-        let card = div()
-            .id(("storage-drive", index))
-            .map(focus::keyboard_button)
-            .flex_1()
-            .min_w(px(280.))
-            .p(px(16.))
+        if let Some(color) = self.colors.get(&url) {
+            return color.unwrap_or_else(|| hex(UNREAD));
+        }
+        self.colors.insert(url.clone(), None);
+        let page = cx.entity().downgrade();
+        let from = url.clone();
+        ui_thread::spawn(
+            "storage-colour",
+            move || crate::library::lead::cover_color(&from),
+            move |color, cx| {
+                let _ = page.update(cx, |page, cx| {
+                    page.colors.insert(url, color);
+                    cx.notify();
+                });
+            },
+        );
+        hex(UNREAD)
+    }
+
+    /// Shows a game's row: lit, and scrolled to.
+    fn light(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.lit = Some(id.to_string());
+        let at = self
+            .rows
+            .iter()
+            .position(|row| row.game.id == id)
+            .unwrap_or(0);
+        let list = self.scroll.content_height() - 24.0 - self.rows.len() as f32 * (ROW + 1.0);
+        let middle = list + at as f32 * (ROW + 1.0) - self.scroll.viewport_height() / 2.0;
+        self.scroll.glide_to(middle.max(0.0), 300.0);
+        cx.notify();
+    }
+
+    /// A drive: its name and free space over a line cut into its games.
+    fn drive_line(&mut self, index: usize, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        const IDS: [&str; 6] = ["drive-0", "drive-1", "drive-2", "drive-3", "drive-4", "drive-5"];
+        let drive = self.drives[index].clone();
+        let mut games: Vec<(String, String, Option<String>, u64)> = self
+            .rows
+            .iter()
+            .filter(|row| row.game.drive == drive.letter && !row.game.nested && row.bytes() > 0)
+            .map(|row| {
+                let game = &row.game;
+                let art = game.image.clone().or_else(|| self.icons.get(&game.key).cloned());
+                (game.id.clone(), game.title.clone(), art, row.bytes())
+            })
+            .collect();
+        games.sort_by_key(|game| std::cmp::Reverse(game.3));
+        let all: u64 = games.iter().map(|game| game.3).sum();
+        // a piece too thin to point at joins the others
+        let least = drive.total / 100;
+        let own = games.iter().take_while(|game| game.3 >= least).count().min(NAMED);
+        let rest: u64 = games[own..].iter().map(|game| game.3).sum();
+        let mut pieces = Vec::new();
+        for (id, title, image, bytes) in games[..own].iter().cloned() {
+            let color = self.color(image, cx);
+            let page = cx.entity().downgrade();
+            pieces.push(Piece {
+                tip: format!("{title}: {}", format_bytes(bytes as f64)).into(),
+                label: title.into(),
+                amount: bytes as f64,
+                color,
+                on_click: Some(Rc::new(move |_, cx| {
+                    let _ = page.update(cx, |page, cx| page.light(&id, cx));
+                })),
+            });
+        }
+        let mut plain = |label: SharedString, bytes: u64, color: Rgba| {
+            if bytes > 0 {
+                pieces.push(Piece {
+                    tip: format!("{label}: {}", format_bytes(bytes as f64)).into(),
+                    label,
+                    amount: bytes as f64,
+                    color,
+                    on_click: None,
+                });
+            }
+        };
+        plain(
+            tr_with(
+                "library.other_games",
+                &[("count", (games.len() - own).to_string().into())],
+            ),
+            rest,
+            hex(0x6a6a6a),
+        );
+        plain(
+            tr("storage.other"),
+            drive.used().saturating_sub(all),
+            hex(0x3a3a3a),
+        );
+        plain(tr("storage.free"), drive.free, hex(0x191919));
+        let name = if drive.label.is_empty() {
+            format!("{}:", drive.letter)
+        } else {
+            format!("{}:  ({})", drive.letter, drive.label)
+        };
+        div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .rounded(px(8.))
-            .border_1()
-            .cursor_pointer()
-            .map(|d| {
-                if selected {
-                    d.border_color(crate::palette::accent())
-                        .bg(hex(theme::DARK_BACKGROUND))
-                } else {
-                    d.border_color(theme::border())
-                        .bg(hex(theme::DARK_BACKGROUND))
-                        .hover(|s| s.bg(white(0.05)))
-                }
-            })
-            .on_click(cx.listener(move |page: &mut StoragePage, _, _, cx| {
-                page.selected = Some(letter);
-                page.picking = None;
-                cx.notify();
-            }));
-        card.child(
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .justify_between()
+                    .gap(px(16.))
+                    .child(
+                        one_line(name)
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(hex(theme::BODY))
+                            .child(tr_with(
+                                "storage.free_of",
+                                &[
+                                    ("free", format_bytes(drive.free as f64).into()),
+                                    ("total", format_bytes(drive.total as f64).into()),
+                                ],
+                            )),
+                    ),
+            )
+            .child(painted_line(
+                IDS[index.min(IDS.len() - 1)],
+                &pieces,
+                width,
+                LINE,
+            ))
+            .into_any_element()
+    }
+
+    /// The choice of what comes first.
+    fn orders(&self, cx: &mut Context<Self>) -> AnyElement {
+        let order = |id: &'static str, rarely: bool, label: &'static str| {
+            let on = self.rarely == rarely;
             div()
+                .id(id)
+                .h(px(32.))
+                .px(px(14.))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .child(
-                    svg()
-                        .path(icon("hard-drive-18"))
-                        .size(px(18.))
-                        .flex_none()
-                        .text_color(hex(theme::MUTED)),
-                )
-                .child(
-                    one_line(name)
-                        .flex_1()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::BOLD),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(theme::SMALL_SIZE))
-                        .text_color(hex(theme::BODY))
-                        .child(tr_with(
-                            "storage.free_of",
-                            &[
-                                ("free", format_bytes(drive.free as f64).into()),
-                                ("total", format_bytes(drive.total as f64).into()),
-                            ],
-                        )),
-                ),
-        )
-        .child(
-            div()
-                .w_full()
-                .h(px(10.))
-                .flex()
                 .rounded_full()
-                .overflow_hidden()
-                .bg(white(0.08))
-                .child(div().h_full().w(share(games)).bg(hex(GAMES_COLOR)))
-                .child(div().h_full().w(share(other)).bg(white(0.35))),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(16.))
-                .text_size(px(theme::SMALL_SIZE))
-                .text_color(hex(theme::BODY))
-                .child(legend(hex(GAMES_COLOR), "storage.games", games))
-                .child(legend(white(0.35), "storage.other", other))
-                .child(legend(white(0.08), "storage.free", drive.free)),
-        )
-        .into_any_element()
+                .cursor_pointer()
+                .text_color(hex(if on { theme::MUTED } else { theme::BODY }))
+                .when(on, |d| d.bg(crate::palette::selected()))
+                .when(!on, |d| d.hover(|s| s.bg(white(0.06))))
+                .map(focus::keyboard_button)
+                .on_click(cx.listener(move |page: &mut StoragePage, _, _, cx| {
+                    page.rarely = rarely;
+                    page.lit = None;
+                    page.sort();
+                    cx.notify();
+                }))
+                .child(tr(label))
+        };
+        div()
+            .flex()
+            .gap(px(4.))
+            .child(order("storage-by-size", false, "storage.biggest"))
+            .child(order("storage-by-play", true, "storage.not_played"))
+            .into_any_element()
     }
 
     fn row(&mut self, index: usize, position: usize, cx: &mut Context<Self>) -> AnyElement {
         let image = self.rows[index].game.image.clone();
-        let art = self.thumb(image.as_deref(), cx);
+        let art = self.thumb(image.as_deref(), THUMB, cx);
+        // a game without a picture shows its icon
+        let small = match image {
+            Some(_) => None,
+            None => {
+                let url = self.icons.get(&self.rows[index].game.key).cloned();
+                self.thumb(url.as_deref(), (ICON, ICON), cx)
+            }
+        };
         let row = &self.rows[index];
         let game = &row.game;
         let transfer = game_transfer::state(&game.shop, &game.object_id)
@@ -898,50 +1010,69 @@ impl StoragePage {
             .filter(|_| !has_links)
             .zip(row.size)
             .map(|(from, size)| (from.clone(), size.bytes));
+        let i18n = app::i18n();
+        let (time, last) = self.played.get(&game.key).copied().unwrap_or_default();
+        let played: SharedString = match last {
+            Some(at) => format!(
+                "{}  ·  {}",
+                crate::data::format_play_time(&i18n, time, false),
+                crate::library::lead::time_ago(at)
+            )
+            .into(),
+            None if time >= 60_000.0 => crate::data::format_play_time(&i18n, time, false).into(),
+            None => tr("storage.never_played"),
+        };
         let info = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(px(1.))
             .child(
                 one_line(game.title.clone())
                     .text_size(px(15.))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(hex(theme::MUTED)),
             )
             .child(
-                one_line(short_path(&game.path))
-                    .text_size(px(theme::SMALL_SIZE))
-                    .text_color(hex(theme::BODY)),
-            )
-            .children(hint.map(|hint| {
-                div()
-                    .text_size(px(theme::SMALL_SIZE))
-                    .text_color(hex(theme::SUBTLE))
-                    .child(hint)
-            }));
+                one_line(match hint {
+                    Some(hint) => format!("{played}  ·  {hint}").into(),
+                    None => played,
+                })
+                .text_size(px(theme::HINT_SIZE))
+                .text_color(hex(theme::BODY)),
+            );
         let open = {
             let path = game.path.clone();
-            button(("storage-open", position), ButtonTheme::Outline)
-                .small(true)
-                .glyph("folder-open-14", 14.)
-                .label(tr("storage.open_folder"))
-                .on_click(move |_, _, _| crate::game::options::reveal(&path))
+            let tip = format!("{}\n{}", tr("storage.open_folder"), short_path(&game.path));
+            crate::components::tooltip::attach(
+                div()
+                    .id(("storage-open", position))
+                    .size(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(white(0.08)))
+                    .map(focus::keyboard_button)
+                    .on_click(move |_, _, _| crate::game::options::reveal(&path))
+                    .child(
+                        svg()
+                            .path(icon("folder-open-14"))
+                            .size(px(16.))
+                            .text_color(hex(theme::BODY)),
+                    ),
+                format!("storage-open-{position}"),
+                tip,
+                crate::components::tooltip::Place::Top,
+            )
         };
-        let steam_storage = (game.store == Some(storage::Store::Steam)).then(|| {
-            button(("storage-steam", position), ButtonTheme::Outline)
-                .small(true)
-                .glyph("link-external-14", 14.)
-                .label(tr("storage.steam_storage"))
-                .on_click(|_, _, _| open_steam_storage())
-        });
         let move_button = (game.relocate.is_ok() && !has_links).then(|| {
             let id = game.id.clone();
             button(("storage-move", position), ButtonTheme::Outline)
                 .small(true)
                 .disabled(locked || movable.is_none())
-                .glyph("hard-drive-14", 14.)
                 .label(tr("storage.move"))
                 .on_click(cx.listener(move |page: &mut StoragePage, _, _, cx| {
                     page.picking = if page.picking.as_deref() == Some(id.as_str()) {
@@ -957,7 +1088,6 @@ impl StoragePage {
             button(("storage-uninstall", position), ButtonTheme::Outline)
                 .small(true)
                 .disabled(locked)
-                .glyph("trash-14", 14.)
                 .label(tr("storage.uninstall"))
                 .on_click(cx.listener(move |_: &mut StoragePage, _, _, cx| {
                     let page = cx.entity().downgrade();
@@ -968,17 +1098,26 @@ impl StoragePage {
             .filter(|_| picking && !locked)
             .map(|(from, bytes)| self.destinations(game, from, bytes, position, cx));
         let progress = transfer.map(|state| moving(game, state.progress, position));
+        let lit = self.lit.as_deref() == Some(game.id.as_str());
+        let letter = (self.drives.len() > 1).then(|| {
+            div()
+                .w(px(28.))
+                .flex_none()
+                .text_color(hex(theme::BODY))
+                .child(format!("{}:", game.drive))
+        });
         div()
-            .p(px(12.))
+            .w_full()
+            .px(px(12.))
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme::border())
-            .bg(hex(theme::DARK_BACKGROUND))
+            .border_b_1()
+            .border_color(white(0.06))
+            .rounded(px(4.))
+            .when(lit, |d| d.bg(crate::palette::selected()))
             .child(
                 div()
+                    .h(px(ROW))
                     .flex()
                     .items_center()
                     .gap(px(16.))
@@ -992,12 +1131,16 @@ impl StoragePage {
                             .overflow_hidden()
                             .bg(white(0.06))
                             .when(art.is_none(), |d| {
-                                d.flex().items_center().justify_center().child(
-                                    svg()
+                                d.flex().items_center().justify_center().child(match small {
+                                    Some(small) => {
+                                        img(small).size(px(ICON)).rounded(px(4.)).into_any_element()
+                                    }
+                                    None => svg()
                                         .path(icon("gamepad-2"))
                                         .size(px(20.))
-                                        .text_color(hex(theme::SUBTLE)),
-                                )
+                                        .text_color(hex(theme::SUBTLE))
+                                        .into_any_element(),
+                                })
                             })
                             .children(art.map(|art| {
                                 img(art)
@@ -1009,26 +1152,32 @@ impl StoragePage {
                             })),
                     )
                     .child(info)
+                    .children(letter)
                     .child(
                         div()
+                            .w(px(96.))
                             .flex_none()
-                            .text_size(px(theme::BODY_SIZE))
+                            .flex()
+                            .justify_end()
+                            .text_size(px(15.))
                             .font_weight(FontWeight::BOLD)
                             .child(size),
                     )
                     .child(
                         div()
+                            .w(px(214.))
                             .flex_none()
                             .flex()
+                            .items_center()
+                            .justify_end()
                             .gap(px(8.))
-                            .child(open)
-                            .children(steam_storage)
                             .children(move_button)
-                            .children(uninstall),
+                            .children(uninstall)
+                            .child(open),
                     ),
             )
-            .children(destinations)
-            .children(progress)
+            .children(destinations.map(|d| div().pb(px(12.)).child(d)))
+            .children(progress.map(|p| div().pb(px(12.)).child(p)))
             .into_any_element()
     }
 
@@ -1106,22 +1255,10 @@ fn one_line(text: impl Into<SharedString>) -> gpui::Div {
         .child(text.into())
 }
 
-fn legend(color: Rgba, label: &str, bytes: u64) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .child(div().size(px(8.)).flex_none().rounded_full().bg(color))
-        .child(format!("{} {}", tr(label), format_bytes(bytes as f64)))
-}
-
 /// What to know about a row: whose game it is, or why it can't be moved.
 fn hint(game: &Game, has_links: bool) -> Option<SharedString> {
     if let Some(store) = game.store {
-        return Some(tr_with(
-            "storage.managed_by",
-            &[("store", store.name().into())],
-        ));
+        return Some(store.name().into());
     }
     if game.kind == Kind::Download {
         return Some(tr("storage.downloaded_files"));
@@ -1249,45 +1386,56 @@ impl Render for StoragePage {
                         cx.notify();
                     })),
             );
-        let drives: Vec<AnyElement> = self
-            .drives
-            .iter()
-            .enumerate()
-            .map(|(i, drive)| self.drive_card(i, drive, cx))
-            .collect();
-        let shown: Vec<usize> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| Some(row.game.drive) == self.selected)
-            .map(|(i, _)| i)
+        let page = shell::container_width() - 9.0;
+        let width = (page - 2.0 * 32.0).clamp(280.0, 1200.0).floor();
+        let drives: Vec<AnyElement> = (0..self.drives.len())
+            .map(|i| self.drive_line(i, width, cx))
             .collect();
         let games = if !self.loaded {
             message(tr("storage.loading"))
         } else if self.drives.is_empty() {
             message(tr("storage.no_drives"))
-        } else if shown.is_empty() {
+        } else if self.rows.is_empty() {
             message(tr("storage.no_games"))
         } else {
-            let rows: Vec<AnyElement> = shown
-                .into_iter()
-                .enumerate()
-                .map(|(position, index)| self.row(index, position, cx))
+            let from_steam = self
+                .rows
+                .iter()
+                .any(|row| row.game.store == Some(storage::Store::Steam));
+            let rows: Vec<AnyElement> = (0..self.rows.len())
+                .map(|index| self.row(index, index, cx))
                 .collect();
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .child(
+                    div()
+                        .pb(px(12.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(self.orders(cx))
+                        // Steam moves its own games
+                        .children(from_steam.then(|| {
+                            button("storage-steam", ButtonTheme::Outline)
+                                .small(true)
+                                .glyph("link-external-14", 14.)
+                                .label(tr("storage.move_in_steam"))
+                                .on_click(|_, _, _| open_steam_storage())
+                        })),
+                )
                 .children(rows)
                 .into_any_element()
         };
         let content = div()
-            .p(px(24.))
+            .w_full()
+            .px(px(((page - width) / 2.0).max(0.0)))
+            .py(px(24.))
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(px(32.))
             .child(header)
-            .child(div().flex().flex_wrap().gap(px(16.)).children(drives))
+            .children(drives)
             .child(games);
         let body = self.scroll.render(now, window, content);
         div()

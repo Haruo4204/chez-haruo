@@ -73,22 +73,19 @@ impl GamePage {
         cx.notify();
     }
 
-    /// Installs the game as soon as its page has loaded (its title and
-    /// artwork go to the library with it).
+    /// Installs the game as soon as its page has loaded.
     pub fn install_when_loaded(&mut self) {
         self.install_asked = true;
     }
 
-    /// Asks Steam to install the game, and adds it to the library so that it
-    /// is linked when Steam finishes.
+    /// Asks Steam for the game. It joins the library once Steam has installed
+    /// it: Steam may still have to sell it.
     pub(super) fn install_from_steam(&mut self, app_id: &str, cx: &mut Context<Self>) {
         if self.steam_has_game(app_id) {
             self.add_installed(app_id, cx);
             return;
         }
-        if self.entry.is_none() {
-            self.add_to_library(cx);
-        }
+        crate::services::steam_install_watch::add_when_installed(app_id, &self.title);
         super::download_flow::install_on_steam(app_id);
     }
 

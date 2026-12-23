@@ -83,6 +83,67 @@ pub(crate) struct Suggestion {
     pub object_id: String,
     pub shop: String,
     pub icon_url: Option<String>,
+    /// What the store asks for it, when it says.
+    pub price: Option<Price>,
+}
+
+/// A store's price, as shown.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Price {
+    /// "SAR 57.25"; `None` when it is free.
+    pub now: Option<SharedString>,
+    /// The price without the discount, and the discount in percent.
+    pub before: Option<(SharedString, u64)>,
+}
+
+impl Price {
+    /// Amounts in hundredths. `None` without a currency.
+    pub fn new(currency: &str, before: u64, now: u64) -> Option<Price> {
+        if currency.is_empty() {
+            return None;
+        }
+        let text = |hundredths: u64| -> SharedString {
+            let (whole, rest) = (hundredths / 100, hundredths % 100);
+            let sign = match currency {
+                "USD" => "$",
+                "EUR" => "€",
+                "GBP" => "£",
+                _ => "",
+            };
+            let amount = if rest == 0 && sign.is_empty() {
+                whole.to_string()
+            } else {
+                format!("{whole}.{rest:02}")
+            };
+            if sign.is_empty() {
+                format!("{currency} {amount}").into()
+            } else {
+                format!("{sign}{amount}").into()
+            }
+        };
+        Some(Price {
+            now: (now > 0).then(|| text(now)),
+            before: (before > now && now > 0)
+                .then(|| (text(before), (before - now) * 100 / before))
+                .filter(|(_, percent)| *percent > 0),
+        })
+    }
+}
+
+/// The country set in Windows, whose prices Steam gives.
+pub(crate) fn country() -> &'static str {
+    static COUNTRY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    COUNTRY.get_or_init(|| {
+        #[cfg(windows)]
+        let set = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .open_subkey("Control Panel\\International\\Geo")
+            .and_then(|key| key.get_value::<String, _>("Name"))
+            .ok();
+        #[cfg(not(windows))]
+        let set: Option<String> = None;
+        set.filter(|name| name.len() == 2 && name.bytes().all(|b| b.is_ascii_alphabetic()))
+            .map_or_else(|| "us".into(), |name| name.to_ascii_lowercase())
+    })
 }
 
 /// What the typed text found, in the order shown.
@@ -510,6 +571,7 @@ fn library_suggestions(query: &str, limit: usize) -> Vec<Suggestion> {
                 title,
                 object_id: group.catalogue_object_id.clone(),
                 shop: group.catalogue_shop.clone(),
+                price: None,
             });
         }
     }
@@ -537,6 +599,7 @@ pub(crate) fn from_sources(query: &str, limit: usize) -> Vec<Suggestion> {
             object_id: route.object_id,
             shop: route.shop,
             icon_url: None,
+            price: None,
         });
     }
     found.truncate(limit);
@@ -548,7 +611,7 @@ fn steam_key(query: &str) -> String {
 }
 
 fn steam_url(query: &str, language: &str) -> Result<reqwest::Url, String> {
-    let params = [("term", query), ("l", language), ("cc", "us")];
+    let params = [("term", query), ("l", language), ("cc", country())];
     reqwest::Url::parse_with_params(STEAM_SEARCH, &params).map_err(|error| error.to_string())
 }
 
@@ -609,6 +672,12 @@ fn parse_steam(answer: &Value) -> Vec<Suggestion> {
                     .and_then(Value::as_str)
                     .filter(|url| url.starts_with("https://"))
                     .map(str::to_string),
+                price: item.get("price").and_then(|price| {
+                    let amount = |key| price.get(key).and_then(Value::as_u64);
+                    let currency = price.get("currency").and_then(Value::as_str)?;
+                    let now = amount("final")?;
+                    Price::new(currency, amount("initial").unwrap_or(now), now)
+                }),
             })
         })
         .collect()
@@ -1387,7 +1456,20 @@ mod tests {
             object_id: id.into(),
             shop: "steam".into(),
             icon_url: None,
+            price: None,
         }
+    }
+
+    #[test]
+    fn a_price_says_its_discount() {
+        let price = Price::new("SAR", 11450, 5725).unwrap();
+        assert_eq!(price.now.unwrap(), "SAR 57.25");
+        assert_eq!(price.before, Some(("SAR 114.50".into(), 50)));
+        assert_eq!(Price::new("USD", 5999, 5999).unwrap().now.unwrap(), "$59.99");
+        assert_eq!(Price::new("USD", 5999, 5999).unwrap().before, None);
+        assert_eq!(Price::new("JPY", 120000, 120000).unwrap().now.unwrap(), "JPY 1200");
+        assert_eq!(Price::new("USD", 0, 0).unwrap().now, None);
+        assert!(Price::new("", 1, 1).is_none());
     }
 
     #[test]

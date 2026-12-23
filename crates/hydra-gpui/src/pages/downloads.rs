@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, BoxShadow, Context, EventEmitter, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, Context, EventEmitter, FontWeight, InteractiveElement, IntoElement,
     MotionDurationExt, ParentElement, Render, RenderImage, Rgba, SharedString,
     StatefulInteractiveElement, Styled, Window, canvas, div, img, linear_color_stop,
     linear_gradient, millis, prelude::*, px, relative, svg,
@@ -162,6 +162,11 @@ fn folder_key(download: &Download) -> String {
     )
 }
 
+/// Stopped by an error, and not being tried again.
+fn has_failed(entry: &Entry, state: &Downloads) -> bool {
+    layout::status(&entry.download) == "error" && !state.resuming.contains_key(&entry.id)
+}
+
 /// A finished download's next step. `has_installer` is whether its folder
 /// has an installer (None while unknown).
 fn completed_step(entry: &Entry, running: bool, has_installer: Option<bool>) -> &'static str {
@@ -203,6 +208,9 @@ fn completed_step(entry: &Entry, running: bool, has_installer: Option<bool>) -> 
     }
     "select-executable"
 }
+
+/// A row's picture.
+const THUMB: (f32, f32) = (136., 64.);
 
 impl DownloadsPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -377,7 +385,7 @@ impl DownloadsPage {
     fn thumb(&mut self, url: Option<&str>, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let url = url?;
         let scale = app::scale();
-        let (w, h) = ((200.0 * scale) as u32, (100.0 * scale) as u32);
+        let (w, h) = ((THUMB.0 * scale) as u32, (THUMB.1 * scale) as u32);
         let key = format!("thumb:{w}x{h}|{url}");
         if let Some(image) = self.images.get(&key) {
             return image.clone();
@@ -444,6 +452,7 @@ impl DownloadsPage {
     }
 
     /// The records, grouped: downloading, queued, completed.
+    /// A stopped one is in the queued ones ([`has_failed`] tells them apart).
     fn groups(&self, state: &Downloads) -> (Vec<Entry>, Vec<Entry>, Vec<Entry>) {
         let db = app::db();
         let packet = state.last_packet.as_ref();
@@ -620,41 +629,46 @@ impl DownloadsPage {
             .into_any_element()
     }
 
-    fn glass_button(
-        id: &'static str,
-        glyph: &'static str,
+    /// A button of the page: a pill, as everywhere else.
+    fn pill(
+        id: impl Into<SharedString>,
+        glyph: Option<&'static str>,
         label: SharedString,
+        main: bool,
+        enabled: bool,
     ) -> gpui::Stateful<gpui::Div> {
+        let ink = if main {
+            black(0.9)
+        } else {
+            hex(theme::MUTED)
+        };
         div()
-            .id(id)
-            .map(focus::keyboard_button)
+            .id(id.into())
             .h(px(40.))
-            .px(px(16.))
+            .px(px(18.))
+            .flex_none()
             .flex()
             .items_center()
             .gap(px(8.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(white(0.2))
-            .backdrop_blur(px(12.))
-            .bg(white(0.1))
-            .transitions(|t| t.bg(millis(200).with_easing(ease)))
-            .hover(|s| s.bg(white(0.2)))
-            .active(|s| s.opacity(theme::ACTIVE_OPACITY))
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(10.), black(0.1)).blur_radius(px(15.)),
-            ])
-            .cursor_pointer()
-            .child(
-                svg()
-                    .path(icon(glyph))
-                    .size(px(14.))
-                    .text_color(hex(theme::MUTED)),
-            )
+            .rounded_full()
+            .bg(if main {
+                crate::palette::accent()
+            } else {
+                white(0.1)
+            })
+            .when(enabled, |d| {
+                d.cursor_pointer()
+                    .hover(move |s| if main { s.opacity(0.9) } else { s.bg(white(0.18)) })
+                    .active(|s| s.opacity(theme::ACTIVE_OPACITY))
+                    .map(focus::keyboard_button)
+            })
+            .when(!enabled, |d| d.opacity(theme::DISABLED_OPACITY))
+            .children(glyph.map(|g| svg().path(icon(g)).size(px(14.)).text_color(ink)))
             .child(
                 div()
                     .text_size(px(theme::BUTTON_SIZE))
-                    .text_color(hex(theme::MUTED))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(ink)
                     .child(label),
             )
     }
@@ -916,15 +930,14 @@ impl DownloadsPage {
             .child(self.percentage(now));
         // div.download-group__progress-bar > __progress-fill
         let bar_el = div()
-            .h(px(8.))
+            .h(px(20.))
             .w_full()
-            .rounded(px(4.))
-            .bg(white(0.08))
+                        .bg(white(0.08))
             .map(|d| {
                 crate::custom_theme::apply::surface(
                     d,
                     crate::custom_theme::slot::DOWNLOAD_PROGRESS_BAR,
-                    4.,
+                    0.,
                 )
             })
             .overflow_hidden()
@@ -932,13 +945,12 @@ impl DownloadsPage {
                 div()
                     .h_full()
                     .w(relative(bar.clamp(0.0, 1.0)))
-                    .rounded(px(4.))
-                    .bg(hex(theme::MUTED))
+                                        .bg(theme::with_alpha(color, 1.0))
                     .map(|d| {
                         crate::custom_theme::apply::surface(
                             d,
                             crate::custom_theme::slot::DOWNLOAD_PROGRESS_FILL,
-                            4.,
+                            0.,
                         )
                     }),
             );
@@ -950,11 +962,11 @@ impl DownloadsPage {
                 .gap(px(8.))
                 .flex_none()
                 .child(if downloading || starting {
-                    Self::glass_button("hero-pause", "columns", tr("downloads.pause"))
+                    Self::pill("hero-pause", Some("columns"), tr("downloads.pause"), false, true)
                         .on_click(move |_, _, cx| Self::pause(&id_pause, cx))
                         .into_any_element()
                 } else {
-                    Self::glass_button("hero-resume", "play", tr("downloads.resume"))
+                    Self::pill("hero-resume", Some("play"), tr("downloads.resume"), true, true)
                         .on_click(move |_, _, cx| {
                             let (shop, object_id) = split_id(&id_pause);
                             downloads::resume_now(shop, object_id, cx);
@@ -962,7 +974,7 @@ impl DownloadsPage {
                         .into_any_element()
                 })
                 .child(
-                    Self::glass_button("hero-cancel", "x-circle", tr("downloads.cancel"))
+                    Self::pill("hero-cancel", None, tr("downloads.cancel"), false, true)
                         .on_click(move |_, _, cx| Self::confirm_cancel(id_cancel.clone(), cx)),
                 )
         });
@@ -1076,12 +1088,7 @@ impl DownloadsPage {
         // takes the rest (flex: 1, centered)
         let stats = div()
             .flex()
-            .p(px(16.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(white(0.1))
-            .backdrop_blur(px(8.))
-            .bg(theme::rgba8(26, 26, 26, 0.1))
+            .py(px(8.))
             .child(
                 // .download-group__stats-column: min-width 200px (border-box),
                 // 16px before its divider
@@ -1196,51 +1203,25 @@ impl DownloadsPage {
             .into_any_element()
     }
 
-    fn small_button(
-        id: SharedString,
-        primary: bool,
-        glyph: Option<&'static str>,
-        label: Option<SharedString>,
-        enabled: bool,
-    ) -> gpui::Stateful<gpui::Div> {
-        let fg = if primary {
-            hex(0x000000)
-        } else {
-            hex(theme::MUTED)
-        };
+    /// The row's "more" button.
+    fn more_button(id: SharedString) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
-            .h(px(34.))
-            .px(px(8.))
-            .when(label.is_some(), |d| d.min_w(px(120.)))
-            .when(label.is_none(), |d| d.w(px(34.)))
+            .size(px(40.))
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(8.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(if primary { white(0.0) } else { theme::border() })
-            .bg(if primary {
-                hex(theme::MUTED)
-            } else {
-                white(0.0)
-            })
-            .transitions(|t| t.bg(millis(200).with_easing(ease)))
-            .when(enabled, |d| {
-                d.hover(move |s| s.bg(if primary { hex(0xdadbe1) } else { white(0.1) }))
-                    .active(|s| s.opacity(theme::ACTIVE_OPACITY))
-                    .cursor_pointer()
-            })
-            .when(enabled, focus::keyboard_button)
-            .when(!enabled, |d| d.opacity(theme::DISABLED_OPACITY))
-            .children(glyph.map(|g| svg().path(icon(g)).size(px(16.)).text_color(fg)))
-            .children(label.map(|l| {
-                div()
-                    .text_size(px(theme::BUTTON_SIZE))
-                    .text_color(fg)
-                    .child(l)
-            }))
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|s| s.bg(white(0.1)))
+            .map(focus::keyboard_button)
+            .child(
+                svg()
+                    .path(icon("more-vertical"))
+                    .size(px(16.))
+                    .text_color(hex(theme::MUTED)),
+            )
     }
 
     fn row(
@@ -1297,7 +1278,7 @@ impl DownloadsPage {
         // resumed here and starting: Pause in place of a second Resume
         let starting = queued_group && state.resuming.contains_key(&entry.id);
         // stopped by an error: it can be tried again
-        let failed = !finished && !starting && status == "error";
+        let failed = !finished && has_failed(entry, state);
         let resumable = queued_group
             && !starting
             && (progress != 1.0 || (downloader == Some(Downloader::Epic) && status != "complete"));
@@ -1331,14 +1312,12 @@ impl DownloadsPage {
                 });
                 s
             })
-            .w(px(200.))
-            .h(px(100.))
+            .w(px(THUMB.0))
+            .h(px(THUMB.1))
             .flex_none()
-            .rounded(px(6.))
+            .rounded(px(4.))
             .overflow_hidden()
-            .bg(black(0.3))
-            .border_1()
-            .border_color(theme::border())
+            .bg(white(0.05))
             .cursor_pointer()
             .group(SharedString::from(format!("download-thumb-{index}")))
             .on_click(open_game)
@@ -1350,7 +1329,7 @@ impl DownloadsPage {
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .rounded(px(5.))
+                    .rounded(px(4.))
                     .object_fit(gpui::ObjectFit::Cover)
             }))
             // :hover { opacity: .9 } (0.2s) over the page background, as a
@@ -1373,7 +1352,7 @@ impl DownloadsPage {
             .flex()
             .flex_col()
             .justify_center()
-            .gap(px(8.))
+            .gap(px(3.))
             .child(
                 // __simple-title-button: a <button> as wide as the title
                 // (fit-content) that opens the game; outline: none
@@ -1409,55 +1388,23 @@ impl DownloadsPage {
                             .child(text(game, "title").unwrap_or_default().to_string()),
                     ),
             )
-            .child(
+            .child(if failed {
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .children(downloader.map(|d| {
-                        div()
-                            .flex()
-                            .child(crate::components::badge::badge(d.name()))
-                    }))
-                    .child(
-                        div()
-                            .h(px(18.))
-                            .flex()
-                            .items_center()
-                            .gap(px(16.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .when(extraction.is_none(), |d| {
-                                        d.child(
-                                            svg()
-                                                .path(icon("download"))
-                                                .size(px(14.))
-                                                .text_color(hex(theme::MUTED)),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(hex(theme::MUTED))
-                                            .child(size),
-                                    ),
-                            )
-                            .when(seeding, |d| {
-                                d.child(
-                                    div()
-                                        .text_size(px(theme::TINY_SIZE))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(hex(theme::SUCCESS))
-                                        .child(tr("downloads.seeding")),
-                                )
-                            }),
-                    ),
-            );
-        let progress_col = queued_group.then(|| {
+                    .text_size(px(14.))
+                    .text_color(hex(theme::BODY))
+                    .child(downloads::failure_reason(&entry.id))
+            } else {
+                let mut said = vec![size];
+                said.extend(downloader.map(|d| d.name().to_string()));
+                if seeding {
+                    said.push(tr("downloads.seeding").to_string());
+                }
+                div()
+                    .text_size(px(14.))
+                    .text_color(hex(theme::BODY))
+                    .child(said.join("  ·  "))
+            });
+        let progress_col = (queued_group && !failed).then(|| {
             div()
                 .w(px(200.))
                 .flex_none()
@@ -1470,15 +1417,9 @@ impl DownloadsPage {
                         .justify_end()
                         .text_size(px(theme::SMALL_SIZE))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(if failed {
-                            hex(theme::ERROR)
-                        } else {
-                            white(0.8)
-                        })
+                        .text_color(white(0.8))
                         .child(if awaiting {
                             tr("downloads.waiting_for_debrid").to_string()
-                        } else if failed {
-                            tr("sources.download_failed").to_string()
                         } else {
                             format_progress(progress, 2)
                         }),
@@ -1488,13 +1429,12 @@ impl DownloadsPage {
                     div()
                         .mt(px(4.))
                         .h(px(6.))
-                        .rounded(px(4.))
-                        .bg(white(0.08))
+                                                .bg(white(0.08))
                         .map(|d| {
                             crate::custom_theme::apply::surface(
                                 d,
                                 crate::custom_theme::slot::DOWNLOAD_PROGRESS_BAR,
-                                4.,
+                                0.,
                             )
                         })
                         .overflow_hidden()
@@ -1502,13 +1442,12 @@ impl DownloadsPage {
                             div()
                                 .h_full()
                                 .w(relative(bar))
-                                .rounded(px(4.))
-                                .bg(hex(0xffffff))
+                                                                .bg(white(0.75))
                                 .map(|d| {
                                     crate::custom_theme::apply::surface(
                                         d,
                                         crate::custom_theme::slot::DOWNLOAD_PROGRESS_FILL,
-                                        4.,
+                                        0.,
                                     )
                                 }),
                         ),
@@ -1523,11 +1462,12 @@ impl DownloadsPage {
                            glyph: Option<&'static str>,
                            label: SharedString,
                            enabled: bool| {
-            Self::small_button(
-                format!("{name}-{index}").into(),
-                primary,
+            // one accent on the page: Play, or the first thing that waits
+            Self::pill(
+                format!("{name}-{index}"),
                 glyph,
-                Some(label),
+                label,
+                primary && matches!(name, "install" | "play" | "extract" | "select-exe"),
                 enabled && !deleting,
             )
         };
@@ -1631,59 +1571,42 @@ impl DownloadsPage {
         }
         if resumable {
             let id = id.clone();
-            // the icon-only button names itself in a tooltip
             actions.push(
-                crate::components::tooltip::attach(
-                    Self::small_button(
-                        format!("resume-{index}").into(),
-                        true,
-                        Some("download"),
-                        None,
-                        true,
-                    )
-                    .on_click(move |_, _, cx| {
-                        let (shop, object_id) = split_id(&id);
-                        downloads::resume_now(shop, object_id, cx);
-                    }),
+                Self::pill(
                     format!("resume-{index}"),
+                    Some(if failed { "sync" } else { "play" }),
                     tr(if failed {
                         "game_page.try_again"
                     } else {
                         "downloads.resume"
                     }),
-                    crate::components::tooltip::Place::Top,
+                    false,
+                    true,
                 )
+                .on_click(move |_, _, cx| {
+                    let (shop, object_id) = split_id(&id);
+                    downloads::resume_now(shop, object_id, cx);
+                })
                 .into_any_element(),
             );
         } else if starting {
             let id = id.clone();
             actions.push(
-                crate::components::tooltip::attach(
-                    Self::small_button(
-                        format!("pause-{index}").into(),
-                        true,
-                        Some("columns"),
-                        None,
-                        true,
-                    )
-                    .on_click(move |_, _, cx| Self::pause(&id, cx)),
+                Self::pill(
                     format!("pause-{index}"),
+                    Some("columns"),
                     tr("downloads.pause"),
-                    crate::components::tooltip::Place::Top,
+                    false,
+                    true,
                 )
+                .on_click(move |_, _, cx| Self::pause(&id, cx))
                 .into_any_element(),
             );
         }
         let anchor: crate::game::BoundsCell = Default::default();
         actions.push(
             crate::game::track_bounds(
-                Self::small_button(
-                    format!("menu-{index}").into(),
-                    false,
-                    Some("more-vertical"),
-                    None,
-                    true,
-                )
+                Self::more_button(format!("menu-{index}").into())
                 // a menu trigger: its opening press leaves the focus for the menu
                 .map(focus::keep_focus)
                 .on_click({
@@ -1706,7 +1629,7 @@ impl DownloadsPage {
         );
         div()
             .relative()
-            .h(px(100.))
+            .py(px(8.))
             .map(|d| {
                 crate::custom_theme::apply::surface(d, crate::custom_theme::slot::DOWNLOAD_CARD, 0.)
             })
@@ -1725,6 +1648,8 @@ impl DownloadsPage {
         title: SharedString,
         entries: &[Entry],
         queued: bool,
+        // its rows' numbers start here, apart from the other groups'
+        first: usize,
         state: &Downloads,
         top: f32,
         cx: &mut Context<Self>,
@@ -1732,16 +1657,16 @@ impl DownloadsPage {
         let rows: Vec<AnyElement> = entries
             .iter()
             .enumerate()
-            .map(|(i, e)| self.row(e, queued, state, if queued { i } else { 1000 + i }, cx))
+            .map(|(i, e)| self.row(e, queued, state, first + i, cx))
             .collect();
         // div.download-group
         div()
             .relative()
-            .px(px(24.))
+            .px(px(32.))
             .pt(px(top))
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(8.))
             .map(|d| {
                 crate::custom_theme::apply::surface(
                     d,
@@ -1777,29 +1702,8 @@ impl DownloadsPage {
                     )
                     .child(
                         div()
-                            .h(px(25.))
-                            .min_w(px(24.))
-                            .px(px(8.))
-                            .rounded(px(6.))
-                            .bg(white(0.1))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(theme::SMALL_SIZE))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(white(0.7))
-                            // h3.download-group__header-count
-                            .map(|d| {
-                                let slot = crate::custom_theme::slot::DOWNLOAD_GROUP_COUNT;
-                                crate::custom_theme::apply::boxed(
-                                    crate::custom_theme::apply::text(
-                                        crate::custom_theme::apply::surface(d, slot, 6.),
-                                        slot,
-                                    ),
-                                    slot,
-                                    crate::custom_theme::apply::BoxProps::INNER_HEIGHT,
-                                )
-                            })
+                            .text_size(px(16.))
+                            .text_color(hex(theme::BODY))
                             .child(entries.len().to_string()),
                     ),
             )
@@ -2120,31 +2024,30 @@ impl Render for DownloadsPage {
             .map(|e| self.hero(e, &state, in_megabytes, page_w, now, cx));
         // the groups' gap after the hero
         let has_hero = hero.is_some();
-        let queued_el = (!queued.is_empty()).then(|| {
-            self.group(
-                tr("downloads.queued_downloads"),
-                &queued,
-                true,
-                &state,
-                if has_hero { 48. } else { 24. },
-                cx,
-            )
-        });
-        let completed_el = (!completed.is_empty()).then(|| {
-            let top = if !queued.is_empty() || has_hero {
-                48.
-            } else {
-                24.
-            };
-            self.group(
-                tr("downloads.downloads_completed"),
-                &completed,
-                false,
-                &state,
-                top,
-                cx,
-            )
-        });
+        // what waits for the user comes before what waits for its turn
+        let (failed, queued): (Vec<Entry>, Vec<Entry>) =
+            queued.into_iter().partition(|entry| has_failed(entry, &state));
+        let (ready, completed): (Vec<Entry>, Vec<Entry>) =
+            completed.into_iter().partition(|entry| {
+                let running = crate::services::games::is_running(&entry.id, cx);
+                let step = completed_step(entry, running, self.installer_availability(entry));
+                matches!(step, "install" | "extract" | "select-executable")
+            });
+        let mut groups: Vec<AnyElement> = Vec::new();
+        let mut any = has_hero;
+        for (title, entries, waiting, first) in [
+            ("downloads.needs_you", failed, true, 0),
+            ("downloads.ready", ready, false, 1000),
+            ("downloads.queued_downloads", queued, true, 2000),
+            ("downloads.downloads_completed", completed, false, 3000),
+        ] {
+            if entries.is_empty() {
+                continue;
+            }
+            let top = if any { 48. } else { 32. };
+            any = true;
+            groups.push(self.group(tr(title), &entries, waiting, first, &state, top, cx));
+        }
         let animating = self.hero_progress.running(now)
             || self.logo_hover.running(now)
             || self.bars.values().any(|t| t.running(now))
@@ -2161,8 +2064,7 @@ impl Render for DownloadsPage {
             .flex_col()
             .pb(px(24.))
             .children(hero)
-            .children(queued_el)
-            .children(completed_el);
+            .children(groups);
         let body = self.scroll.render(now, window, content);
         base.on_scroll_wheel(cx.listener(|page: &mut DownloadsPage, ev, _, cx| {
             if page.scroll.wheel(ev) {
