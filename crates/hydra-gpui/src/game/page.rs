@@ -8,14 +8,13 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MotionDurationExt,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, millis,
-    prelude::*, px, svg,
+    prelude::*, px,
 };
 use hydra_core::config::ONLINE_SERVICES;
 
 use super::hero::HEADER_HEIGHT;
 use super::widgets::{outline_button_in, skeleton};
 use super::{GamePage, track_bounds};
-use crate::assets::icon;
 use crate::theme::{self, cubic_bezier, ease, hex, white};
 
 const PADDING: f32 = 32.0;
@@ -29,6 +28,7 @@ const WIDE_SIDE: f32 = 680.0;
 const CARD_PAIR: f32 = 600.0;
 /// Two columns from this width on.
 const TWO_COLUMNS: f32 = 820.0;
+pub(super) const CARD_PADDING: f32 = 20.0;
 const BAR_HEIGHT: f32 = 60.0;
 pub(super) const SCROLLBAR: f32 = 9.0;
 
@@ -91,18 +91,14 @@ pub(super) fn card(
         .id(id)
         .relative()
         .w_full()
-        .p(px(20.))
+        .p(px(CARD_PADDING))
         .flex()
         .flex_col()
         .gap(px(14.))
-        .rounded(px(14.))
-        .border_1()
-        .border_color(theme::border())
+        .rounded(px(8.))
         .bg(hex(theme::DARK_BACKGROUND))
-        .transitions(|t| t.border_color(millis(200).with_easing(ease)))
-        .hover(|s| s.border_color(white(0.18)))
         .map(|d| {
-            crate::custom_theme::apply::surface(d, crate::custom_theme::slot::SIDEBAR_SECTION, 14.)
+            crate::custom_theme::apply::surface(d, crate::custom_theme::slot::SIDEBAR_SECTION, 8.)
         })
         .child(
             div()
@@ -217,9 +213,21 @@ impl GamePage {
         if let Some(gallery) = gallery {
             wide.push(self.entering(next(), now, gallery));
         }
+        // without a store page, the user's own play is what the page is about
+        let own = self.route.shop == "custom" && self.media.is_empty();
+        let yours_width = if own {
+            main
+        } else if columns.pairs {
+            (columns.side - GAP) / 2.0
+        } else {
+            columns.side
+        };
+        if let Some(yours) = self.lazy_part("yours", |p| p.render_yours(yours_width, cx)) {
+            let yours = self.entering(next(), now, yours);
+            if own { &mut wide } else { &mut narrow }.push(yours);
+        }
         for (key, part) in [
-            ("yours", Self::render_yours as Part),
-            ("times", Self::render_times),
+            ("times", Self::render_times as Part),
             ("details", Self::render_details),
         ] {
             if let Some(part) = self.lazy_part(key, |p| part(p, now, cx)) {
@@ -548,92 +556,56 @@ impl GamePage {
         if self.details.is_some() {
             return None;
         }
-        let store = self.route.shop != "custom";
+        // no store page: its card stands here instead
+        if self.route.shop == "custom" {
+            return None;
+        }
         let playable = self
             .entry
             .as_ref()
             .is_some_and(|e| e.members[e.operational].is_playable());
-        let (title, text) = if store {
-            (
-                "game_page.details_failed",
-                if playable {
-                    "game_page.details_failed_hint"
-                } else {
-                    "game_page.details_failed_check"
-                },
-            )
+        let hint = if playable {
+            "game_page.details_failed_hint"
         } else {
-            ("game_page.own_game", "game_page.own_game_hint")
+            "game_page.details_failed_check"
         };
-        let border = theme::border();
-        let slot = crate::custom_theme::slot::HERO_PANEL_ACTION;
-        let button = if store {
-            Some(
-                outline_button_in(
-                    slot,
-                    "details-retry",
-                    Some("sync"),
-                    Some(self.tr("game_page.try_again")),
-                    border,
-                    true,
-                )
-                .on_click(cx.listener(|page, _, _, cx| page.retry_details(cx))),
-            )
-        } else {
-            self.entry.is_some().then(|| {
-                outline_button_in(
-                    slot,
-                    "own-pictures",
-                    Some("image"),
-                    Some(self.tr("game_page.change_pictures")),
-                    border,
-                    true,
-                )
-                .on_click(
-                    cx.listener(|page, _, window, cx| page.open_options("assets", window, cx)),
-                )
-            })
-        };
+        let button = outline_button_in(
+            crate::custom_theme::slot::HERO_PANEL_ACTION,
+            "details-retry",
+            Some("sync"),
+            Some(self.tr("game_page.try_again")),
+            theme::border(),
+            true,
+        )
+        .on_click(cx.listener(|page, _, _, cx| page.retry_details(cx)));
         Some(
             div()
                 .w_full()
-                .px(px(32.))
-                .py(px(44.))
+                .py(px(12.))
                 .flex()
-                .flex_col()
                 .items_center()
-                .gap(px(10.))
-                .rounded(px(14.))
-                .border_1()
-                .border_color(border)
-                .bg(hex(theme::DARK_BACKGROUND))
-                .child(
-                    svg()
-                        .path(icon(if store {
-                            "cloud-slash-fill"
-                        } else {
-                            "image-48"
-                        }))
-                        .size(px(40.))
-                        .text_color(crate::palette::accent()),
-                )
+                .gap(px(24.))
                 .child(
                     div()
-                        .pt(px(6.))
-                        .text_size(px(18.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(theme::MUTED))
-                        .child(self.tr(title)),
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .text_size(px(18.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(hex(theme::MUTED))
+                                .child(self.tr("game_page.details_failed")),
+                        )
+                        .child(
+                            div()
+                                .text_color(hex(theme::BODY))
+                                .child(self.tr(hint)),
+                        ),
                 )
-                .child(
-                    div()
-                        .max_w(px(460.))
-                        .text_center()
-                        .line_height(px(21.))
-                        .text_color(hex(theme::SUBTLE))
-                        .child(self.tr(text)),
-                )
-                .children(button.map(|button| div().pt(px(10.)).child(button)))
+                .child(button)
                 .into_any_element(),
         )
     }

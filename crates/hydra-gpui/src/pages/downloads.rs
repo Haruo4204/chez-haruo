@@ -1462,12 +1462,12 @@ impl DownloadsPage {
                            glyph: Option<&'static str>,
                            label: SharedString,
                            enabled: bool| {
-            // one accent on the page: Play, or the first thing that waits
+            // in the accent colour: only what still has to be done
             Self::pill(
                 format!("{name}-{index}"),
                 glyph,
                 label,
-                primary && matches!(name, "install" | "play" | "extract" | "select-exe"),
+                primary && matches!(name, "install" | "extract" | "select-exe"),
                 enabled && !deleting,
             )
         };

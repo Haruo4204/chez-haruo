@@ -14,7 +14,7 @@ use gpui_elements::editable_text::EditableTextState;
 use hydra_db::keys;
 
 use super::facts::{self, SPECS, Times};
-use super::page::{card, fact};
+use super::page::{CARD_PADDING, card, fact};
 use super::{GamePage, rich};
 use crate::app::{i18n, tr, tr_with};
 use crate::assets::icon;
@@ -59,7 +59,7 @@ impl GamePage {
 
     pub(super) fn render_yours(
         &mut self,
-        _: Instant,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let entry = self.entry.as_ref()?;
@@ -89,8 +89,9 @@ impl GamePage {
                 )
             }
             None if ms > 0.0 => self.tr("game_page.last_played_unknown"),
-            None => self.tr("game_page.never_played"),
+            None => self.tr("game_page.counts_while_open"),
         };
+        let counted = ms > 0.0 || last.is_some();
         let manual = game.flag("hasManuallyUpdatedPlaytime");
         let total = div()
             .flex()
@@ -103,18 +104,25 @@ impl GamePage {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(34.))
+                            .text_size(px(if counted { 44. } else { 26. }))
                             .line_height(gpui::relative(1.1))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(crate::palette::accent())
-                            .child(amount),
+                            .text_color(hex(theme::MUTED))
+                            .child(if counted {
+                                amount.into()
+                            } else {
+                                self.tr("game_page.not_counted")
+                            }),
                     )
-                    .child(
-                        div()
-                            .pb(px(4.))
-                            .text_color(hex(theme::BODY))
-                            .child(self.tr(unit)),
-                    )
+                    .when(counted, |d| {
+                        d.child(
+                            div()
+                                .pb(px(6.))
+                                .text_size(px(18.))
+                                .text_color(hex(theme::BODY))
+                                .child(self.tr(unit)),
+                        )
+                    })
                     // a playtime set by hand says so
                     .when(manual, |d| {
                         d.child(tooltip::attach(
@@ -169,6 +177,9 @@ impl GamePage {
                 },
             ));
         }
+        let line = install
+            .as_ref()
+            .and_then(|i| self.drive_piece(i, width - 2.0 * CARD_PADDING));
         let location = install.map(|install| {
             let path = install.path.clone();
             let shown: SharedString = path.display().to_string().into();
@@ -233,13 +244,17 @@ impl GamePage {
             ))
         })
         .into_iter()
-        // a game without a store page has this button in the pictures' place
-        .take(if self.route.shop == "custom" { 1 } else { 2 });
+        // the completion times have a card of their own once there are any
+        .chain((self.times.is_empty() && self.hltb.is_none()).then(|| {
+            text_button("yours-times", "graph", self.tr("game_page.times_add"))
+                .on_click(cx.listener(|page, _, window, cx| page.edit_times(window, cx)))
+        }));
         let content = div()
             .flex()
             .flex_col()
             .gap(px(14.))
             .child(total)
+            .children(line)
             .when(!rows.is_empty(), |d| {
                 d.child(div().flex().flex_col().gap(px(8.)).children(rows))
             })
@@ -252,6 +267,28 @@ impl GamePage {
             None,
             content,
         ))
+    }
+
+    /// The game's drive as a line: this game, everything else, what is free.
+    fn drive_piece(&self, install: &facts::Install, width: f32) -> Option<AnyElement> {
+        use crate::components::painted_line::{Piece, painted_line};
+        use crate::data::format_bytes;
+        let size = install.size.filter(|size| *size > 0)?;
+        let (free, total) = install.drive?;
+        let used = total.checked_sub(free)?.saturating_sub(size);
+        let piece = |label: SharedString, amount: u64, color| Piece {
+            tip: format!("{label}: {}", format_bytes(amount as f64)).into(),
+            label,
+            amount: amount as f64,
+            color,
+            on_click: None,
+        };
+        let pieces = [
+            piece(self.title.clone(), size, crate::palette::accent()),
+            piece(tr("storage.other"), used, hex(0x3a3a3a)),
+            piece(tr("storage.free"), free, hex(0x232323)),
+        ];
+        Some(painted_line("game-drive", &pieces, width, 20.0))
     }
 
     // ---- completion times ----------------------------------------------------
@@ -274,18 +311,11 @@ impl GamePage {
             });
             div().flex().flex_col().gap(px(8.)).children(rows)
         } else if self.times.is_empty() {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .text_size(px(theme::HINT_SIZE))
-                        .line_height(px(19.))
-                        .text_color(hex(theme::SUBTLE))
-                        .child(self.tr("game_page.times_empty")),
-                )
-                .child(self.look_up_times(cx))
+            // a game of the library adds them from its own card
+            if self.entry.is_some() {
+                return None;
+            }
+            div().child(self.look_up_times())
         } else {
             let longest = self.times.0.iter().flatten().copied().fold(0.0, f64::max);
             let grown = self.entrance(6, 900.0, now);
@@ -358,8 +388,8 @@ impl GamePage {
         ))
     }
 
-    /// The website in the browser, and typing its times in.
-    fn look_up_times(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The website with these times, in the browser.
+    fn look_up_times(&self) -> AnyElement {
         let title = self.title.to_string();
         let look_up = text_button(
             "times-look-up",
@@ -372,18 +402,7 @@ impl GamePage {
                 "https://howlongtobeat.com/?q={query}"
             ));
         });
-        // kept with the library's record of the game
-        let add = self.entry.is_some().then(|| {
-            text_button("times-add", "pencil-14", self.tr("game_page.times_add"))
-                .on_click(cx.listener(|page, _, window, cx| page.edit_times(window, cx)))
-        });
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .child(look_up)
-            .children(add)
-            .into_any_element()
+        div().flex().child(look_up).into_any_element()
     }
 
     /// The library's record the times are kept with: the page's own, else (a
@@ -518,7 +537,8 @@ impl GamePage {
                             .small(true)
                             .label(self.tr("game_page.cancel"))
                             .on_click(cx.listener(|page, _, _, cx| page.close_times(cx))),
-                    ),
+                    )
+                    .child(self.look_up_times()),
             )
             .into_any_element();
         card("card-times", self.tr("game_page.times"), None, content)

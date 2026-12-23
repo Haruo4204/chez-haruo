@@ -91,7 +91,9 @@ const NAV_ARROW_SIZE: f32 = 28.0;
 /// Between the back and forward arrows.
 const NAV_ARROW_GAP: f32 = 2.0;
 /// The window's width from which the name stands in full.
-const WORD_FROM: f32 = 1280.0;
+const WORD_FROM: f32 = 1370.0;
+/// Below this width the menu goes without its icons.
+const ICONS_FROM: f32 = 1140.0;
 /// The logo's rising sun.
 const SUN: u32 = 0xf39bb0;
 
@@ -273,7 +275,10 @@ impl TitleBar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         use crate::nav::RouteName;
-        let route = crate::nav::Location::parse(&self.route).route();
+        let icons = window.viewport_size().width >= px(ICONS_FROM);
+        let location = crate::nav::Location::parse(&self.route);
+        let route = location.route();
+        let home = route == RouteName::Library && location.param("view") != Some("all");
         let now = std::time::Instant::now();
         let (shown, landed_at) = crate::services::download_indicator::entity(cx)
             .map(|i| {
@@ -286,12 +291,13 @@ impl TitleBar {
             window.request_animation_frame();
             crate::shell::animating();
         }
-        let entries: [(&'static str, &'static str, &'static str, bool); 4] = [
+        let entries: [(&'static str, &'static str, &'static str, bool); 5] = [
+            (crate::library::lead::HOME_PATH, "home", "library.home", home),
             (
-                "/library",
+                crate::library::lead::ALL_PATH,
                 "book",
                 "sidebar.library",
-                matches!(route, RouteName::Library | RouteName::Game),
+                !home && matches!(route, RouteName::Library | RouteName::Game),
             ),
             (
                 "/discover",
@@ -319,6 +325,8 @@ impl TitleBar {
             } else {
                 hex(theme::SUBTLE)
             };
+            // the arrow of Downloads stays: it shows how far a download is
+            let bare = !icons && path != "/downloads";
             let glyph = if path == "/downloads" {
                 self.download_icon
                     .element(tint, now, landed_at)
@@ -351,7 +359,7 @@ impl TitleBar {
                 .cursor_pointer()
                 .map(crate::components::focus::keyboard_button)
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Navigate(path.into()))))
-                .child(glyph)
+                .when(!bare, |d| d.child(glyph))
                 .child(
                     div()
                         .whitespace_nowrap()
@@ -658,7 +666,7 @@ impl Render for TitleBar {
         // title and the buttons, except on Hyprland, which draws no title
         let native = crate::services::prefs::native_decorations();
         let mac = cfg!(target_os = "macos");
-        let wide = window.viewport_size().width > px(1180.);
+        let wide = window.viewport_size().width > px(1240.);
         let menu = self.menu(!wide, window, cx);
         let install = self.install_button(!wide);
 

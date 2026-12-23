@@ -5,9 +5,11 @@
 use super::*;
 use crate::components::painted_line::{OnClick, Piece, painted_line};
 
-/// Where the pages' names stand, on both pages.
-pub(super) const TABS_TOP: f32 = 16.0;
-pub(super) const TABS_HEIGHT: f32 = 40.0;
+/// Where the row with the page's name stands on the page of all games.
+pub(super) const TOOLBAR_TOP: f32 = 24.0;
+const TOOLBAR_HEIGHT: f32 = 40.0;
+/// Over the main page's large picture.
+const HOME_TOP: f32 = 24.0;
 const RECENT_GAP: f32 = 28.0;
 /// A cover is at least this wide.
 const RECENT_LEAST: f32 = 200.0;
@@ -25,7 +27,7 @@ const ALL_BUTTON: f32 = 56.0;
 const NAMED_PIECES: usize = 8;
 /// A game with less than this part of the hours joins the others.
 const LEAST_SHARE: f64 = 0.015;
-pub(super) const HOME_PATH: &str = "/library";
+pub(crate) const HOME_PATH: &str = "/library";
 pub(crate) const ALL_PATH: &str = "/library?view=all";
 /// The image cache's keys for this row, apart from the covers' own.
 const HERO_KEY: &str = "wide:";
@@ -49,7 +51,7 @@ pub(super) struct Home {
 
 /// `others`: the games played before the last one.
 pub(super) fn home(width: f32, viewport: f32, others: usize, line: bool) -> Home {
-    let hero = TABS_TOP + TABS_HEIGHT + 20.0;
+    let hero = HOME_TOP;
     let hero_h = (viewport * 0.52).clamp(320.0, 560.0).round();
     let fit = (((width + RECENT_GAP) / (RECENT_LEAST + RECENT_GAP)).floor() as usize)
         .clamp(2, RECENT_MOST);
@@ -79,7 +81,7 @@ pub(super) fn home(width: f32, viewport: f32, others: usize, line: bool) -> Home
 }
 
 /// Where the covers start on the page of all games.
-pub(super) const ALL_TOP: f32 = TABS_TOP + TABS_HEIGHT + 20.0;
+pub(super) const ALL_TOP: f32 = TOOLBAR_TOP + TOOLBAR_HEIGHT + 24.0;
 
 #[derive(Default)]
 pub(super) struct Lead {
@@ -224,67 +226,28 @@ impl LibraryPage {
         }
     }
 
-    /// The two pages' names; the one shown is underlined.
-    pub(super) fn tabs(&self) -> gpui::AnyElement {
-        let tab = |id: &'static str, label: SharedString, count: Option<usize>, path, on: bool| {
-            div()
-                .id(id)
-                .relative()
-                .h(px(TABS_HEIGHT))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(8.))
-                .cursor_pointer()
-                .whitespace_nowrap()
-                .text_size(px(20.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hex(if on { theme::MUTED } else { theme::SUBTLE }))
-                .when(!on, |d| d.hover(|s| s.text_color(hex(theme::MUTED))))
-                .map(crate::components::focus::keyboard_button)
-                .on_click(move |_, _, cx| crate::shell::navigate(String::from(path), cx))
-                .child(label)
-                .children(count.map(|n| {
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(hex(theme::SUBTLE))
-                        .child(n.to_string())
-                }))
-                .when(on, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            .h(px(3.))
-                            .bg(crate::palette::accent()),
-                    )
-                })
-        };
-        let home = self.at_home();
+    /// The page's name, and how many games it has.
+    pub(super) fn title(&self) -> gpui::AnyElement {
         div()
             .flex()
             .flex_none()
-            .gap(px(28.))
+            .items_center()
+            .gap(px(10.))
             .pr(px(20.))
-            .when(!self.lead.played.is_empty(), |d| {
-                d.child(tab(
-                    "library-home",
-                    self.shared.tr("library.home"),
-                    None,
-                    HOME_PATH,
-                    home,
-                ))
-            })
-            .child(tab(
-                "library-all",
-                self.shared.tr("library.all_games"),
-                Some(self.groups.len()),
-                ALL_PATH,
-                !home,
-            ))
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(hex(theme::MUTED))
+                    .child(self.shared.tr("sidebar.library")),
+            )
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .text_color(hex(theme::SUBTLE))
+                    .child(self.groups.len().to_string()),
+            )
             .into_any_element()
     }
 
@@ -299,10 +262,7 @@ impl LibraryPage {
         let Some(last) = played.first() else {
             return Vec::new();
         };
-        let mut parts = vec![
-            (TABS_TOP, self.tabs()),
-            (at.hero, self.hero(last, at.width, at.hero_h, scale, cx)),
-        ];
+        let mut parts = vec![(at.hero, self.hero(last, at.width, at.hero_h, scale, cx))];
         if let Some(y) = at.recent {
             let covers: Vec<gpui::AnyElement> = played
                 .iter()

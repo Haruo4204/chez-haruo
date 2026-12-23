@@ -47,6 +47,8 @@ const SETTINGS_CATEGORY_KEY: &str = "settings-category";
 /// .settings__container's border-radius, and the radius inside its 1px border.
 const SETTINGS_RADIUS: f32 = 8.0;
 const SETTINGS_INNER_RADIUS: f32 = SETTINGS_RADIUS - 1.0;
+/// The settings' column, however wide the window is.
+const COLUMN: f32 = 820.0;
 const TRACKER_LINE_HEIGHT: f32 = 18.0;
 
 /// The categories in order. Without the online
@@ -61,7 +63,6 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString)> {
             ("download_sources", tr("sources.title")),
             // a page of its own
             ("storage", tr("storage.title")),
-            ("notifications", tr("settings.notifications")),
         ];
         // Wine and Proton
         if !cfg!(windows) {
@@ -707,9 +708,9 @@ fn group_title(text: SharedString) -> gpui::Div {
         .h(px(22.))
         .flex()
         .items_center()
-        .text_size(px(16.38))
+        .text_size(px(18.))
         .font_weight(FontWeight::BOLD)
-        .text_color(hex(theme::BODY))
+        .text_color(hex(theme::MUTED))
         .map(|d| crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H3))
         .map(|d| {
             let slot = crate::custom_theme::slot::SETTINGS_GROUP_TITLE;
@@ -795,10 +796,10 @@ pub(crate) fn group_checkbox<E: gpui::Styled>(el: E) -> E {
 fn group(title: SharedString) -> Group {
     Group {
         div: div()
-            .pt(px(12.))
+            .pt(px(20.))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(14.))
             .map(group_box)
             .child(group_title(title)),
         rows: 0,
@@ -846,6 +847,34 @@ fn hinted_field(
             None => control,
         })
         .child(hint)
+}
+
+/// The app's name and version, and where its data is.
+fn about() -> Group {
+    let folder = app::db().path().parent().map(std::path::Path::to_path_buf);
+    group(tr("settings.about"))
+        .child(
+            div()
+                .text_color(hex(theme::BODY))
+                .child(format!("{} {}", hydra_brand::NAME, hydra_core::config::app_version())),
+        )
+        .child(
+            div()
+                .text_color(hex(theme::SUBTLE))
+                .child(tr("settings.about_data")),
+        )
+        .children(folder.map(|folder| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(path_box(folder.display().to_string()))
+                .child(
+                    button("settings-open-data", ButtonTheme::Outline)
+                        .glyph("file-directory-14", 14.)
+                        .label(tr("game_details.open_folder"))
+                        .on_click(move |_, _, _| crate::game::reveal(&folder)),
+                )
+        }))
 }
 
 fn labeled(label: SharedString, child: impl IntoElement) -> gpui::Div {
@@ -1099,7 +1128,11 @@ impl SettingsPage {
                         )),
                 )
             })
+            .when(!ONLINE_SERVICES, |d| {
+                d.child(self.notifications(window, cx))
+            })
             .when(cfg!(windows), |d| d.child(self.graphics(&p, window, cx)))
+            .when(!ONLINE_SERVICES, |d| d.child(about()))
             .into_any_element()
     }
 
@@ -2096,12 +2129,12 @@ impl Render for SettingsPage {
                             .id(group.clone())
                             .group(group.clone())
                             .map(crate::components::focus::keyboard_button)
-                            .h(px(14. * 1.2 + 16.))
-                            .px(px(12.))
-                            .rounded(px(4.))
+                            .h(px(40.))
+                            .px(px(16.))
+                            .rounded_full()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(10.))
                             .bg(if active {
                                 palette::selected()
                             } else {
@@ -2175,19 +2208,23 @@ impl Render for SettingsPage {
             "screenshots" => Some(self.screenshots_panel(window, cx)),
             _ => None,
         };
+        // lines no longer than can be read at a glance
         let column = div()
-            .p(px(20.))
+            .max_w(px(COLUMN))
+            .px(px(32.))
+            .pt(px(32.))
+            .pb(px(48.))
             .flex()
             .flex_col()
-            .gap(px(20.))
+            .gap(px(12.))
             .child(
                 div()
-                    .h(px(28.))
+                    .h(px(36.))
                     .flex()
                     .items_center()
-                    .text_size(px(21.))
+                    .text_size(px(28.))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(hex(theme::BODY))
+                    .text_color(hex(theme::MUTED))
                     // .settings__panel > h2
                     .map(|d| {
                         crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H2)
@@ -2211,7 +2248,6 @@ impl Render for SettingsPage {
             .id("settings-page")
             .relative()
             .size_full()
-            .p(px(24.))
             .map(|d| {
                 crate::custom_theme::apply::boxed(
                     crate::custom_theme::apply::surface(d, crate::custom_theme::slot::SETTINGS, 0.),
@@ -2243,46 +2279,35 @@ impl Render for SettingsPage {
                     div()
                         .relative()
                         .size_full()
-                        .rounded(px(SETTINGS_RADIUS))
-                        .border_1()
-                        .border_color(theme::border())
                         .bg(hex(theme::BACKGROUND))
-                        .shadow(vec![
-                            gpui::BoxShadow::new(px(0.), px(0.), black(0.7)).blur_radius(px(10.)),
-                        ])
                         .map(|d| {
                             crate::custom_theme::apply::surface(
                                 d,
                                 crate::custom_theme::slot::SETTINGS_CONTENT,
-                                SETTINGS_RADIUS,
+                                0.,
                             )
                         })
                         .overflow_hidden()
                         .flex()
-                        // GPUI clips to a rectangle, not the rounded box: the
-                        // sidebar and the scrollbar track (SETTINGS_INNER_RADIUS)
-                        // round their own corners to keep the box's
                         .child(
                             div()
                                 .id("settings-sidebar")
                                 .min_w(px(220.))
                                 .max_w(px(320.))
                                 .flex_none()
-                                .rounded_l(px(SETTINGS_INNER_RADIUS))
-                                .bg(hex(theme::DARK_BACKGROUND))
-                                .border_r_1()
-                                .border_color(theme::border())
                                 .map(|d| {
                                     crate::custom_theme::apply::surface(
                                         d,
                                         crate::custom_theme::slot::SETTINGS_SIDEBAR,
-                                        SETTINGS_INNER_RADIUS,
+                                        0.,
                                     )
                                 })
-                                .p(px(16.))
+                                .pl(px(24.))
+                                .pr(px(8.))
+                                .pt(px(32.))
                                 .flex()
                                 .flex_col()
-                                .gap(px(8.))
+                                .gap(px(4.))
                                 .children(sidebar_items),
                         )
                         // div.settings__panel (the scroll is its overflow)
@@ -2291,12 +2316,11 @@ impl Render for SettingsPage {
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
-                                .rounded_r(px(SETTINGS_INNER_RADIUS))
                                 .map(|d| {
                                     crate::custom_theme::apply::surface(
                                         d,
                                         crate::custom_theme::slot::SETTINGS_PANEL,
-                                        SETTINGS_INNER_RADIUS,
+                                        0.,
                                     )
                                 })
                                 .child(body),

@@ -105,6 +105,8 @@ pub struct Install {
     pub size: Option<u64>,
     /// Its size is still being added up.
     pub measuring: bool,
+    /// Its drive's free and whole space.
+    pub drive: Option<(u64, u64)>,
 }
 
 /// What the files were looked up for: the member's key and its program.
@@ -131,7 +133,15 @@ pub fn fetch_install(of: InstallOf, tx: data::Tx) {
             version,
             size: None,
             measuring: game.measured.is_some(),
+            drive: None,
         };
+        install.drive = hydra_core::storage::drives()
+            .into_iter()
+            .find(|drive| {
+                let path = install.path.to_string_lossy().to_uppercase();
+                path.starts_with(drive.letter.to_ascii_uppercase())
+            })
+            .map(|drive| (drive.free, drive.total));
         let _ = tx.unbounded_send(data::Msg::Install(of.clone(), Some(install.clone())));
         if let Some(folder) = game.measured {
             install.size = hydra_core::storage::measure(&folder, &AtomicBool::new(false))

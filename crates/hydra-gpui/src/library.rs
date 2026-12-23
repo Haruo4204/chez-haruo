@@ -1267,7 +1267,7 @@ impl LibraryPage {
                     .min_w_0()
                     .overflow_hidden()
                     .gap(px(8.))
-                    .child(self.tabs())
+                    .child(self.title())
                     .when(show_controls, |d| d.child(filters_trigger))
                     .children(narrowed),
             )
@@ -1643,7 +1643,7 @@ impl Render for LibraryPage {
         } else if offset < grid.lead {
             let toolbar = self.toolbar(now, cx);
             lead.push(
-                at(lead::TABS_TOP)
+                at(lead::TOOLBAR_TOP)
                     .w(px(lead_w))
                     .map(|d| {
                         crate::custom_theme::apply::surface(
