@@ -1271,12 +1271,10 @@
     "times_yours": "Times you added. Your own playtime is separate.",
     "times_invalid": "Enter hours as a number, for example 12 or 12.5.",
     "times_not_saved": "Couldn't save the times. Try again.",
-    "information": "Game information",
     "developer": "Developer",
     "publisher": "Publisher",
     "released": "Released",
-    "genres": "Genres",
-    "support": "Controller and English",
+    "details": "Details",
     "controller": "Controller",
     "controller_none": "Not listed",
     "english_text": "English text",
@@ -1292,6 +1290,8 @@
     "spec_storage": "Storage",
     "spec_notes": "Also",
     "details_failed": "Couldn't load the store details",
+    "details_failed_check": "Check your connection and try again.",
+    "unnamed": "Unknown game",
     "details_failed_hint": "Check your connection and try again. You can still play the game.",
     "own_game": "No store page for this game",
     "own_game_hint": "It was found on this PC, so there is no description or screenshots. You can add your own pictures."
@@ -1387,6 +1387,7 @@
     "extraction_pkg_keys_unavailable_description": "Connect to the internet to extract a PKG for the first time."
   },
   "settings": {
+    "always_animate": "Play animations even when Windows has them turned off",
     "startup": "Startup",
     "developer": "Developer",
     "environment_use_staging": "Use staging",

@@ -5,11 +5,13 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, MotionDurationExt,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, millis, prelude::*, px,
-    svg,
+    AnyElement, Context, Entity, Focusable, FontWeight, InteractiveElement, IntoElement,
+    MotionDurationExt, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, millis, prelude::*, px, svg,
 };
 use gpui_elements::editable_text::EditableTextState;
+
+use hydra_db::keys;
 
 use super::facts::{self, SPECS, Times};
 use super::page::{card, fact};
@@ -19,6 +21,16 @@ use crate::assets::icon;
 use crate::components::text_field::{FieldTheme, text_field, text_state};
 use crate::components::{ButtonTheme, button, toast, tooltip};
 use crate::theme::{self, ease, hex, white};
+
+gpui::actions!(game_page, [CloseTimes]);
+
+/// Escape in the times form, over the field's own.
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("escape", CloseTimes, Some("GameTimes > EditableText")),
+        gpui::KeyBinding::new("escape", CloseTimes, Some("GameTimes")),
+    ]);
+}
 
 /// The times being typed in.
 pub(super) struct TimesEdit {
@@ -325,7 +337,7 @@ impl GamePage {
                     .transitions(|t| t.bg(millis(200).with_easing(ease)))
                     .hover(|s| s.bg(white(0.1)))
                     .map(crate::components::focus::keyboard_button)
-                    .on_click(cx.listener(|page, _, _, cx| page.edit_times(cx)))
+                    .on_click(cx.listener(|page, _, window, cx| page.edit_times(window, cx)))
                     .child(
                         svg()
                             .path(icon("pencil-14"))
@@ -363,7 +375,7 @@ impl GamePage {
         // kept with the library's record of the game
         let add = self.entry.is_some().then(|| {
             text_button("times-add", "pencil-14", self.tr("game_page.times_add"))
-                .on_click(cx.listener(|page, _, _, cx| page.edit_times(cx)))
+                .on_click(cx.listener(|page, _, window, cx| page.edit_times(window, cx)))
         });
         div()
             .flex()
@@ -374,7 +386,24 @@ impl GamePage {
             .into_any_element()
     }
 
-    fn edit_times(&mut self, cx: &mut Context<Self>) {
+    /// The library's record the times are kept with: the page's own, else (a
+    /// game linked to a store page) its first one.
+    pub(super) fn times_record(&self) -> String {
+        let own = keys::game(&self.route.shop, &self.route.object_id);
+        match &self.entry {
+            Some(entry)
+                if crate::app::db()
+                    .get_in::<serde_json::Value>(keys::GAMES, &own)
+                    .is_none() =>
+            {
+                let member = &entry.members[0];
+                keys::game(member.shop(), member.object_id())
+            }
+            _ => own,
+        }
+    }
+
+    fn edit_times(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let times = self.times;
         self.times_edit = Some(TimesEdit {
             fields: times.0.map(|hours| {
@@ -386,6 +415,10 @@ impl GamePage {
             }),
             invalid: false,
         });
+        if let Some(edit) = &self.times_edit {
+            edit.fields[0].focus_handle(cx).focus(window, cx);
+        }
+        self.reveal_times = 3;
         self.lazy.invalidate();
         cx.notify();
     }
@@ -404,9 +437,10 @@ impl GamePage {
                 return;
             }
         }
-        if times.save(&self.route.shop, &self.route.object_id) {
+        if times.save(&self.times_record()) {
             self.times = times;
             self.times_edit = None;
+            self.want_focus = true;
         } else {
             toast::error(self.tr("game_page.times_not_saved"), cx);
         }
@@ -451,10 +485,11 @@ impl GamePage {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .on_key_down(cx.listener(|page, event: &gpui::KeyDownEvent, _, cx| {
+            .key_context("GameTimes")
+            .on_action(cx.listener(|page, _: &CloseTimes, _, cx| page.close_times(cx)))
+            .capture_key_down(cx.listener(|page, event: &gpui::KeyDownEvent, _, cx| {
                 match event.keystroke.key.as_str() {
                     "enter" => page.save_times(cx),
-                    "escape" => page.close_times(cx),
                     _ => return,
                 }
                 cx.stop_propagation();
@@ -491,45 +526,14 @@ impl GamePage {
 
     // ---- the store's facts ---------------------------------------------------
 
-    pub(super) fn render_store_facts(
+    /// Controllers, the game's own English, and who made it (the genres are
+    /// in the header).
+    pub(super) fn render_details(
         &mut self,
         _: Instant,
         _: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // without a store there is nothing to list
         let details = self.details.as_ref()?;
-        let list = |values: &[String]| {
-            (!values.is_empty()).then(|| SharedString::from(values.join(", ")).into_any_element())
-        };
-        let released =
-            (!self.release_date.is_empty()).then(|| self.release_date.clone().into_any_element());
-        let rows = [
-            fact(self.tr("game_page.developer"), list(&details.developers)),
-            fact(self.tr("game_page.publisher"), list(&details.publishers)),
-            fact(self.tr("game_page.released"), released),
-            fact(self.tr("game_page.genres"), list(&details.genres)),
-        ];
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .children(rows)
-            .into_any_element();
-        Some(card(
-            "card-store",
-            self.tr("game_page.information"),
-            None,
-            content,
-        ))
-    }
-
-    /// Controllers, and the game's own English.
-    pub(super) fn render_support(
-        &mut self,
-        _: Instant,
-        _: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.details.as_ref()?;
         // Epic's store says nothing about controllers
         let controller = match self.controller {
             "full" => Some(("game_details.controller_support_full_label", Some(true))),
@@ -598,15 +602,27 @@ impl GamePage {
                 }))
                 .child(div().text_color(hex(color)).child(self.tr(text)))
         });
+        let list = |values: &[String]| {
+            (!values.is_empty()).then(|| SharedString::from(values.join(", ")).into_any_element())
+        };
+        let released =
+            (!self.release_date.is_empty()).then(|| self.release_date.clone().into_any_element());
+        let credits = [
+            fact(self.tr("game_page.developer"), list(&details.developers)),
+            fact(self.tr("game_page.publisher"), list(&details.publishers)),
+            fact(self.tr("game_page.released"), released),
+        ];
         let content = div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .children(rows)
+            .child(div().w_full().h(px(1.)).bg(theme::border()))
+            .children(credits)
             .into_any_element();
         Some(card(
-            "card-support",
-            self.tr("game_page.support"),
+            "card-details",
+            self.tr("game_page.details"),
             None,
             content,
         ))
@@ -743,7 +759,11 @@ impl GamePage {
                 .map(|i| cell().child(raw(&self.requirements[*i])).into_any_element());
             rows.push(row(None, cells.collect(), false, true));
         } else {
-            for (at, name) in SPECS.iter().enumerate() {
+            let listed = SPECS
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| shown.iter().any(|i| self.specs[*i].get(*at).is_some()));
+            for (at, name) in listed {
                 let cells = shown.iter().map(|i| match self.specs[*i].get(at) {
                     Some(text) => cell().child(text.to_string()).into_any_element(),
                     None => cell()
@@ -752,15 +772,30 @@ impl GamePage {
                         .into_any_element(),
                 });
                 let label = self.tr(&format!("game_page.spec_{name}"));
-                rows.push(row(Some(label), cells.collect(), false, at % 2 == 0));
+                rows.push(row(
+                    Some(label),
+                    cells.collect(),
+                    false,
+                    rows.len() % 2 == 1,
+                ));
             }
-            if shown.iter().any(|i| !self.specs[*i].notes.is_empty()) {
-                let cells = shown.iter().map(|i| {
-                    let notes = self.specs[*i].notes.join("\n");
-                    cell().child(notes).into_any_element()
-                });
+            let list = |notes: &[String]| {
+                let notes = notes.iter().map(|note| div().child(note.clone()));
+                let notes = div().flex().flex_col().gap(px(6.)).children(notes);
+                cell().child(notes).into_any_element()
+            };
+            let notes: Vec<&[String]> = shown
+                .iter()
+                .map(|i| self.specs[*i].notes.as_slice())
+                .collect();
+            if notes.iter().any(|notes| !notes.is_empty()) {
+                // the same notes on both sides are written once
+                let same = notes.windows(2).all(|pair| pair[0] == pair[1]);
+                let notes = if same { &notes[..1] } else { &notes[..] };
+                let cells = notes.iter().map(|notes| list(notes)).collect();
                 let label = self.tr("game_page.spec_notes");
-                rows.push(row(Some(label), cells.collect(), false, true));
+                let odd = rows.len() % 2 == 1;
+                rows.push(row(Some(label), cells, false, odd));
             }
         }
         let content = div()

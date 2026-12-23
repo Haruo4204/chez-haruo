@@ -2,7 +2,7 @@
 
 mod actions;
 mod assets;
-mod cards;
+pub mod cards;
 mod content;
 pub(crate) mod data;
 pub(crate) mod desc_clip;
@@ -225,7 +225,6 @@ fn progressive_sources(movie: &steam::Movie) -> Vec<(SharedString, String)> {
     sources
 }
 
-pub(crate) use reviews::ReviewsHost;
 pub use reviews::ReviewsState;
 
 pub struct Gallery {
@@ -502,10 +501,14 @@ pub struct GamePage {
     /// The completion times the user entered, and the ones being typed.
     times: facts::Times,
     times_edit: Option<cards::TimesEdit>,
+    /// Frames until the opened form is measured and scrolled into view.
+    reveal_times: u8,
+    /// The trailer was playing when another picture took its place.
+    video_left: bool,
     /// The game's files on this PC, and the member and program they were
     /// looked up for.
     install: Option<facts::Install>,
-    install_of: Option<(String, Option<String>)>,
+    install_of: Option<facts::InstallOf>,
     /// The viewer is fullscreen, and whether it made the window fullscreen.
     os_fullscreen: bool,
     os_fullscreen_ours: bool,
@@ -532,6 +535,11 @@ pub struct GamePage {
     still: bool,
     /// The bar over a scrolled page, sliding down.
     bar: Tween,
+    /// The scroll offset the parts' bounds were last measured at.
+    bar_offset: f32,
+    /// The section a click went to and its offset: the current one until the
+    /// page is scrolled away from it.
+    section_picked: Option<(&'static str, f32)>,
     desc_expanded: bool,
     desc_open: Tween,
     sections: Vec<(&'static str, bool, Tween)>,
@@ -800,7 +808,7 @@ impl GamePage {
             assets: None,
             stats: None,
             hltb: None,
-            times: facts::Times::load(&route.shop, &route.object_id),
+            times: Default::default(),
             times_edit: None,
             install: None,
             install_of: None,
@@ -832,6 +840,10 @@ impl GamePage {
             viewport: Rc::new(Cell::new(None)),
             entered: None,
             still: crate::components::gamification::reduced_motion(),
+            bar_offset: 0.0,
+            section_picked: None,
+            reveal_times: 0,
+            video_left: false,
             bar: Tween::new(0.0, 220.0, |t| theme::cubic_bezier(0.33, 1.0, 0.68, 1.0, t)),
             desc_expanded: false,
             desc_open: Tween::new(0.0, 320.0, |t| theme::cubic_bezier(0.22, 1.0, 0.36, 1.0, t)),
@@ -1120,7 +1132,7 @@ impl GamePage {
         let play_time = self
             .entry
             .as_ref()
-            .map(|e| e.game.displayed_play_time() as f64)
+            .map(|e| e.game.displayed_play_time())
             .unwrap_or(0.0);
         self.review_prompt = self.route.shop != "custom"
             && self.entry.is_some()
@@ -1130,6 +1142,7 @@ impl GamePage {
 
     /// Looks up the game's files again when its program changed.
     fn look_up_install(&mut self) {
+        self.times = facts::Times::load(&self.times_record());
         let of = self.entry.as_ref().map(|entry| {
             let member = &entry.members[entry.operational];
             let program = member.executable_path().map(str::to_string);
@@ -1139,8 +1152,8 @@ impl GamePage {
             return;
         }
         self.install = None;
-        if let Some((key, Some(_))) = &of {
-            facts::fetch_install(key.clone(), self.tx.clone());
+        if let Some(of) = of.clone().filter(|(_, program)| program.is_some()) {
+            facts::fetch_install(of, self.tx.clone());
         }
         self.install_of = of;
     }
@@ -1306,8 +1319,8 @@ impl GamePage {
             }
             data::Msg::Stats(stats) => self.stats = Some(stats),
             data::Msg::Hltb(list) => self.hltb = Some(list),
-            data::Msg::Install(key, install) => {
-                if self.install_of.as_ref().is_some_and(|(of, _)| *of == key) {
+            data::Msg::Install(of, install) => {
+                if self.install_of.as_ref() == Some(&of) {
                     self.install = install;
                 }
             }
@@ -1586,10 +1599,16 @@ impl GamePage {
                 && p.playing
             {
                 p.toggle();
+                self.video_left = true;
             }
             return;
         }
-        if self.player.as_ref().is_some_and(|p| p.index == index) {
+        // back at the trailer that was playing: it goes on
+        let left = std::mem::take(&mut self.video_left);
+        if let Some(p) = self.player.as_mut().filter(|p| p.index == index) {
+            if left && !p.playing {
+                p.toggle();
+            }
             return;
         }
         if let Some(url) = item.stream.clone() {
@@ -1996,6 +2015,7 @@ impl Render for GamePage {
         }
 
         let viewport = self.viewport.clone();
+        let page_id = cx.entity_id();
         let content_height = self.content_height.clone();
         // parts far from the viewport are their height (lazy.rs); all of
         // them are built while the page loads or its heights animate
@@ -2007,7 +2027,11 @@ impl Render for GamePage {
         let width = self
             .viewport
             .get()
-            .map_or(1200.0, |b| f32::from(b.size.width));
+            // the first frame: the window beside the sidebar
+            .map_or_else(
+                || f32::from(window.viewport_size().width) - 250.0,
+                |b| f32::from(b.size.width),
+            );
         let columns = page::columns(width - page::SCROLLBAR);
         let hero = self.lazy_part("hero", |p| {
             Some(
@@ -2097,9 +2121,18 @@ impl Render for GamePage {
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(player_ui::on_up))
             .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(player_ui::on_up))
             .child(
-                canvas(move |b, _, _| viewport.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
+                canvas(
+                    move |b, window, _| {
+                        // laid out for another size (the window was resized,
+                        // or left full screen): draw it again
+                        if viewport.replace(Some(b)).map(|old| old.size) != Some(b.size) {
+                            window.on_next_frame(move |_, cx| cx.notify(page_id));
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             )
             .child(page)
             .children(bar)

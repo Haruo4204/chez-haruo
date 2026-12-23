@@ -1254,6 +1254,7 @@ mod tests {
                 steam_apps: vec![InstalledApp {
                     app_id: "10".into(),
                     name: None,
+                    build_id: None,
                     install_directory: library.join(r"steamapps\common\A"),
                 }],
                 protected: vec![library.clone()],

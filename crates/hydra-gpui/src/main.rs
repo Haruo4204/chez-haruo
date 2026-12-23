@@ -427,6 +427,7 @@ fn main() {
             cx.bind_keys(chat_window::composer_key_bindings());
             cx.bind_keys(chat_window::window_key_bindings());
             cx.bind_keys(components::prompt::key_bindings());
+            game::cards::bind_keys(cx);
             cx.bind_keys(search::key_bindings());
             cx.bind_keys(components::content_report::key_bindings());
             cx.bind_keys(whats_new::key_bindings());

@@ -100,7 +100,7 @@ pub fn pixel_art_exact(rows: &'static [&'static str], color: Rgba, side: f32) ->
 
 /// Reduced motion: Windows' "Show animations in Windows" setting
 /// (SPI_GETCLIENTAREAANIMATION), read again every 2s. Software rendering
-/// reduces it too.
+/// reduces it too. The user can ask for the app's animations all the same.
 pub fn reduced_motion() -> bool {
     if crate::theme::software_rendering() {
         return true;
@@ -115,7 +115,7 @@ pub fn reduced_motion() -> bool {
     {
         return value;
     }
-    let value = read_reduced_motion();
+    let value = read_reduced_motion() && !crate::app::preference("alwaysAnimate");
     CACHED.with(|c| c.set(Some((value, Instant::now()))));
     value
 }

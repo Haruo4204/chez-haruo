@@ -211,13 +211,13 @@ impl GamePage {
             let el = div()
                 .id("gallery-fullscreen")
                 .absolute()
-                .right(px(8.))
-                .bottom(px(4.))
+                .right(px(12.))
+                .bottom(px(12.))
                 .size(px(36.))
-                .rounded(px(6.))
-                .bg(white(0.0))
+                .rounded_full()
+                .bg(black(0.55 * corner_alpha))
                 .transitions(|t| t.bg(millis(150).with_easing(ease)))
-                .hover(|s| s.bg(white(0.1)))
+                .hover(|s| s.bg(black(0.8)))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -229,7 +229,7 @@ impl GamePage {
                 .child(
                     svg()
                         .path(icon("corners-out"))
-                        .size(px(24.))
+                        .size(px(18.))
                         .text_color(white(corner_alpha)),
                 );
             crate::components::tooltip::attach(

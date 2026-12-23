@@ -21,7 +21,12 @@ use crate::theme::{self, cubic_bezier, ease, hex, white};
 const PADDING: f32 = 32.0;
 const GAP: f32 = 24.0;
 /// The page doesn't grow wider than this; it is centered from there.
-const MAX_WIDTH: f32 = 1480.0;
+const MAX_WIDTH: f32 = 1800.0;
+/// From this width on the cards have two columns of their own.
+const WIDE: f32 = 1640.0;
+const WIDE_SIDE: f32 = 680.0;
+/// Stacked cards share a row from this width on.
+const CARD_PAIR: f32 = 600.0;
 /// Two columns from this width on.
 const TWO_COLUMNS: f32 = 820.0;
 const BAR_HEIGHT: f32 = 60.0;
@@ -43,6 +48,8 @@ pub(super) struct Columns {
     /// The cards' column; as wide as the main one when they are stacked.
     pub side: f32,
     pub stacked: bool,
+    /// The cards are two beside each other.
+    pub pairs: bool,
 }
 
 pub(super) fn columns(page: f32) -> Columns {
@@ -54,14 +61,21 @@ pub(super) fn columns(page: f32) -> Columns {
             main: width,
             side: width,
             stacked: true,
+            pairs: width >= CARD_PAIR,
         };
     }
-    let side = (width * 0.3).clamp(290.0, 380.0);
+    let pairs = width >= WIDE;
+    let side = if pairs {
+        WIDE_SIDE
+    } else {
+        (width * 0.3).clamp(290.0, 380.0)
+    };
     Columns {
         inset,
         main: width - GAP - side,
         side,
         stacked: false,
+        pairs,
     }
 }
 
@@ -183,6 +197,7 @@ impl GamePage {
         if !self.loaded {
             return self.body_skeleton(columns);
         }
+        self.reveal_times_form(now, cx);
         let mut order = 2;
         let mut next = || {
             order += 1;
@@ -205,8 +220,7 @@ impl GamePage {
         for (key, part) in [
             ("yours", Self::render_yours as Part),
             ("times", Self::render_times),
-            ("about-game", Self::render_store_facts),
-            ("support", Self::render_support),
+            ("details", Self::render_details),
         ] {
             if let Some(part) = self.lazy_part(key, |p| part(p, now, cx)) {
                 let order = next();
@@ -241,6 +255,19 @@ impl GamePage {
             .pt(px(8.))
             .pb(px(48.))
             .gap(px(GAP));
+        if columns.pairs && narrow.len() > 1 {
+            // the tallest (your own play) beside the others
+            let half = (columns.side - GAP) / 2.0;
+            let rest = narrow.split_off(1);
+            narrow = vec![
+                div()
+                    .flex()
+                    .gap(px(GAP))
+                    .child(column(narrow, half))
+                    .child(column(rest, half))
+                    .into_any_element(),
+            ];
+        }
         if columns.stacked {
             wide.extend(narrow);
             wide.extend(below);
@@ -290,6 +317,38 @@ impl GamePage {
             self.render_sidebar(columns.side, now, window, cx)
                 .into_any_element(),
         );
+    }
+
+    /// Scrolls the opened times form into the window, once it is measured.
+    fn reveal_times_form(&mut self, now: Instant, cx: &mut Context<Self>) {
+        if self.reveal_times == 0 {
+            return;
+        }
+        self.reveal_times -= 1;
+        if self.reveal_times > 0 {
+            cx.notify();
+            return;
+        }
+        let (Some(form), Some(view)) = (self.lazy.bounds("times"), self.viewport.get()) else {
+            return;
+        };
+        let hidden = f32::from(form.bottom() - view.bottom()) + 24.0;
+        if hidden > 0.0 {
+            self.scroll_to(self.bar_offset + hidden, now, cx);
+        }
+    }
+
+    /// Returns where the page ends up.
+    fn scroll_to(&mut self, target: f32, now: Instant, cx: &mut Context<Self>) -> f32 {
+        let max = self.max_scroll();
+        let target = target.clamp(0.0, max);
+        if self.still {
+            self.scroll.set(target);
+        } else {
+            self.scroll.glide_out(target, max, now, 420.0);
+        }
+        cx.notify();
+        target
     }
 
     fn body_skeleton(&self, columns: Columns) -> AnyElement {
@@ -349,6 +408,7 @@ impl GamePage {
         } else {
             self.bar.set(want, now);
         }
+        let last_offset = std::mem::replace(&mut self.bar_offset, offset);
         let t = self.bar.value(now);
         if t < 0.001 {
             return None;
@@ -360,7 +420,14 @@ impl GamePage {
         if !self.specs.iter().all(super::facts::Specs::is_empty) {
             sections.push(("requirements", "game_details.requirements"));
         }
-        let current = self.current_section(&sections);
+        // scrolling away from the picked section lets go of it
+        if let Some((_, target)) = self.section_picked
+            && (offset - target).abs() > (last_offset - target).abs() + 0.5
+        {
+            self.section_picked = None;
+        }
+        let current = self.current_section(&sections, offset, last_offset);
+
         let links = sections.iter().map(|(key, label)| {
             let (key, active) = (*key, *key == current);
             div()
@@ -435,11 +502,25 @@ impl GamePage {
     }
 
     /// The last section whose top is above the window's upper third.
-    fn current_section(&self, sections: &[(&'static str, &'static str)]) -> &'static str {
+    /// At the page's end it is the last one, however short.
+    fn current_section(
+        &self,
+        sections: &[(&'static str, &'static str)],
+        offset: f32,
+        last_offset: f32,
+    ) -> &'static str {
+        if let Some((key, _)) = self.section_picked {
+            return key;
+        }
         let Some(view) = self.viewport.get() else {
             return "top";
         };
-        let line = view.top() + view.size.height * 0.35;
+        let max = self.max_scroll();
+        if max > 0.0 && offset >= max - 2.0 {
+            return sections.last().map_or("top", |(key, _)| *key);
+        }
+        // the bounds are the last frame's: bring them to this one's offset
+        let line = view.top() + view.size.height * 0.35 + px(offset - last_offset);
         sections
             .iter()
             .rev()
@@ -447,22 +528,16 @@ impl GamePage {
             .map_or("top", |(key, _)| *key)
     }
 
-    fn go_to_section(&mut self, key: &str, cx: &mut Context<Self>) {
+    fn go_to_section(&mut self, key: &'static str, cx: &mut Context<Self>) {
         let now = Instant::now();
         let target = match (self.lazy.bounds(key), self.viewport.get()) {
             (Some(part), Some(view)) if key != "top" => {
-                self.scroll.offset(now) + f32::from(part.top() - view.top()) - BAR_HEIGHT - 16.0
+                self.bar_offset + f32::from(part.top() - view.top()) - BAR_HEIGHT - 16.0
             }
             _ => 0.0,
         };
-        let max = self.max_scroll();
-        let target = target.clamp(0.0, max);
-        if self.still {
-            self.scroll.set(target);
-        } else {
-            self.scroll.glide_out(target, max, now, 420.0);
-        }
-        cx.notify();
+        let target = self.scroll_to(target, now, cx);
+        self.section_picked = Some((key, target));
     }
 
     // ---- a game without pictures ---------------------------------------------
@@ -474,8 +549,19 @@ impl GamePage {
             return None;
         }
         let store = self.route.shop != "custom";
+        let playable = self
+            .entry
+            .as_ref()
+            .is_some_and(|e| e.members[e.operational].is_playable());
         let (title, text) = if store {
-            ("game_page.details_failed", "game_page.details_failed_hint")
+            (
+                "game_page.details_failed",
+                if playable {
+                    "game_page.details_failed_hint"
+                } else {
+                    "game_page.details_failed_check"
+                },
+            )
         } else {
             ("game_page.own_game", "game_page.own_game_hint")
         };

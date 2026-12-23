@@ -12,7 +12,7 @@ use gpui::{
 
 use super::GamePage;
 use super::actions::LibraryAction;
-use super::widgets::{outline_button_in, paint_skeleton, skeleton};
+use super::widgets::{outline_button_in, skeleton};
 use crate::theme::{self, ease, hex, white};
 use hydra_core::config::ONLINE_SERVICES;
 
@@ -79,7 +79,6 @@ impl GamePage {
             |_, _, _| (),
             move |bounds, _, window, cx| {
                 if !loaded {
-                    paint_skeleton(window, bounds, 0.0, started);
                     return;
                 }
                 let background = hex(theme::BACKGROUND);
@@ -257,7 +256,11 @@ impl GamePage {
                     .font_weight(FontWeight::BOLD)
                     .text_color(hex(theme::MUTED))
                     .line_clamp(2)
-                    .child(self.title.clone()),
+                    .child(if self.title.is_empty() {
+                        self.tr("game_page.unnamed")
+                    } else {
+                        self.title.clone()
+                    }),
             )
             .into_any_element()
     }
@@ -433,7 +436,8 @@ impl GamePage {
         let steam_app = (!ONLINE_SERVICES)
             .then(|| self.steam_install_target())
             .flatten();
-        let border = hex(theme::MUTED);
+        // fainter than Play, the page's one filled button
+        let border = white(0.18);
         // the Epic update states take Play's place
         let epic_buttons = self
             .entry

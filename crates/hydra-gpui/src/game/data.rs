@@ -40,7 +40,7 @@ pub enum Msg {
     Stats(Stats),
     Hltb(Vec<Hltb>),
     /// The game's files on this PC, for the member `key`.
-    Install(String, Option<super::facts::Install>),
+    Install(super::facts::InstallOf, Option<super::facts::Install>),
     /// GET /games/:shop/:id/protondb (Linux only); `None` when there is none.
     ProtonDb(Option<ProtonDb>),
     Similar(Vec<Similar>),

@@ -56,6 +56,22 @@ fn spec_of(label: &str) -> Option<usize> {
     })
 }
 
+/// Store text without its stray colons, and with a trademark sign where the
+/// store's superscript became letters ("AthlonTM", "CoreTM2").
+fn tidy(text: &str) -> String {
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c == ':');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("TM") {
+        let (before, after) = (&rest[..at], &rest[at + 2..]);
+        out.push_str(before);
+        let sign = before.ends_with(char::is_lowercase) && !after.starts_with(char::is_alphabetic);
+        out.push_str(if sign { "\u{2122}" } else { "TM" });
+        rest = after;
+    }
+    out + rest
+}
+
 /// The requirement lines of a store, one "Label: value" each.
 pub fn specs(lines: &[rich::Line]) -> Specs {
     let mut specs = Specs::default();
@@ -64,13 +80,14 @@ pub fn specs(lines: &[rich::Line]) -> Specs {
     });
     for line in text.map(str::trim).filter(|line| !line.is_empty()) {
         let (label, value) = line.split_once(':').unwrap_or((line, ""));
-        let value = value.trim();
+        let value = tidy(value);
         match spec_of(label) {
             Some(_) if value.is_empty() => {}
-            Some(row) if specs.values[row].is_none() => specs.values[row] = Some(value.into()),
+            Some(row) if specs.values[row].is_none() => specs.values[row] = Some(value),
             // the block's own title ("Minimum:")
             None if value.is_empty() && line.ends_with(':') => {}
-            _ => specs.notes.push(line.to_string()),
+            _ if value.is_empty() => specs.notes.push(tidy(line)),
+            _ => specs.notes.push(format!("{}: {value}", label.trim())),
         }
     }
     specs
@@ -90,12 +107,15 @@ pub struct Install {
     pub measuring: bool,
 }
 
+/// What the files were looked up for: the member's key and its program.
+pub type InstallOf = (String, Option<String>);
+
 /// Looks the game's files up on a worker, then adds up their size.
-pub fn fetch_install(key: String, tx: data::Tx) {
-    let find = crate::pages::storage::installed_files(&key);
+pub fn fetch_install(of: InstallOf, tx: data::Tx) {
+    let find = crate::pages::storage::installed_files(&of.0);
     std::thread::spawn(move || {
         let Some(game) = find() else {
-            let _ = tx.unbounded_send(data::Msg::Install(key, None));
+            let _ = tx.unbounded_send(data::Msg::Install(of, None));
             return;
         };
         let version = (game.shop == "steam")
@@ -112,12 +132,12 @@ pub fn fetch_install(key: String, tx: data::Tx) {
             size: None,
             measuring: game.measured.is_some(),
         };
-        let _ = tx.unbounded_send(data::Msg::Install(key.clone(), Some(install.clone())));
+        let _ = tx.unbounded_send(data::Msg::Install(of.clone(), Some(install.clone())));
         if let Some(folder) = game.measured {
             install.size = hydra_core::storage::measure(&folder, &AtomicBool::new(false))
                 .map(|size| size.bytes);
             install.measuring = false;
-            let _ = tx.unbounded_send(data::Msg::Install(key, Some(install)));
+            let _ = tx.unbounded_send(data::Msg::Install(of, Some(install)));
         }
     });
 }
@@ -137,9 +157,9 @@ impl Times {
         self.0.iter().all(Option::is_none)
     }
 
-    pub fn load(shop: &str, object_id: &str) -> Self {
+    pub fn load(record: &str) -> Self {
         crate::app::db()
-            .get_in::<Value>(keys::GAMES, &keys::game(shop, object_id))
+            .get_in::<Value>(keys::GAMES, record)
             .map(|game| Self::of(&game))
             .unwrap_or_default()
     }
@@ -154,11 +174,9 @@ impl Times {
     }
 
     /// Kept with the game's record; false when it isn't in the library.
-    pub fn save(self, shop: &str, object_id: &str) -> bool {
+    pub fn save(self, record: &str) -> bool {
         crate::app::db()
-            .update_in(keys::GAMES, &keys::game(shop, object_id), |game| {
-                self.write(game)
-            })
+            .update_in(keys::GAMES, record, |game| self.write(game))
             .unwrap_or_else(|error| {
                 log::error!("[GamePage] Couldn't save the completion times: {error}");
                 false
@@ -235,6 +253,13 @@ mod tests {
     fn leaves_other_text_alone() {
         assert!(read("Any PC from this century").is_empty());
         assert!(specs(&[]).is_empty());
+    }
+
+    #[test]
+    fn tidies_store_text() {
+        assert_eq!(tidy(": Intel CoreTM2 Duo"), "Intel Core\u{2122}2 Duo");
+        assert_eq!(tidy("AMD AthlonTM X2"), "AMD Athlon\u{2122} X2");
+        assert_eq!(tidy("ATM or HTMl"), "ATM or HTMl");
     }
 
     #[test]

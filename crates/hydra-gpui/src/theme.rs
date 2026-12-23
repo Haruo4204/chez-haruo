@@ -190,34 +190,9 @@ pub fn note_renderer(window: &gpui::Window, cx: &mut gpui::App) {
 /// settles, not on every scrolled frame).
 pub const SCROLL_HOVER_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// prefers-reduced-motion: Chromium reads "Show animations in Windows"
-/// (SPI_GETCLIENTAREAANIMATION). Software rendering reduces it too.
-#[cfg(windows)]
+/// Whether motion is reduced (see the gamification module's reading of it).
 pub fn reduced_motion() -> bool {
-    if software_rendering() {
-        return true;
-    }
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn SystemParametersInfoW(
-            action: u32,
-            param: u32,
-            value: *mut std::ffi::c_void,
-            ini: u32,
-        ) -> i32;
-    }
-    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
-    let mut enabled: i32 = 1;
-    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to the pointer.
-    let ok = unsafe {
-        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
-    };
-    ok != 0 && enabled == 0
-}
-
-#[cfg(not(windows))]
-pub fn reduced_motion() -> bool {
-    software_rendering()
+    crate::components::gamification::reduced_motion()
 }
 
 // ---- CSS timing functions ---------------------------------------------------

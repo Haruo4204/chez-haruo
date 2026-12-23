@@ -917,7 +917,7 @@ fn path_box(text: String) -> gpui::Div {
 }
 
 impl SettingsPage {
-    fn check(
+    pub(super) fn check(
         &self,
         key: &'static str,
         label: SharedString,

@@ -79,7 +79,7 @@ pub fn icon(name: &str) -> SharedString {
     SharedString::from(format!("icons/{name}.svg"))
 }
 
-/// Raw bytes of an embedded asset (`images/flags/br.svg`).
+/// Raw bytes of an embedded asset (`images/chat-empty.svg`).
 pub fn bytes(path: &str) -> Option<&'static [u8]> {
     EMBEDDED.iter().find(|(n, _)| *n == path).map(|(_, b)| *b)
 }
