@@ -1,4 +1,4 @@
-//! The game options' Customization tab: the asset tabs with their sliding
+//! The game options' Pictures tab: the asset tabs with their sliding
 //! underline, the preview frame (pick a file, or restore the default), and
 //! SteamGridDB artwork from the Hydra API, paged as the grid scrolls.
 //!
@@ -1896,6 +1896,37 @@ pub(crate) fn panel(shop: &str, object_id: &str, window: &mut Window, cx: &mut A
         .gap(px(16.))
         .child(tabs(snap.tab, snap.busy, now, window));
     out = out.child(preview_box(&snap));
+    let has_custom = with(|s| s.has_custom);
+    out = out.child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                button("asset-choose", ButtonTheme::Outline)
+                    .flex_none()
+                    .label(t("sidebar.choose_picture"))
+                    .disabled(snap.busy)
+                    .on_click(|_, _, _| select_file()),
+            )
+            .when(has_custom, |d| {
+                d.child(
+                    button("asset-restore", ButtonTheme::Outline)
+                        .flex_none()
+                        .label(t("sidebar.restore_picture"))
+                        .disabled(snap.busy)
+                        .on_click(|_, _, cx| restore_default(cx)),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(theme::HINT_SIZE))
+                    .text_color(hex(theme::BODY))
+                    .child(t("sidebar.drop_picture_hint")),
+            ),
+    );
     // .subscription-required-button (margin-top 8px)
     if subscription_notice {
         out = out.child(

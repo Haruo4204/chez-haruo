@@ -198,6 +198,11 @@ impl DiscoverPage {
         cx.notify();
     }
 
+    fn clear_search(&mut self, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| field.emplace("", cx));
+        self.set_query(String::new(), cx);
+    }
+
     fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.query == query {
             return;
@@ -792,12 +797,41 @@ impl Render for DiscoverPage {
                             .text_color(hex(theme::BODY))
                             .child(tr("discover.description")),
                     )
-                    .child(div().pt(px(14.)).w_full().max_w(px(640.)).child(text_field(
-                        "discover-search",
-                        &self.field,
-                        tr("discover.search"),
-                        FieldTheme::Primary,
-                    ))),
+                    .child(
+                        div()
+                            .pt(px(14.))
+                            .w_full()
+                            .max_w(px(640.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .on_key_down(cx.listener(
+                                |page: &mut DiscoverPage, ev: &gpui::KeyDownEvent, _, cx| {
+                                    if ev.keystroke.key == "escape" && !page.query.is_empty() {
+                                        page.clear_search(cx);
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            ))
+                            .child(text_field(
+                                "discover-search",
+                                &self.field,
+                                tr("discover.search"),
+                                FieldTheme::Primary,
+                            ))
+                            .when(!self.query.is_empty(), |d| {
+                                d.child(
+                                    button("discover-clear", ButtonTheme::Outline)
+                                        .flex_none()
+                                        .label(tr("discover.clear"))
+                                        .on_click(cx.listener(
+                                            |page: &mut DiscoverPage, _, _, cx| {
+                                                page.clear_search(cx)
+                                            },
+                                        )),
+                                )
+                            }),
+                    ),
             )
             .children(results)
             .child(
