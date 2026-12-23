@@ -79,26 +79,6 @@ impl Profile {
         }
     }
 
-    /// Big Picture's comment body.
-    pub(crate) fn big_picture() -> Profile {
-        use crate::big_picture::theme as bp;
-        Profile {
-            size: 16.0,
-            p_line: 24.0,
-            family: Some(bp::FONT),
-            color: theme::hsla(bp::text()),
-            ul_markers: false,
-            quote_margins: (0.0, 4.0),
-            quote_indent: 14.0,
-            quote_line: Some(theme::hsla(bp::secondary_border())),
-            quote_color: theme::hsla(bp::text_secondary()),
-            mono_size: 13.0,
-            pre_line: 19.5,
-            pre_margins: (0.0, 4.0),
-            pre_wrap: true,
-        }
-    }
-
     fn line(&self) -> f32 {
         self.size * 1.5
     }

@@ -113,16 +113,3 @@ pub fn parse_trackers(text: &str) -> Vec<String> {
     }
     list
 }
-
-pub fn resolve_language(language: Option<&str>) -> String {
-    let languages: Vec<&str> = hydra_i18n::languages().collect();
-    let language = language.unwrap_or("en");
-    if let Some(exact) = languages.iter().find(|l| **l == language) {
-        return exact.to_string();
-    }
-    let base = language.split('-').next().unwrap_or("en");
-    languages
-        .iter()
-        .find(|l| l.starts_with(base))
-        .map_or_else(|| "en".to_string(), |l| l.to_string())
-}

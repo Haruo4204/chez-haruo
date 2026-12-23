@@ -13,35 +13,8 @@ fn tables() -> &'static Value {
     TABLES.get_or_init(|| serde_json::from_str(DATA).unwrap_or_default())
 }
 
-/// The language's date-fns locale: the first prefix match in this order,
-/// enUS otherwise.
-fn locale_name(language: &str) -> &'static str {
-    const ORDER: &[(&str, &str)] = &[
-        ("pt", "ptBR"),
-        ("es", "es"),
-        ("fr", "fr"),
-        ("hu", "hu"),
-        ("pl", "pl"),
-        ("tr", "tr"),
-        ("ru", "ru"),
-        ("it", "it"),
-        ("be", "be"),
-        ("zh", "zhCN"),
-        ("da", "da"),
-        ("el", "el"),
-        ("vi", "vi"),
-        ("ja", "ja"),
-        ("sl", "sl"),
-    ];
-    ORDER
-        .iter()
-        .find(|(prefix, _)| language.starts_with(prefix))
-        .map(|(_, name)| *name)
-        .unwrap_or("enUS")
-}
-
 fn render(language: &str, token: &str, count: i64, suffix: Option<i32>) -> String {
-    let locale = &tables()["locales"][locale_name(language)];
+    let locale = &tables()["locales"]["enUS"];
     let table = match suffix {
         Some(c) if c > 0 => &locale["future"],
         Some(_) => &locale["past"],

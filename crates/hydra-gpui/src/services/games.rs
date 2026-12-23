@@ -358,14 +358,12 @@ pub fn play_member(
                 if steam_shop {
                     super::steam_install_watch::refresh_executable(&steam_app_id);
                 }
-                // every app window shows it: Big Picture's toast too
                 toast::error_with(
                     tr("game_details.executable_not_found_title"),
                     tr("game_details.executable_not_found_description"),
                     toast::DEFAULT_MS,
                     cx,
                 );
-                crate::big_picture::executable_not_found(cx);
             }
             Some(Ok(hydra_launch::Launch::Started(_))) => refresh_running(),
             Some(Err(error)) => {

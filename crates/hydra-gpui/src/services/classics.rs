@@ -90,10 +90,6 @@ pub fn play(object_id: &str, cx: &mut App) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Desktop,
-    /// Big Picture's game page (its Play and disc selection)
-    BigPictureGame,
-    /// Big Picture's other launches (library, sidebar, home, downloads)
-    BigPictureLibrary,
 }
 
 /// The launch on a worker, then the main window's answer to its errors.
@@ -145,7 +141,6 @@ pub fn launch_from(origin: Origin, object_id: &str, disc: Option<String>, force:
                         toast::DEFAULT_MS,
                         cx,
                     );
-                    crate::big_picture::executable_not_found(cx);
                 }
                 // the cloud save gate: the game page (Big Picture's while it is
                 // open)
@@ -157,25 +152,13 @@ pub fn launch_from(origin: Origin, object_id: &str, disc: Option<String>, force:
                         "/game/launchbox/{object_id}?title={}&{param}",
                         crate::nav::encode(&title)
                     );
-                    if !crate::big_picture::navigate(&path, cx) {
-                        shell::navigate(path, cx);
-                    }
+                    shell::navigate(path, cx);
                 }
                 Ok(_) => {
                     super::games::refresh_running();
-                    // Big Picture's library refreshes
-                    if origin != Origin::Desktop {
-                        crate::big_picture::library_changed(cx);
-                    }
                 }
                 Err(error) => match origin {
                     Origin::Desktop => handle_error(&object_id, disc, error, cx),
-                    Origin::BigPictureGame => crate::big_picture::classics_launch::game_page_error(
-                        &object_id, disc, error, cx,
-                    ),
-                    Origin::BigPictureLibrary => {
-                        crate::big_picture::classics_launch::library_error(&error, cx)
-                    }
                 },
             }
         },

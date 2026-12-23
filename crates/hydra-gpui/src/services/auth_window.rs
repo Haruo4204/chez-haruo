@@ -362,16 +362,6 @@ fn show_open_failed(code: Option<u32>, cx: &mut App) {
             &[("code", format!("0x{code:08X}").into())],
         )
     });
-    if crate::big_picture::root().is_some() {
-        crate::big_picture::components::toast::show_error(
-            title.to_string(),
-            hydra_bp_data::toast::ToastOptions {
-                message: message.as_ref().map(ToString::to_string),
-                ..Default::default()
-            },
-            cx,
-        );
-    }
     match message {
         Some(message) => toast::error_with(title, message, ERROR_TOAST_MS, cx),
         None => toast::error(title, cx),
@@ -396,7 +386,7 @@ fn take_open_if(window: AnyWindowHandle) -> Option<Open> {
 
 #[cfg(not(target_os = "linux"))]
 fn focus_main(cx: &mut App) {
-    let main = crate::big_picture::window().or_else(|| crate::shell::main_window(cx));
+    let main = crate::shell::main_window(cx);
     if let Some(main) = main {
         cx.defer(move |cx| {
             let _ = main.update(cx, |_, window, _| window.activate());

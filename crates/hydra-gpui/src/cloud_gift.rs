@@ -551,80 +551,13 @@ fn hide_now(cx: &mut App) {
 }
 
 /// The buyer's name: dismiss the gift and open their profile
-/// (`/big-picture/profile/..` in Big Picture's copy of the modal).
 fn open_buyer(cx: &mut App) {
     let buyer = with(|s| s.gift.as_ref().map(|g| g.buyer_id.clone()));
     dismiss_current(cx);
     if let Some(id) = buyer.filter(|id| !id.is_empty()) {
         let path = format!("/profile/{id}");
-        if !crate::big_picture::navigate(&path, cx) {
-            crate::shell::navigate(path, cx);
-        }
+        crate::shell::navigate(path, cx);
     }
-}
-
-/// Big Picture's copy of the modal: the same overlay drawn in its window while a gift is shown (whether one is), with the pad's
-/// actions.
-pub(crate) fn bp_shown(cx: &App) -> bool {
-    entity(cx).is_some_and(|e| e.read(cx).shown.is_some())
-}
-
-/// The modal's Accept.
-pub(crate) fn bp_accept(cx: &mut App) {
-    accept(cx);
-}
-
-/// Decide later.
-pub(crate) fn bp_decide_later(cx: &mut App) {
-    dismiss_current(cx);
-}
-
-/// The buyer's profile link.
-pub(crate) fn bp_open_buyer(cx: &mut App) {
-    open_buyer(cx);
-}
-
-/// The reveal is complete: the modal's items are focusable.
-pub(crate) fn bp_revealed(cx: &App) -> bool {
-    entity(cx).is_some_and(|e| {
-        let o = e.read(cx);
-        o.shown.is_some() && o.revealed
-    })
-}
-
-/// The modal has a message card (its focus item).
-pub(crate) fn bp_has_message(cx: &App) -> bool {
-    entity(cx).is_some_and(|e| {
-        e.read(cx)
-            .shown
-            .as_ref()
-            .is_some_and(|s| !s.message.is_empty())
-    })
-}
-
-/// Scroll the focused message card 96px; false at its end (the focus moves
-/// on instead).
-pub(crate) fn bp_scroll_message(down: bool, cx: &mut App) -> bool {
-    const STEP: f32 = 96.0;
-    let Some(entity) = entity(cx) else {
-        return false;
-    };
-    entity.update(cx, |o, cx| {
-        let scroll = &o.message_scroll;
-        let max = f32::from(scroll.max_offset().y);
-        let top = -f32::from(scroll.offset().y);
-        let next = if down {
-            (top + STEP).min(max)
-        } else {
-            (top - STEP).max(0.0)
-        };
-        if max <= 0.0 || (next - top).abs() < 0.5 {
-            return false;
-        }
-        scroll.set_offset(gpui::point(px(0.), px(-next)));
-        cx.notify();
-        true
-    })
 }
 
 // ---- the timeline -----------------------------------------------------------
@@ -838,182 +771,6 @@ fn gift_avatar(image: Option<Arc<RenderImage>>) -> AnyElement {
 
 // ---- Big Picture's copy ----------------------------------------------------
 
-pub(crate) const BP_ACCEPT: &str = "big-picture-cloud-gift-modal-accept";
-pub(crate) const BP_BUYER: &str = "big-picture-cloud-gift-modal-buyer-profile";
-pub(crate) const BP_LATER: &str = "big-picture-cloud-gift-modal-decide-later";
-pub(crate) const BP_MESSAGE: &str = "big-picture-cloud-gift-modal-message";
-
-/// `__sender.button` (a link Button): 4px padding, the 40px avatar (radius
-/// 6px; the fallback a filled user icon on white .08), 8px gap, the name
-/// 14px bold; hover / focus-visible white on a teal tint with a 1px outline
-/// 2px out.
-fn bp_sender(
-    shown: &Shown,
-    max_w: f32,
-    active: bool,
-    cx: &mut Context<CloudGiftOverlay>,
-) -> AnyElement {
-    let avatar = div()
-        .size(px(40.))
-        .flex_none()
-        .rounded(px(6.))
-        .overflow_hidden()
-        .map(|d| match shown.avatar.clone() {
-            Some(image) => d.child(crate::components::cover::cover_rounded(image, 6.0)),
-            None => d
-                .bg(white(0.08))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path(icon("bp-user-fill-30"))
-                        .size(px(24.))
-                        .text_color(hex(theme::SUBTLE)),
-                ),
-        });
-    div()
-        .relative()
-        .max_w(px(max_w))
-        .child(
-            div()
-                .id("cloud-gift-sender")
-                .p(px(4.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(px(8.))
-                .when(active, |d| d.bg(gpui::rgba(0x1debe114)))
-                .cursor_pointer()
-                .on_hover(cx.listener(|o, hovered: &bool, _, cx| {
-                    o.buyer_hover = *hovered;
-                    cx.notify();
-                }))
-                .on_click(|_, _, cx| open_buyer(cx))
-                .child(avatar)
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::BOLD)
-                        .letter_spacing(px(0.14))
-                        .text_color(hex(if active { 0xffffff } else { theme::BODY }))
-                        .child(shown.buyer_name.clone()),
-                ),
-        )
-        .when(active, |d| {
-            d.child(crate::big_picture::components::outline(
-                1.,
-                2.,
-                8.,
-                gpui::rgba(0x1debe18c),
-            ))
-        })
-        .into_any_element()
-}
-
-/// `__accept.button`: 40px, 10px 16px padding, white 13px semibold on
-/// linear-gradient(91deg, #0cf1ca, #1dcceb) under a 20% black layer, a 1px
-/// white .1 border, radius 8px; focus-visible brightness(1.12), a 1px
-/// #1debe1 outline 3px out and a 16px glow; disabled at half opacity.
-/// While accepting (`loading`): Big Picture's `Button` spinner on the left
-/// (20px, a turn a second), its 1px rule at 20% 16px to its right, 32px
-/// before the label.
-fn bp_accept_button(disabled: bool, loading: bool, focused: bool) -> AnyElement {
-    // the colours times .8 (the black layer), times 1.12 more when focused
-    let (from, to) = if focused {
-        (0x0bd8b5, 0x1ab7d3)
-    } else {
-        (0x0ac1a2, 0x17a3bc)
-    };
-    let button = div()
-        .id("cloud-gift-accept")
-        .h(px(40.))
-        .px(px(16.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(white(0.1))
-        .bg(linear_gradient(
-            91.,
-            linear_color_stop(hex(from), 0.),
-            linear_color_stop(hex(to), 1.),
-        ))
-        .when(focused, |d| {
-            d.shadow(vec![
-                BoxShadow::new(px(0.), px(0.), gpui::rgba(0x1debe14d)).blur_radius(px(16.)),
-            ])
-        })
-        .text_size(px(13.))
-        .line_height(px(16.59))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(gpui::white())
-        .when(!disabled, |d| {
-            d.cursor_pointer().on_click(|_, _, cx| accept(cx))
-        })
-        .when(loading, |d| {
-            // .button__loading-icon { animation: spin 1s linear infinite }
-            let turn = ((crate::big_picture::motion::clock_ms() % 1000.) / 1000.) as f32;
-            d.gap(px(32.)).child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .w(px(20.))
-                    .h(px(18.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(20.))
-                            .transform(gpui::ElementTransform::rotate_degrees(turn * 360.))
-                            .child(crate::big_picture::components::icon(
-                                "spinner",
-                                20.,
-                                crate::big_picture::theme::white(1.),
-                            )),
-                    )
-                    // .button__icon-container--left::after
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right(px(-16.))
-                            .h_full()
-                            .w(px(1.))
-                            .bg(white(0.2)),
-                    )
-                    .child(
-                        gpui::canvas(
-                            |_, window, _| window.request_animation_frame(),
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_0(),
-                    ),
-            )
-        })
-        .child(tr("notifications_page.cloud_gift_launcher_accept"));
-    div()
-        .relative()
-        .when(disabled, |d| d.opacity(0.5))
-        .child(button)
-        .when(focused, |d| {
-            d.child(crate::big_picture::components::outline(
-                1.,
-                3.,
-                8.,
-                gpui::rgba(0x1debe1ff),
-            ))
-        })
-        .into_any_element()
-}
 
 impl Render for CloudGiftOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1049,16 +806,8 @@ impl Render for CloudGiftOverlay {
         }
         if self.revealed != revealed {
             self.revealed = revealed;
-            // Big Picture's items become focusable
-            if let Some(root) = crate::big_picture::root() {
-                cx.defer(move |cx| root.update(cx, |_, cx| cx.notify()));
-            }
         }
-        // Big Picture's copy: its own styles, the pad's focus (its navigation
-        // layer) instead of the keyboard's
-        let bp = crate::big_picture::window().is_some_and(|h| h == window.window_handle());
-        let bp_focus = |id: &str| bp && crate::big_picture::nav::is_focus_visible(id);
-        if !bp && !self.focus.contains_focused(window, cx) {
+        if !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
         let f = frame_at(t, running);
@@ -1090,7 +839,7 @@ impl Render for CloudGiftOverlay {
         };
         let panel_h = 435.0 + extra;
         // __title: 20px (Big Picture: 21px), line-height 1.3
-        let (title_size, title_lh) = if bp { (21.0, 27.3) } else { (20.0, 26.0) };
+        let (title_size, title_lh) = (20.0, 26.0);
         let title_lines = line_count(&shown.title, title_size, true, panel_w - 82.0, window).max(1);
         let title_h = title_lh * title_lines as f32;
 
@@ -1136,18 +885,12 @@ impl Render for CloudGiftOverlay {
                     .text_color(hex(theme::SUBTLE))
                     .child(c)
             };
-            let focused = bp_focus(BP_MESSAGE);
             let card = div()
                 .id("cloud-gift-message")
                 .relative()
                 .h(px(card_h))
                 .rounded(px(8.))
-                // Big Picture's [data-focus-visible]: a teal tint
-                .bg(if focused {
-                    gpui::rgba(0x1debe10f)
-                } else {
-                    white(0.04)
-                })
+                .bg(white(0.04))
                 .overflow_y_scroll()
                 .track_scroll(&self.message_scroll)
                 .child(
@@ -1186,19 +929,10 @@ impl Render for CloudGiftOverlay {
                         .child(quote("\u{201C}")),
                 );
             // outline: 1px rgba(29, 235, 225, .55), offset 2px
-            div().relative().child(card).when(focused, |d| {
-                d.child(crate::big_picture::components::outline(
-                    1.,
-                    2.,
-                    8.,
-                    gpui::rgba(0x1debe18c),
-                ))
-            })
+            div().relative().child(card)
         });
         let buyer_hover = self.buyer_hover;
-        let sender = if bp {
-            bp_sender(shown, inner_w, bp_focus(BP_BUYER) || buyer_hover, cx)
-        } else {
+        let sender = {
             div()
                 .id("cloud-gift-sender")
                 .h(px(40.))
@@ -1244,20 +978,12 @@ impl Render for CloudGiftOverlay {
                     .text_size(px(title_size))
                     .line_height(px(title_lh))
                     .font_weight(FontWeight::BOLD)
-                    // Big Picture: #c0c1c7, letter-spacing .21px
-                    .text_color(hex(if bp { theme::BODY } else { theme::MUTED }))
-                    .when(bp, |d| d.letter_spacing(px(0.21)))
+                    .text_color(hex(theme::MUTED))
                     .child(shown.title.clone()),
             )
             .children(message)
             .child(div().flex().justify_center().child(sender));
-        let accept_button = if bp {
-            div().flex().justify_center().child(bp_accept_button(
-                !revealed || accepting,
-                accepting,
-                revealed && bp_focus(BP_ACCEPT),
-            ))
-        } else {
+        let accept_button = {
             div().flex().justify_center().child(
                 button("cloud-gift-accept", ButtonTheme::Cloud)
                     .label(tr("notifications_page.cloud_gift_launcher_accept"))
@@ -1330,8 +1056,8 @@ impl Render for CloudGiftOverlay {
         // __decide-later: top 50% + 331px + extra, after the
         // reveal (Big Picture's has 4px of padding; focus-visible is its
         // hover look)
-        let (lx, ly) = at(-panel_w / 2.0, 331.0 + extra + if bp { 4.0 } else { 0.0 });
-        let later_hover = self.later_hover || bp_focus(BP_LATER);
+        let (lx, ly) = at(-panel_w / 2.0, 331.0 + extra);
+        let later_hover = self.later_hover;
         stage = stage.child(
             div()
                 .absolute()
@@ -1372,10 +1098,10 @@ impl Render for CloudGiftOverlay {
             .opacity(alpha)
             .bg(black(0.9))
             .map(crate::overlay::block_presses)
-            .when(!bp, |d| d.track_focus(&self.focus))
+            .track_focus(&self.focus)
             // not a listener: accept can update this overlay (the mock
             // answers at once), which a listener holds
-            .when(!bp, |d| {
+            .map(|d| {
                 d.on_key_down(move |ev: &KeyDownEvent, _, cx| {
                     // the Accept button has focus once the reveal ends
                     let key = ev.keystroke.key.as_str();

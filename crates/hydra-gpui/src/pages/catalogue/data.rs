@@ -396,52 +396,26 @@ pub fn search_body(f: &Filters, page: usize, classics: bool) -> Value {
         PAGE_SIZE,
         (page.max(1) - 1) * PAGE_SIZE,
         classics,
-        SearchPayload::MainWindow,
     )
 }
 
-/// Whose `POST /catalogue/search` payload: the keys go out in its order.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SearchPayload {
-    MainWindow,
-    /// `tags` only in modern mode, the classics' `shops` / `platforms` in its
-    /// place, then `take`, `skip`; no release year or
-    /// recompilation filter.
-    BigPicture,
-}
-
-/// [`search_body`] with its `take` / `skip` and the payload's shape given.
+/// [`search_body`] with its `take` / `skip` given.
 pub fn search_body_at(
     f: &Filters,
     take: usize,
     skip: usize,
     classics: bool,
-    payload: SearchPayload,
 ) -> Value {
-    let big_picture = payload == SearchPayload::BigPicture;
     let mut body = Map::new();
     body.insert("title".into(), json!(f.title));
     body.insert("sortBy".into(), json!(f.sort_by));
     body.insert("sortOrder".into(), json!(f.sort_order));
-    if !big_picture {
-        body.insert("tags".into(), json!(f.tags));
-    }
+    body.insert("tags".into(), json!(f.tags));
     body.insert("publishers".into(), json!(f.publishers));
     body.insert("genres".into(), json!(f.genres));
     body.insert("developers".into(), json!(f.developers));
     body.insert("protondbSupportBadges".into(), json!(f.protondb));
     body.insert("deckCompatibility".into(), json!(f.deck));
-    if big_picture {
-        if classics {
-            body.insert("shops".into(), json!(["launchbox"]));
-            body.insert("platforms".into(), json!(f.platforms));
-        } else {
-            body.insert("tags".into(), json!(f.tags));
-        }
-        body.insert("take".into(), json!(take));
-        body.insert("skip".into(), json!(skip));
-        return Value::Object(body);
-    }
     if let Some((gte, lte)) = f.release_year {
         let mut range = Map::new();
         if let Some(gte) = gte {

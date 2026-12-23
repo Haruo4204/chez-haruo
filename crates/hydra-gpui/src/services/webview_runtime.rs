@@ -371,18 +371,6 @@ fn run_checked(path: &Path) -> Result<(), Failure> {
 fn show_installing(cx: &mut App) {
     let title = tr("app.webview2_installing");
     let message = tr("app.webview2_installing_message");
-    if crate::big_picture::root().is_some() {
-        crate::big_picture::components::toast::show_warning(
-            title.to_string(),
-            hydra_bp_data::toast::ToastOptions {
-                message: Some(message.to_string()),
-                duration: Some(INSTALLING_TOAST_MS),
-                ..Default::default()
-            },
-            cx,
-        );
-        return;
-    }
     toast::show(
         toast::Kind::Warning,
         title,
@@ -395,9 +383,6 @@ fn show_installing(cx: &mut App) {
 /// The "installing" toast goes once the install ends.
 fn close_installing(cx: &mut App) {
     let title = tr("app.webview2_installing");
-    if crate::big_picture::root().is_some() {
-        crate::big_picture::components::toast::close_titled(title.to_string(), cx);
-    }
     toast::close_titled(&title, cx);
 }
 
@@ -405,23 +390,6 @@ fn close_installing(cx: &mut App) {
 fn show_failed(cx: &mut App) {
     let title = tr("app.webview2_install_failed");
     let message = tr("app.webview2_install_failed_message");
-    if crate::big_picture::root().is_some() {
-        crate::big_picture::components::toast::show_error(
-            title.to_string(),
-            hydra_bp_data::toast::ToastOptions {
-                message: Some(message.to_string()),
-                action: Some(hydra_bp_data::toast::ToastAction {
-                    label: tr("app.webview2_download").to_string(),
-                    on_click: crate::big_picture::nav::Handler::new(|_, _| {
-                        crate::services::checkout::open_external(BOOTSTRAPPER_URL)
-                    }),
-                }),
-                ..Default::default()
-            },
-            cx,
-        );
-        return;
-    }
     modal::confirm(
         modal::Confirm::new(
             title,

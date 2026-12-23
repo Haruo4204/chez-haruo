@@ -15,7 +15,6 @@ use icu_decimal::DecimalFormatter;
 use icu_locale_core::Locale;
 use icu_plurals::{PluralCategory, PluralRules};
 
-pub mod big_picture;
 pub mod date;
 pub mod intl;
 pub mod names;
@@ -26,12 +25,8 @@ macro_rules! locales {
     };
 }
 
-/// Every language Hydra ships.
-static SOURCES: &[(&str, &str)] = locales!(
-    "pt-BR", "pt-PT", "en", "de", "el", "es", "nl", "fr", "hu", "it", "pl", "ru", "tr", "be", "uk",
-    "zh", "id", "ko", "da", "ar", "fa", "fi", "ro", "ca", "bg", "kk", "cs", "nb", "et", "uz", "sv",
-    "lv", "vi", "ja", "sl",
-);
+/// The app is in English only.
+static SOURCES: &[(&str, &str)] = locales!("en");
 
 /// Language codes Hydra has translations for.
 pub fn languages() -> impl Iterator<Item = &'static str> {
@@ -74,9 +69,6 @@ fn table(code: &str) -> Option<&'static Table> {
     let index = SOURCES.iter().position(|(c, _)| *c == code)?;
     Some(tables[index].get_or_init(|| {
         let mut table = parse(SOURCES[index].1);
-        // The `big_picture` namespace, for the languages Big Picture has a
-        // locale file for
-        big_picture::add_format_resources(code, &mut table.strings);
         for text in table.strings.values_mut() {
             *text = brand(text);
         }
@@ -133,13 +125,6 @@ fn format_code(code: &str) -> String {
     out
 }
 
-/// The language's text direction (`i18n.dir()`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
-    Ltr,
-    Rtl,
-}
-
 /// A value for `{{name}}`.
 #[derive(Clone, Debug)]
 pub enum Arg {
@@ -188,9 +173,11 @@ pub struct I18n {
 }
 
 impl I18n {
-    /// `i18n.changeLanguage(code)`. Unknown languages fall back to English like i18next.
+    /// The strings of `code`, or English: a library saved in a language the
+    /// app no longer has still opens.
     pub fn new(code: &str) -> Self {
-        let language = format_code(code);
+        let code = format_code(code);
+        let language = languages().find(|known| *known == code).unwrap_or("en").to_string();
         let mut chain = Vec::new();
         let base = language.split('-').next().unwrap_or("en").to_string();
         for candidate in [language.as_str(), base.as_str(), "en"] {
@@ -225,13 +212,6 @@ impl I18n {
     /// The language whose strings are actually used (after fallback).
     pub fn resolved_language(&self) -> &str {
         self.chain.first().map(|(c, _)| *c).unwrap_or("en")
-    }
-
-    pub fn dir(&self) -> Direction {
-        match self.language.split('-').next() {
-            Some("ar" | "fa" | "he" | "ur" | "ps" | "yi" | "dv" | "ug" | "ckb") => Direction::Rtl,
-            _ => Direction::Ltr,
-        }
     }
 
     /// `t("namespace:key")` or `t("namespace.key")`.
@@ -275,13 +255,6 @@ impl I18n {
     /// `hydra-trans:<index>`.
     pub fn rich_markdown(&self, key: &str, count: Option<f64>, args: &[(&str, Arg)]) -> String {
         spans_to_markdown(&self.rich(key, count, args))
-    }
-
-    /// Big Picture's exact-text translation
-    /// ([`big_picture::translate_exact`]): a literal the page renders, in
-    /// any language, becomes this language's text.
-    pub fn exact(&self, text: &str) -> String {
-        big_picture::translate_exact(self.resolved_language(), text)
     }
 
     /// `Intl.NumberFormat(language).format(value)`.

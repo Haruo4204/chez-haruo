@@ -1441,6 +1441,7 @@
     "extraction_pkg_keys_unavailable_description": "Connect to the internet to extract a PKG for the first time."
   },
   "settings": {
+    "startup": "Startup",
     "developer": "Developer",
     "environment_use_staging": "Use staging",
     "environment_production": "Production",

@@ -114,22 +114,6 @@ fn category_icon(id: &str) -> &'static str {
     }
 }
 
-fn language_options() -> &'static [SelectOption] {
-    static OPTIONS: OnceLock<Vec<SelectOption>> = OnceLock::new();
-    OPTIONS.get_or_init(|| {
-        let mut options: Vec<SelectOption> = hydra_i18n::languages()
-            .map(|code| {
-                SelectOption::new(
-                    code,
-                    hydra_i18n::language_name(code).unwrap_or_else(|| code.to_string()),
-                )
-            })
-            .collect();
-        options.sort_by(|a, b| a.label.as_ref().cmp(b.label.as_ref()));
-        options
-    })
-}
-
 pub struct SettingsPage {
     category: &'static str,
     scroll: ScrollArea,
@@ -137,7 +121,6 @@ pub struct SettingsPage {
     /// once laid out
     reveal_souvenirs: bool,
     souvenirs_toggle: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
-    language: Select,
     network: Select,
     /// Windows: where the windows draw (`renderingMode`).
     rendering: Select,
@@ -238,7 +221,6 @@ impl SettingsPage {
             scroll: ScrollArea::new().with_track_radius(SETTINGS_INNER_RADIUS),
             reveal_souvenirs: false,
             souvenirs_toggle: Default::default(),
-            language: Select::default(),
             network: Select::default(),
             rendering: Select::default(),
             position: Select::default(),
@@ -1073,25 +1055,6 @@ impl SettingsPage {
 
     fn general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs::get();
-        let language = logic::resolve_language(p.get("language").and_then(Value::as_str));
-        // the languages, ordered by native name
-        let options = language_options();
-        let language_select = self.language.render_with(
-            "settings-language",
-            options,
-            &language,
-            false,
-            crate::components::select::SelectLook {
-                fit_content: true,
-                ..Default::default()
-            },
-            window,
-            cx,
-            |page: &mut SettingsPage| &mut page.language,
-            |page: &mut SettingsPage, value, _, cx| {
-                page.set_pref("language", json!(value.to_string()), cx)
-            },
-        );
         let run_at_startup_shown = std::env::var_os("PORTABLE_EXECUTABLE_FILE").is_none();
         let run_at_startup = prefs::flag(&p, "runAtStartup");
         div()
@@ -1100,11 +1063,7 @@ impl SettingsPage {
             .gap(px(16.))
             .child(group(tr("settings.appearance")).child(self.appearance(cx)))
             .child(
-                group(tr("settings.language_and_startup"))
-                    .child(labeled(
-                        tr("settings.language"),
-                        div().flex().child(language_select),
-                    ))
+                group(tr("settings.startup"))
                     .child(self.check(
                         "preferQuitInsteadOfHiding",
                         tr("settings.quit_app_instead_hiding"),

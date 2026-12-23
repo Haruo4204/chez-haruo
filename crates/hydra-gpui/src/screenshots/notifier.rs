@@ -129,39 +129,6 @@ pub fn refresh(service: &Service) {
     }
 }
 
-/// Big Picture's failure toast for one problem:
-/// `screenshots_review_upload_failed` / `_blocked` over the screenshot's
-/// status detail (the same upload error or moderation text as the main
-/// window's), with the settings visual.
-fn big_picture_failure_toast(screenshot: &LocalScreenshot, cx: &mut gpui::App) {
-    let failed = screenshot.state == state::FAILED;
-    let title = super::tr(if failed {
-        "big_picture.screenshots_review_upload_failed"
-    } else {
-        "big_picture.screenshots_review_upload_blocked"
-    });
-    let message = if failed {
-        super::tr(&format!(
-            "screenshots_capture.{}",
-            upload_error_key(screenshot.last_error.as_deref())
-        ))
-    } else {
-        super::tr(&format!(
-            "screenshots_moderation.{}",
-            moderation_reason_key(screenshot.moderation_reason.as_deref())
-        ))
-    };
-    crate::big_picture::components::toast::show_error(
-        title,
-        hydra_bp_data::toast::ToastOptions {
-            message: Some(message),
-            fallback_visual: Some(hydra_bp_data::toast::FallbackVisual::Settings),
-            ..Default::default()
-        },
-        cx,
-    );
-}
-
 // ---- the failure toast (UI thread) --------------------------------------------
 
 thread_local! {
@@ -204,13 +171,6 @@ pub fn on_screenshots_changed(screenshots: &[LocalScreenshot], cx: &mut gpui::Ap
         return;
     }
     let problems = track(screenshots);
-    // Big Picture's failure toast (its window on screen): the review texts,
-    // the settings visual
-    if crate::big_picture::root().is_some() {
-        for screenshot in &problems {
-            big_picture_failure_toast(screenshot, cx);
-        }
-    }
     if !super::main_window_visible(cx) {
         return;
     }

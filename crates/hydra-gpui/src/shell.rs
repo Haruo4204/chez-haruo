@@ -607,8 +607,6 @@ impl Shell {
         self.groups = Rc::new(groups.clone());
         self.all_groups = Rc::new(all_groups);
         crate::app::set_library(self.groups.clone());
-        // Big Picture's library reloads with it
-        crate::big_picture::library_changed(cx);
         self.sidebar.update(cx, |s, cx| s.set_library(&groups, cx));
         // the Epic library artwork queue (signed in)
         crate::services::epic_artwork_queue::schedule(&groups);

@@ -50,7 +50,11 @@ pub fn enabled(name: &str) -> bool {
 }
 
 pub fn downloader_enabled(downloader: Downloader) -> bool {
-    hydra_bp_data::helpers::downloaders::feature_flag(downloader).is_none_or(enabled)
+    match downloader {
+        Downloader::Premiumize => enabled("PREMIUMIZE"),
+        Downloader::AllDebrid => enabled("ALLDEBRID"),
+        _ => true,
+    }
 }
 
 pub fn account_changed(cx: &mut App) {

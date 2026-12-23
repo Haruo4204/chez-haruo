@@ -130,19 +130,6 @@ pub(super) fn announce_missing(count: usize) {
             count as f64,
             &[("count", Arg::Number(count as f64))],
         );
-        // Big Picture's toast (its window on screen): the same texts, with
-        // the settings visual
-        if crate::big_picture::root().is_some() {
-            crate::big_picture::components::toast::show_error(
-                title.clone(),
-                hydra_bp_data::toast::ToastOptions {
-                    message: Some(body.clone()),
-                    fallback_visual: Some(hydra_bp_data::toast::FallbackVisual::Settings),
-                    ..Default::default()
-                },
-                cx,
-            );
-        }
         if !super::main_window_visible(cx) {
             return;
         }

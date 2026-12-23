@@ -725,11 +725,10 @@ fn idle_restart(cx: &mut App) {
 
 /// Nothing a restart would cut short, and nobody would see it: the window
 /// has waited in the tray long enough, no game runs (its playtime), no
-/// download or extraction runs, and no other Hydra window (Big Picture,
-/// friends, chat) is open.
+/// download or extraction runs, and no other Hydra window (friends,
+/// chat) is open.
 fn quiet_in_tray(cx: &App) -> bool {
     super::main_window::in_tray_for().is_some_and(|d| d >= idle_in_tray())
-        && !crate::big_picture::is_open()
         && !crate::friends_window::is_open()
         && !crate::chat_window::is_open()
         && super::games::running_keys().is_empty()

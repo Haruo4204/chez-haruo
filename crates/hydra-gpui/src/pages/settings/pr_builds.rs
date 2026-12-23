@@ -307,7 +307,7 @@ impl SettingsPage {
     fn pr_build_row(&self, build: &PrBuild, cx: &mut Context<Self>) -> AnyElement {
         let language = app::i18n().language().to_string();
         let when = hydra_core::library::parse_iso_millis(&build.created_at)
-            .map(|ms| hydra_bp_data::format::format_distance(&language, ms, app::now_ms(), true))
+            .map(|ms| hydra_i18n::date::format_distance(&language, ms, app::now_ms(), true))
             .unwrap_or_default();
         let source = build.source;
         let key = match source {

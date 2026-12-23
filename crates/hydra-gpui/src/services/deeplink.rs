@@ -35,10 +35,6 @@ pub fn on_second_instance(args: Vec<String>, cx: &mut App) {
     let link = find(&args);
     if !is_background(link.as_deref(), &RUNNING_BACKGROUND_HOSTS) {
         show_main_window(cx);
-        // `--big-picture` opens Big Picture too
-        if args.iter().any(|arg| arg == "--big-picture") {
-            crate::big_picture::open(cx);
-        }
     }
     if let Some(link) = link {
         handle(&link, cx);
@@ -75,11 +71,6 @@ pub fn take_pending() -> Vec<String> {
 /// Restores, shows and focuses the main window (the tray brings it back
 /// too).
 pub fn show_main_window(cx: &mut App) {
-    // Big Picture takes the focus while it is open
-    if let Some(window) = crate::big_picture::window() {
-        let _ = window.update(cx, |_, window, _| window.activate());
-        return;
-    }
     let Some(window) = crate::shell::main_window(cx) else {
         return;
     };

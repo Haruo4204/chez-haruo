@@ -39,10 +39,6 @@ pub enum Recipe {
     /// A square icon whole (object-fit: contain): its own aspect kept,
     /// centered on a transparent square.
     SquareContain { px: u32 },
-    /// [`Recipe::Square`] sampled as Chromium samples an `<img>` (Big
-    /// Picture: `art::cover_fill`, the mip chain for a whole picture, none
-    /// for a crop).
-    ChromiumSquare { px: u32 },
     /// `px` device pixels wide, its own aspect kept (the running game's
     /// icon). Ask for it under `wide:` + the url, apart from the square.
     Width { px: u32 },
@@ -432,19 +428,6 @@ fn make_art(img: DynamicImage, recipe: Recipe) -> Art {
                 i64::from((px - fitted.width()) / 2),
                 i64::from((px - fitted.height()) / 2),
             );
-            Art {
-                image: render_image(out),
-                frost: None,
-                backdrop: None,
-                px_w: px,
-                aspect,
-                pad: 0.0,
-                anim: None,
-            }
-        }
-        Recipe::ChromiumSquare { px } => {
-            let px = px.max(1);
-            let out = crate::big_picture::images::chromium_square(&img, px);
             Art {
                 image: render_image(out),
                 frost: None,

@@ -397,8 +397,6 @@ pub fn apply_everywhere(id: &str, edit: &Edit, cx: &mut App) {
         feed.update(cx, |f, cx| f.patch_item(id, edit, cx));
     }
     super::viewer::patch_detached(id, edit, cx);
-    // Big Picture's own copies (its lightbox and feeds), when it is open
-    crate::big_picture::apply_screenshot_edit(id, edit, cx);
 }
 
 /// The user's screenshots changed (the danger zone deleted some): every
@@ -432,8 +430,6 @@ pub fn remove_everywhere(id: &str, cx: &mut App) {
     for feed in feeds {
         feed.update(cx, |f, cx| f.remove_item(id, cx));
     }
-    // Big Picture's own lists, when it is open
-    crate::big_picture::remove_screenshot(id, cx);
 }
 
 /// DELETE /profile/screenshots/:id (this viewer's delete and Big Picture's

@@ -793,53 +793,6 @@ impl Render for TitleBar {
                 let route = self.route.clone();
                 bar.child(feedback_button(route))
             })
-            // .title-bar__big-picture: opens Big Picture
-            .child(
-                div()
-                    .id("title-bar-big-picture")
-                    .occlude()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(BIG_PICTURE_GAP))
-                    .px(px(BIG_PICTURE_PADDING_X))
-                    .py(px(BIG_PICTURE_PADDING_Y))
-                    .rounded(px(4.))
-                    .text_color(hex(theme::MUTED))
-                    .text_size(px(theme::SMALL_SIZE))
-                    .whitespace_nowrap()
-                    .opacity(0.6)
-                    // button.title-bar__big-picture
-                    .relative()
-                    .map(|d| {
-                        apply::text(
-                            apply::surface(d, slot::TITLE_BAR_BIG_PICTURE, 4.),
-                            slot::TITLE_BAR_BIG_PICTURE,
-                        )
-                    })
-                    .cursor_pointer()
-                    .transitions(|t| {
-                        crate::custom_theme::apply::eased(
-                            {
-                                t.opacity(millis(100).with_easing(ease))
-                                    .bg(millis(100).with_easing(ease))
-                            },
-                            slot::TITLE_BAR_BIG_PICTURE,
-                        )
-                    })
-                    .hover(|s| {
-                        apply::hover(s.opacity(1.).bg(white(0.1)), slot::TITLE_BAR_BIG_PICTURE)
-                    })
-                    .child(
-                        svg()
-                            .path(icon("video"))
-                            .size(px(14.))
-                            .flex_none()
-                            .text_color(hex(theme::MUTED)),
-                    )
-                    .child(self.shared.tr("sidebar.big_picture"))
-                    .on_click(|_, _, cx| crate::big_picture::open(cx)),
-            )
             .children(
                 (!native && !mac)
                     .then(|| apply::generated(slot::TITLE_BAR, hydra_theme::PseudoElement::After))

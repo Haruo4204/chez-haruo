@@ -17,7 +17,6 @@ pub mod achievements;
 pub mod api;
 pub mod api_gate;
 pub mod artwork;
-pub mod big_picture;
 pub mod changelog;
 pub mod chat;
 pub mod chat_unread;

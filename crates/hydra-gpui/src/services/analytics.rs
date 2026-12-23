@@ -433,7 +433,6 @@ impl Global for WatcherGlobal {}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Main,
-    BigPicture,
     /// One screen of its own, seen again each time the user comes to it.
     Other,
 }
@@ -580,11 +579,6 @@ fn watch_window(window: &mut Window, kind: Kind, screen: &'static str, cx: &mut 
 /// The main window, before it shows its first page ([`show`]).
 pub fn watch_main(window: &mut Window, cx: &mut App) {
     watch_window(window, Kind::Main, "", cx);
-}
-
-/// Big Picture's window, before it shows its first page ([`show`]).
-pub fn watch_big_picture(window: &mut Window, cx: &mut App) {
-    watch_window(window, Kind::BigPicture, "", cx);
 }
 
 /// A window with one screen (`window.chat`): counted each time the user comes

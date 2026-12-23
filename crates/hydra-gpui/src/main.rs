@@ -15,7 +15,6 @@ mod anim_image;
 mod app;
 mod assets;
 mod autoscroll;
-mod big_picture;
 mod card;
 mod card_large;
 mod chat_window;
@@ -61,6 +60,7 @@ mod sidebar;
 mod souvenir_capture;
 mod souvenir_sync;
 mod startup;
+mod test_script;
 mod theme;
 mod titlebar;
 mod ui_thread;
@@ -107,8 +107,6 @@ pub struct Args {
     pub hidden: bool,
     /// A `hydralauncher://` link the OS started the app with.
     pub link: Option<String>,
-    /// `--big-picture`: open in Big Picture.
-    pub big_picture: bool,
 }
 
 fn parse_args() -> Args {
@@ -128,7 +126,6 @@ fn parse_args() -> Args {
         path: None,
         hidden: false,
         link: None,
-        big_picture: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -164,7 +161,6 @@ fn parse_args() -> Args {
                 })
             }
             "--hidden" => args.hidden = true,
-            "--big-picture" => args.big_picture = true,
             // the updater's restart (services::app_update::wait_for_previous)
             "--updated-from" => {
                 it.next();
@@ -507,19 +503,11 @@ fn main() {
                 // the minimum window size
                 .window_min_size(Some(size(px(1024.), px(600.))))
                 .inactive_frame_interval(None);
-            // launching in Big Picture: the main window waits, unseen, for
-            // Big Picture to close (--hidden opens neither; the
-            // HYDRA_BP_SIZE test window opens hidden too)
-            big_picture::dev::set_hidden(args.hidden);
-            let launch_big_picture = big_picture::launches_at_startup(&args)
-                && (!start_hidden || big_picture::dev::hidden());
-            let start_hidden = start_hidden || launch_big_picture;
-            let force_big_picture = args.big_picture;
             options.show = !start_hidden;
             options.focus = !start_hidden;
             // HYDRA_MAIN_TEST=WxH with --hidden: a background test window off
             // the desktop (shown, no focus), driven by HYDRA_MAIN_SCRIPT
-            let main_test = big_picture::dev::main_test_bounds(args.hidden, display_bounds);
+            let main_test = test_script::window_bounds(args.hidden, display_bounds);
             if let Some(bounds) = main_test {
                 options.window_bounds = Some(bounds);
                 options.show = true;
@@ -570,11 +558,8 @@ fn main() {
                     let _ = window.update(cx, |_, window, _| services::main_window::raise(window));
                 }
             }
-            if launch_big_picture {
-                once_running(big_picture::open_at_startup, cx);
-            }
             if main_test.is_some() {
-                big_picture::dev::run_main_script(cx);
+                test_script::run(cx);
             }
             services::deeplink::register_protocol();
             services::notify::register_identity();
@@ -591,12 +576,9 @@ fn main() {
             // presented its first frame: run before it, they held that frame
             // back (a slow PC showed an empty window for a second).
             let start_services = move |cx: &mut App| {
-                services::analytics::started(started, start_hidden && !launch_big_picture);
+                services::analytics::started(started, start_hidden);
                 // the social windows come back once the main window is up
-                // (not with --big-picture)
-                if !force_big_picture {
-                    services::social::restore(cx);
-                }
+                services::social::restore(cx);
                 // before the library's sync, which stops when the account Epic
                 // reads here changes while it runs
                 // the Epic integration (and its startup sync)

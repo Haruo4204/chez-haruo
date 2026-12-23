@@ -30,10 +30,7 @@ hydra-analytics = { path = "../hydra-analytics" }
 hydra-anim = { path = "../hydra-anim" }
 hydra-i18n = { path = "../hydra-i18n" }
 # Big Picture's focus and navigation logic
-hydra-bp-data = { path = "../hydra-bp-data" }
-hydra-bp-nav = { path = "../hydra-bp-nav" }
 # Big Picture's controllers and its stores and helpers
-hydra-gamepad = { path = "../hydra-gamepad" }
 hydra-media = { path = "../hydra-media" }
 hydra-store = { path = "../hydra-store" }
 hydra-archive = { path = "../hydra-archive" }

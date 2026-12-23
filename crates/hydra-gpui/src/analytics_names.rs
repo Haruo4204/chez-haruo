@@ -36,7 +36,6 @@ pub fn button(id: &str) -> Found {
     }
     match exact(id)
         .or_else(|| menu_row(id))
-        .or_else(|| big_picture_menu_row(id))
         .or_else(|| indexed_row(id))
         .or_else(|| vote(id))
         .or_else(|| prefixed(id))
@@ -68,7 +67,6 @@ fn is_skipped(id: &str) -> bool {
     ) || [
         "dropdown-item-",
         "tray-menu-row-",
-        "big-picture-virtual-keyboard-key-",
     ]
     .iter()
     .any(|prefix| id.starts_with(prefix))
@@ -82,51 +80,6 @@ fn menu_row(id: &str) -> Option<&'static str> {
         .or_else(|| item.strip_prefix("2-"))
         .unwrap_or(item);
     Some(menu_item(item))
-}
-
-/// A row of a Big Picture menu, `context-menu-region-<menu>-<item>`: only an
-/// end that is one of these words is read.
-fn big_picture_menu_row(id: &str) -> Option<&'static str> {
-    const ITEMS: &[(&str, &str)] = &[
-        ("-download-options", "download_options"),
-        ("-launch-or-download", "game_play"),
-        ("-add-to-library", "add_to_library"),
-        ("-view-achievements", "game_achievements"),
-        ("-favorite", "game_favorite"),
-        ("-share", "game_share"),
-        ("-options", "game_options"),
-        ("-uninstall", "game_uninstall"),
-        ("-remove-from-library", "game_remove"),
-        ("-move-to-paused", "download_pause"),
-        ("-cancel", "download_cancel"),
-        ("-toggle-seeding", "download_seeding"),
-        ("-run-installer", "game_install"),
-        ("-select-executable", "game_select_executable"),
-        ("-open-folder", "game_open_folder"),
-        ("-remove", "game_remove_files"),
-        ("-epic-integrations", "integrations_open"),
-        ("-update-now", "update_install"),
-        ("-open-game", "notification_open"),
-        ("-accept-friend-request", "friend_request_accept"),
-        ("-refuse-friend-request", "friend_request_refuse"),
-        ("-mark-unread", "notifications_mark_read"),
-        ("-mark-read", "notifications_mark_read"),
-        ("-dismiss", "notification_dismiss"),
-        ("-export", "save_export"),
-        ("-backup", "save_upload"),
-        ("-restore", "save_restore"),
-        ("-rename", "save_rename"),
-        ("-delete", "save_delete"),
-    ];
-    let row = id.strip_prefix("context-menu-region-")?;
-    if row.starts_with("download-directories-") {
-        return Some("settings_downloads_folder");
-    }
-    if row.starts_with("screenshot-comment-") {
-        return Some("comment_menu");
-    }
-    let name = ITEMS.iter().find(|(item, _)| row.ends_with(item));
-    Some(name.map_or("menu_option", |(_, name)| *name))
 }
 
 /// `<select>-option-<index>` and the rows of the downloads page
@@ -226,17 +179,17 @@ pub fn menu_item(item: &str) -> &'static str {
 fn exact(id: &str) -> Option<&'static str> {
     Some(match id {
         // ---- sidebar, title bar, search ----
-        "home" | "big-picture-sidebar-home" => "nav_home",
-        "catalogue" | "big-picture-sidebar-catalogue" => "nav_catalogue",
-        "library" | "big-picture-sidebar-library" => "nav_library",
+        "home" => "nav_home",
+        "catalogue" => "nav_catalogue",
+        "library" => "nav_library",
         "downloads"
         | "hero-download-link"
         | "hero-epic-updating"
-        | "big-picture-sidebar-downloads" => "nav_downloads",
+        => "nav_downloads",
         "leaderboards" => "nav_leaderboards",
-        "settings" | "big-picture-sidebar-settings" => "nav_settings",
-        "menu-notifications" | "big-picture-sidebar-notifications" => "nav_notifications",
-        "menu-profile" | "big-picture-sidebar-profile" => "nav_profile",
+        "settings" => "nav_settings",
+        "menu-notifications" => "nav_notifications",
+        "menu-profile" => "nav_profile",
         "menu-friends" => "friends_toggle",
         "profile" => "account_menu",
         "menu-sign-out" | "profile-sign-out" | "gate-sign-out" | "profile-hero-sign-out" => {
@@ -248,8 +201,6 @@ fn exact(id: &str) -> Option<&'static str> {
         "back" => "nav_back",
         "forward" => "nav_forward",
         "sidebar-row" => "sidebar_game",
-        "big-picture-sidebar-library-search" => "sidebar_search",
-        "title-bar-big-picture" => "big_picture_open",
         "title-bar-feedback" => "feedback_open",
         "feedback-send" => "feedback_send",
         "feedback-back" | "feedback-change" | "feedback-again" | "feedback-close" => {
@@ -468,16 +419,16 @@ fn exact(id: &str) -> Option<&'static str> {
         "asset-reload" | "asset-preview-frame" | "asset-classics-settings" => "game_asset",
 
         // ---- cloud saves ----
-        "cloud-action" | "cloud-action-syncing" | "big-picture-cloud-save-primary-action" => {
+        "cloud-action" | "cloud-action-syncing" => {
             "cloud_save_sync"
         }
-        "cloud-keep-local" | "epic-cloud-use-local" | "big-picture-cloud-save-keep-local" => {
+        "cloud-keep-local" | "epic-cloud-use-local" => {
             "cloud_save_keep_local"
         }
-        "cloud-keep-remote" | "epic-cloud-use-remote" | "big-picture-cloud-save-use-cloud" => {
+        "cloud-keep-remote" | "epic-cloud-use-remote" => {
             "cloud_save_keep_cloud"
         }
-        "cloud-switch" | "epic-cloud-switch" | "big-picture-cloud-save-toggle" => {
+        "cloud-switch" | "epic-cloud-switch" => {
             "cloud_save_toggle"
         }
         "cloud-files-check"
@@ -492,8 +443,8 @@ fn exact(id: &str) -> Option<&'static str> {
         | "cloud-destination"
         | "cloud-destination-remove"
         | "custom-path-rebind"
-        | "big-picture-cloud-save-path-select"
-        | "big-picture-cloud-save-path-confirm" => "cloud_save_folder",
+       
+        => "cloud_save_folder",
         "cloud-emulator-config" | "cloud-retroarch-config" | "cloud-disc-identity" => {
             "cloud_save_setup"
         }
@@ -682,7 +633,6 @@ fn exact(id: &str) -> Option<&'static str> {
         "check-launchToLibraryPage" | "launch-to-library-page" => "settings_start_in_library",
         "check-openFriendsWindowOnStartup" => "settings_friends_on_startup",
         "hinted-useNativeWindowDecorations" => "settings_native_frame",
-        "launch-in-big-picture" => "settings_start_in_big_picture",
         "check-seedAfterDownloadComplete" => "settings_seeding",
         "check-extractFilesByDefault" => "settings_extract",
         "check-deleteArchiveFilesAfterExtractionByDefault" => "settings_delete_archives",
@@ -807,7 +757,7 @@ fn exact(id: &str) -> Option<&'static str> {
         "confirm-check" | "confirm-link" => "modal_option",
         "crop-apply" => "image_crop_apply",
         "crop-cancel" => "image_crop_cancel",
-        "toast-close" | "big-picture-toast-close" => "toast_close",
+        "toast-close" => "toast_close",
         "content-report-submit" | "screenshot-report-submit" => "content_report",
         "error-fallback-restart" | "error-fallback-copy" => "error_screen",
         "launcher-open-hydra" => "launcher_open_hydra",
@@ -818,21 +768,12 @@ fn exact(id: &str) -> Option<&'static str> {
             "help_center"
         }
 
-        // ---- Big Picture ----
-        "header-back-button" => "bp_back",
-        "big-picture-sidebar-power" => "bp_power",
-        "big-picture-power-exit" => "bp_exit",
-        "big-picture-power-suspend"
-        | "big-picture-power-restart"
-        | "big-picture-power-power-off" => "bp_power_action",
         _ => return None,
     })
 }
 
 const PREFIXES: &[(&str, &str)] = &[
     // sidebar, search
-    ("big-picture-sidebar-library-game:", "sidebar_game"),
-    ("big-picture-sidebar-library-filter-", "sidebar_filter"),
     ("filter-platform-", "sidebar_filter"),
     ("filter-sort-", "sidebar_filter"),
     ("filter-source-", "sidebar_filter"),
@@ -908,7 +849,6 @@ const PREFIXES: &[(&str, &str)] = &[
     ("folder-remove-", "folder_remove"),
     ("folder-change-", "emulator_rom_folder"),
     ("tree-toggle-", "cloud_save_files"),
-    ("big-picture-cloud-save-destination-", "cloud_save_folder"),
     ("game-emu-upload-", "save_upload"),
     ("game-emu-restore-", "save_restore"),
     ("game-cloud-settings-restore-", "save_restore"),
@@ -1027,7 +967,6 @@ const PREFIXES: &[(&str, &str)] = &[
     ("sidebar-modal-back-", "modal_close"),
     ("tabs-item-", "bp_tab"),
     ("file-explorer-", "bp_file_explorer"),
-    ("big-picture-diagnostics-", "bp_diagnostics"),
 ];
 
 /// The main window's screen on a route (Settings is its category:
@@ -1063,24 +1002,7 @@ pub fn settings_screen(category: &str) -> &'static str {
         "compatibility" => "settings.compatibility",
         "account_privacy" => "settings.account_privacy",
         "developer" => "settings.developer",
-        "big_picture" => "settings.big_picture",
         "emulation" => "settings.emulation",
         _ => OTHER,
-    }
-}
-
-/// Big Picture's screens.
-pub fn big_picture_route(route: &crate::big_picture::router::Route) -> &'static str {
-    use crate::big_picture::router::Route;
-    match route {
-        Route::Home => "bp.home",
-        Route::Catalogue => "bp.catalogue",
-        Route::Downloads => "bp.downloads",
-        Route::Settings => "bp.settings",
-        Route::Library => "bp.library",
-        Route::Profile { .. } => "bp.profile",
-        Route::Game { .. } => "bp.game",
-        Route::GameAchievements { .. } => "bp.achievements",
-        Route::ComponentLab | Route::NotFound => OTHER,
     }
 }

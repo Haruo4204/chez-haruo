@@ -289,8 +289,6 @@ fn on_event(event: Event, cx: &mut App) {
         Event::Progress(packet) => {
             // the taskbar button shows the active download
             super::taskbar_badge::set_progress(packet.as_ref().map(|p| p.progress), cx);
-            // Big Picture's downloads hear every packet
-            crate::big_picture::on_download_progress(packet.as_ref());
             update(cx, |d, _| {
                 if let Some(packet) = &packet {
                     d.resuming.remove(&packet.game_id);

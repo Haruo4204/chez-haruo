@@ -1060,15 +1060,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmake"
-version = "0.1.58"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
-dependencies = [
- "cc",
-]
-
-[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2588,40 +2579,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gilrs"
-version = "0.11.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "902fb00d3f6398e635be22e5c837b303c501835cca7ac11a47bba138f7aafdd8"
-dependencies = [
- "fnv",
- "gilrs-core",
- "log",
- "uuid",
- "vec_map",
-]
-
-[[package]]
-name = "gilrs-core"
-version = "0.6.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc7f0ce6237abcc0523f2a5502b1e3fe5802daaae47ac14e166fe49551301ea9"
-dependencies = [
- "inotify",
- "js-sys",
- "libc",
- "libudev-sys",
- "log",
- "nix 0.31.3",
- "objc2-core-foundation",
- "objc2-io-kit",
- "uuid",
- "vec_map",
- "wasm-bindgen",
- "web-sys",
- "windows 0.62.2",
-]
-
-[[package]]
 name = "gimli"
 version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3661,25 +3618,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hydra-bp-data"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dom_query",
- "hydra-core",
- "hydra-db",
- "hydra-downloads",
- "hydra-i18n",
- "log",
- "serde_json",
- "unicode-normalization",
-]
-
-[[package]]
-name = "hydra-bp-nav"
-version = "0.1.0"
-
-[[package]]
 name = "hydra-brand"
 version = "0.1.0"
 
@@ -3869,17 +3807,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hydra-gamepad"
-version = "0.1.0"
-dependencies = [
- "gilrs",
- "log",
- "regex",
- "sdl3-sys",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "hydra-gpui"
 version = "0.1.0"
 dependencies = [
@@ -3899,8 +3826,6 @@ dependencies = [
  "hydra-analytics",
  "hydra-anim",
  "hydra-archive",
- "hydra-bp-data",
- "hydra-bp-nav",
  "hydra-brand",
  "hydra-capture",
  "hydra-cloud-save",
@@ -3909,7 +3834,6 @@ dependencies = [
  "hydra-downloads",
  "hydra-emulators",
  "hydra-epic",
- "hydra-gamepad",
  "hydra-i18n",
  "hydra-launch",
  "hydra-media",
@@ -4864,16 +4788,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libudev-sys"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c8469b4a23b962c1396b9b451dda50ef5b283e8dd309d69033475fa9b334324"
-dependencies = [
- "libc",
- "pkg-config",
-]
-
-[[package]]
 name = "libwebp-sys"
 version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5792,7 +5706,6 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
 dependencies = [
- "bitflags 2.13.2",
  "libc",
  "objc2-core-foundation",
 ]
@@ -7014,12 +6927,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rpkg-config"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a2d2f3481209a6b42eec2fbb49063fb4e8d35b57023401495d4fe0f85c817f0"
-
-[[package]]
 name = "rquickjs"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7277,24 +7184,6 @@ dependencies = [
  "objc-foundation",
  "objc_id",
  "once_cell",
-]
-
-[[package]]
-name = "sdl3-src"
-version = "3.4.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cbd7913d7516da9b6b06701ef3b0b6f0aaba998d3ab8845c87cddd649ba30bd"
-
-[[package]]
-name = "sdl3-sys"
-version = "0.7.4+SDL-3.4.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc59faf6b7d40cad5afe0c52d75a5d0b32dd147fa1dede33dc938fa34c892aec"
-dependencies = [
- "cc",
- "cmake",
- "rpkg-config",
- "sdl3-src",
 ]
 
 [[package]]
@@ -8860,12 +8749,6 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
-
-[[package]]
-name = "vec_map"
-version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1bddf1187be692e79c5ffeab891132dfb0f236ed36a43c7ed39f1165ee20191"
 
 [[package]]
 name = "version-compare"
