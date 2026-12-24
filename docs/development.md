@@ -13,10 +13,18 @@ Rules that every change keeps:
 - Tests use a copy of the data (`HYDRA_USER_DATA`) and `HYDRA_TEST_MODE=1`,
   which blocks starting games, installers and downloads.
 
-Only Windows is tested. [`web/`](../web/README.md) and the Linux and macOS
-parts are Hydra's, unchanged and unused.
+Only Windows is built and tested. Code for Linux and macOS is still in the
+crates, unused; its packaging is gone.
 
 ## Requirements
+
+Install the libraries with [vcpkg](https://github.com/microsoft/vcpkg):
+
+```powershell
+vcpkg install "ffmpeg[core,avcodec,avformat,avfilter,avdevice,swscale,swresample,dav1d,network]:x64-windows" dav1d:x64-windows pkgconf:x64-windows
+```
+
+You also need:
 
 - Rust 1.95+ (edition 2024).
 - CMake on Windows, to build the bundled SDL gamepad backend.
@@ -24,34 +32,6 @@ parts are Hydra's, unchanged and unused.
   - Windows: vcpkg `ffmpeg[core,avcodec,avformat,avfilter,avdevice,swscale,swresample,dav1d,network]` +
     `dav1d`, and LLVM (for FFmpeg's bindings); `tools/env-windows.ps1` puts
     them on the path.
-  - Linux: see "Building on Linux" below.
-  - macOS: `brew install ffmpeg pkg-config`.
-
-### Building on Linux
-
-Ubuntu 24.04 packages (other distributions have the same libraries under
-their own names):
-
-```sh
-sudo apt install build-essential pkg-config clang libclang-dev cmake ninja-build \
-  nasm xz-utils curl ca-certificates patchelf libdav1d-dev zlib1g-dev libasound2-dev \
-  libfontconfig1-dev libxkbcommon-dev \
-  libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libdbus-1-dev libssl-dev \
-  libpipewire-0.3-dev libudev-dev libva-dev libvdpau-dev
-export HYDRA_FFMPEG_PREFIX="$HOME/.local/hydra-ffmpeg"
-bash tools/package/build-ffmpeg-linux.sh
-export PKG_CONFIG_PATH="$HYDRA_FFMPEG_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-export LD_LIBRARY_PATH="$HYDRA_FFMPEG_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-cargo build -p hydra-gpui             # target/debug/hydra
-```
-
-`build-ffmpeg-linux.sh` builds FFmpeg 8.0.1 from its checksum-pinned source
-into an empty prefix of its own; running it again does nothing until the
-version or flags change. `libpipewire-0.3-dev` is for capturing Wayland
-windows (`hydra-capture`'s `pipewire` feature). The libtorrent bridge is
-prebuilt; `hydra-torrent`'s build script copies it next to the binary, so
-ship it in the same folder as `hydra`. In WSL, build in a WSL folder, not
-under `/mnt/c`.
 
 ### Sidecars
 
@@ -62,8 +42,7 @@ executable.
 |---|---|---|
 | 7-Zip (`7z.exe`/`7z.dll`, `7zzs`, `7zz`) and umu-run | `binaries/` | committed. `7z.exe` and `7z.dll` are the official 7-Zip x64 build (26.06), unchanged, so they are files Windows already knows; a rebuilt or modified copy is new to Smart App Control and may be blocked. Replace them only with another official build |
 | The libtorrent bridge | `crates/hydra-torrent/bridge/prebuilt/` | committed; `bridge/prebuilt.ps1 update` rebuilds it |
-| Legendary (Epic) | `legendary/<win32\|linux>/x64/` | `python tools/package/prepare-legendary.py [--platform win32\|linux]` (downloads the pinned release, and on Linux its private Python and glibc, and checks their hashes; `package-windows.ps1 -WithLegendary` and `package-linux.sh` run it; the Linux bundle needs a Linux host for its symlinks), or point `HYDRA_LEGENDARY_DIR` at one |
-| The Epic prerequisite runner (Linux) | `binaries/epic-prerequisite-runner/x64/` | `tools/package/build-epic-prerequisite-runner.sh` (rustup's `x86_64-pc-windows-gnu` target and mingw) |
+| Legendary (Epic) | `legendary/win32/x64/` | `python tools/package/prepare-legendary.py` (downloads the pinned release and checks its hash; `package-windows.ps1 -WithLegendary` runs it), or point `HYDRA_LEGENDARY_DIR` at one |
 
 Without Legendary the app runs; Epic says what is missing.
 `HYDRA_DEV_PACKAGE_PROBE=1` logs where each sidecar resolves.
@@ -74,13 +53,11 @@ Without Legendary the app runs; Epic says what is missing.
 cargo run -p hydra-gpui                                   # target/debug/hydra
 cargo run -p hydra-gpui -- --path /game/steam/1091500     # open a route
 cargo run -p hydra-gpui -- --locale en --size 1440x900
-tools/bundle.sh                                           # macOS .app (dev build)
-tools/package/package-linux.sh                            # release AppImage
 ```
 
 Windows: `tools/package/package-windows.ps1` (release zip; `-Setup` for the setup
-program too, with Inno Setup 7). Both strip the
-build machine's paths and check the package for them.
+program too, with Inno Setup 7). It strips the build machine's paths and checks
+the package for them.
 
 On Windows, `. tools/env-windows.ps1` first; `--features console` keeps a
 console for the logs.
@@ -141,15 +118,38 @@ The **Build** workflow runs the tests and a release build on GitHub, by hand.
 ## Validating work
 
 1. **Never drive a visible window with real input** on a machine someone is
-   using. Run with `--hidden`, or on Linux under a private X server
-   (`Xvfb :93 -screen 0 1600x1000x24`, then `DISPLAY=:93 GDK_BACKEND=x11`
-   with `WAYLAND_DISPLAY` unset), with `HYDRA_USER_DATA` on a data copy, and
-   drive it with `xdotool`. Without `GDK_BACKEND=x11`, GTK opens on the
-   Wayland desktop instead.
+   using. Run with `--hidden` and with `HYDRA_USER_DATA` on a copy of the data;
+   `tools/run-hidden.ps1` does this on a hidden desktop.
 2. **Watch memory and frame time**: the `HYDRA_FRAME_STATS=1` and
    `GPUI_DAMAGE_STATS=1` counters.
 
 ## Layout
+
+Rust throughout, with the window drawn by
+[GPUI CE](https://crates.io/crates/gpui-ce). The window isn't a web
+page; only one file host needs a hidden Windows web view.
+
+```mermaid
+flowchart TD
+    UI["hydra-gpui<br/>window, pages, services"]
+    CORE["hydra-core<br/>library, scan, achievements, sources"]
+    DB[("hydra-db<br/>data on this PC")]
+    STORE["hydra-store<br/>Steam's store, playtimes"]
+    DL["hydra-downloads<br/>queue, file hosts"]
+    TOR["hydra-torrent<br/>libtorrent"]
+    ARC["hydra-archive<br/>zip, 7z, rar"]
+    LAUNCH["hydra-launch<br/>starting and watching games"]
+    UPD["hydra-update<br/>signed updates"]
+
+    UI --> CORE
+    UI --> STORE
+    UI --> DL
+    UI --> LAUNCH
+    UI --> UPD
+    CORE --> DB
+    DL --> TOR
+    DL --> ARC
+```
 
 ```
 Cargo.toml                    workspace (shared dependency versions, profiles)
@@ -172,17 +172,13 @@ crates/hydra-downloads/, hydra-torrent/, hydra-archive/, hydra-cloud-save/,
 hydra-epic/, hydra-capture/
   (hydra-torrent/bridge/ is the C++ libtorrent bridge)
 assets/                       the texts (assets/locales/en)
-web/                          Hydra in the browser (Vite + React; web/README.md)
 resources/                    the app and tray icons, sounds, Legendary's and umu's notices
 about.toml, about.hbs         cargo-about's settings and template (the packages' Rust licenses)
 binaries/                     sidecars (see "Sidecars")
-epic-prerequisite-runner/     the Windows helper Epic prerequisites run through on Linux
-packaging/                    the Windows setup program (setup.iss), the Linux desktop
-                              file, the macOS icon
+packaging/windows/            the setup program (setup.iss)
 tools/
-  bundle.sh                   macOS .app bundle for local testing
   env-windows.ps1             Windows build environment (vcpkg, FFmpeg)
-  package/                    release packages (Windows zip and setup, AppImage, deb)
+  package/                    the zip and the setup program
   release/publish.ps1         publishes a version
   test.ps1                    builds and runs every test
   run-hidden.ps1, window-shot.ps1   hidden test runs and window captures (Windows)

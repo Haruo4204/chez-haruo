@@ -1,6 +1,6 @@
 # cargo-about's configuration: the license texts of the Rust crates compiled
 # into Hydra, for licenses/THIRD-PARTY-RUST.html in the packages
-# (tools/package/package-windows.ps1 and package-linux.sh run
+# (tools/package/package-windows.ps1 runs
 # `cargo about generate`, with about.hbs as the template).
 #
 # Hydra's own crates (publish = false) are left out: LICENSE and NOTICE cover

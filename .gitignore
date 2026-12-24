@@ -14,19 +14,15 @@ TO-DO.md
 .env.local
 .env.*.local
 
-# Hydra's sidecars: the Legendary bundle and the Epic prerequisite runner are
-# downloaded or built locally, never committed
+# Hydra's sidecars: the Legendary bundle is downloaded or built
+# locally, never committed
 /legendary/
-/epic-prerequisite-runner/target/
 /tools/*/target/
-/binaries/epic-prerequisite-runner/
 /binaries/save-stats/
-/binaries/wine-helpers/
 /crates/hydra-torrent/bridge/build/
 /crates/hydra-torrent/bridge/vcpkg_installed/
 
-# Node dependencies and package output
-node_modules/
+# Package output
 /dist/
 
 # Signing keys, installer output and local databases: never committed
