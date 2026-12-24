@@ -478,29 +478,15 @@ fn read_playtimes(text: &str) -> HashMap<String, SteamPlaytime> {
     found
 }
 
-/// The `userdata` folder name of the account Steam signs in, by its name.
-fn account_folder(login_users: &str, account_name: &str) -> Option<String> {
-    /// A 64-bit Steam id minus this is the account's number.
-    const FIRST_ACCOUNT: u64 = 76_561_197_960_265_728;
-    let mut found = None;
-    read_vdf(login_users, |path, key, value| {
-        if key.eq_ignore_ascii_case("accountname")
-            && value.eq_ignore_ascii_case(account_name)
-            && let Some(id) = path.last().and_then(|id| id.parse::<u64>().ok())
-        {
-            found = id.checked_sub(FIRST_ACCOUNT).map(|id| id.to_string());
-        }
-    });
-    found
-}
-
+/// The account signed in to Steam now; none while Steam isn't running.
 #[cfg(windows)]
 fn signed_in_account() -> Option<String> {
     winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Valve\Steam")
-        .and_then(|key| key.get_value::<String, _>("AutoLoginUser"))
+        .open_subkey(r"Software\Valve\Steam\ActiveProcess")
+        .and_then(|key| key.get_value::<u32, _>("ActiveUser"))
         .ok()
-        .filter(|name| !name.is_empty())
+        .filter(|id| *id != 0)
+        .map(|id| id.to_string())
 }
 
 #[cfg(not(windows))]
@@ -508,15 +494,38 @@ fn signed_in_account() -> Option<String> {
     None
 }
 
-/// Steam's playtimes of the account it signs in. A PC can hold several
-/// people's accounts, so nothing is read when that one isn't known.
+/// The `userdata` folder name of the account Steam used last: a PC can hold
+/// several people's. `config/loginusers.vdf` would say it, but antivirus
+/// programs stop a program that reads it, taking it for a password thief.
+pub fn steam_account(steam: &Path) -> Option<String> {
+    account_of(steam, signed_in_account())
+}
+
+fn account_of(steam: &Path, signed_in: Option<String>) -> Option<String> {
+    let accounts = steam.join("userdata");
+    if let Some(id) = signed_in.filter(|id| accounts.join(id).is_dir()) {
+        return Some(id);
+    }
+    std::fs::read_dir(&accounts)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let id = entry.file_name().to_str()?.parse::<u32>().ok()?;
+            let settings = entry.path().join("config").join("localconfig.vdf");
+            // Steam writes it while the account is in use
+            let used = std::fs::metadata(settings).ok()?.modified().ok()?;
+            Some((used, id))
+        })
+        .max()
+        .map(|(_, id)| id.to_string())
+}
+
+/// Steam's playtimes of the account it used last.
 fn steam_playtimes(steam: &Path) -> HashMap<String, SteamPlaytime> {
     let read = || {
-        let users = std::fs::read_to_string(steam.join("config").join("loginusers.vdf")).ok()?;
-        let folder = account_folder(&users, &signed_in_account()?)?;
         let config = steam
             .join("userdata")
-            .join(folder)
+            .join(steam_account(steam)?)
             .join("config")
             .join("localconfig.vdf");
         let text = std::fs::read(config).ok()?;
@@ -1098,10 +1107,22 @@ mod tests {
     }
 
     #[test]
-    fn reads_only_the_signed_in_account() {
-        let users = "\"users\"\n{\n\"76561197960265729\"\n{\n\"AccountName\"\t\"one\"\n}\n\"76561197960265730\"\n{\n\"AccountName\"\t\"two\"\n}\n}";
-        assert_eq!(account_folder(users, "TWO").as_deref(), Some("2"));
-        assert_eq!(account_folder(users, "three"), None);
+    fn reads_only_the_account_used_last() {
+        let folder = Folder::new();
+        for (id, day) in [("11", 1), ("22", 3), ("33", 2)] {
+            let config = folder.0.join("userdata").join(id).join("config");
+            std::fs::create_dir_all(&config).unwrap();
+            let file = std::fs::File::create(config.join("localconfig.vdf")).unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(day * 86_400);
+            file.set_modified(at).unwrap();
+        }
+        // a folder that is no account's
+        std::fs::create_dir_all(folder.0.join("userdata").join("anonymous")).unwrap();
+        let of = |id: Option<&str>| account_of(&folder.0, id.map(str::to_string));
+        assert_eq!(of(None).as_deref(), Some("22"));
+        assert_eq!(of(Some("33")).as_deref(), Some("33"));
+        assert_eq!(of(Some("44")).as_deref(), Some("22"));
+        assert_eq!(account_of(&folder.0.join("none"), None), None);
     }
 
     #[test]

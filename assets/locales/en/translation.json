@@ -3702,6 +3702,7 @@
   },
   "rewards": {
     "count": "{{done}} of {{total}} unlocked",
+    "unknown": "{{total}} achievements. Steam has saved nothing about this game on this PC yet, so the ones you unlocked can't be shown.",
     "see_all": "See all",
     "trophy": "Trophy won",
     "points": "{{points}} points",
@@ -3720,6 +3721,7 @@
     "trophy_won": "Trophy won: {{title}}",
     "trophy_won_body": "Every achievement is unlocked. +100 points.",
     "option_game": "Follows {{title}} on Steam. Nothing shows until the game saves an unlock this app can read; some games never do.",
+    "option_steams": "Read from what Steam keeps on this PC. Nothing in Steam is changed.",
     "option_none": "No Steam game with this exact name was found.",
     "option_off": "Turned off for this game.",
     "change": "Change",

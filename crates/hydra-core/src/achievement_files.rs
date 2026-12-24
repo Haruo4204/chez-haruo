@@ -736,15 +736,19 @@ pub fn parse_checked(path: &Path, source: AchievementSource) -> Option<Vec<Unloc
         Ok(Some(list)) => Some(
             list.into_iter()
                 .filter(|u| !u.name.trim().is_empty())
-                .filter(|u| !live_only || u.unlock_time >= steam_live_since())
+                // (the servers had the older ones)
+                .filter(|u| {
+                    !(live_only && crate::config::ONLINE_SERVICES)
+                        || u.unlock_time >= steam_live_since()
+                })
                 .collect(),
         ),
         Ok(None) => {
-            log::warn!(target: "achievements", "Skipping incomplete {source:?} file {}", path.display());
+            log::warn!(target: "achievements", "Skipping an incomplete {source:?} file");
             None
         }
         Err(error) => {
-            log::warn!(target: "achievements", "Error parsing {source:?} - {}: {error}", path.display());
+            log::warn!(target: "achievements", "Error parsing a {source:?} file: {error}");
             Some(Vec::new())
         }
     }

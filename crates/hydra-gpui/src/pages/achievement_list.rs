@@ -23,7 +23,7 @@ use crate::components::pixel_bar::pixel_bar;
 use crate::components::select::{Select, SelectOption};
 use crate::components::text_field::{FieldTheme, text_field, text_state};
 use crate::components::{ButtonTheme, ScrollArea, button, panel};
-use crate::game::achievements_card::{count_text, trophy};
+use crate::game::achievements_card::{count_text, trophy, unknown_text};
 use crate::nav::NavEvent;
 use crate::palette;
 use crate::theme::{self, hex};
@@ -49,6 +49,8 @@ pub struct AchievementListPage {
     load: Load,
     list: Vec<Achievement>,
     progress: Progress,
+    /// Nothing says which are unlocked.
+    unknown: bool,
     asked: u64,
     field: Entity<EditableTextState>,
     query: String,
@@ -91,6 +93,7 @@ impl AchievementListPage {
             load: Load::Waiting,
             list: Vec::new(),
             progress: Progress::default(),
+            unknown: false,
             asked: 0,
             field,
             query: String::new(),
@@ -145,9 +148,10 @@ impl AchievementListPage {
                 let progress = hydra_core::achievement_catalogue::app_id(&db, &shop, &id)
                     .and_then(|app_id| rewards::progress(&db, &app_id))
                     .unwrap_or_default();
-                (list, progress)
+                let unknown = crate::services::achievements::unlocks_unknown(&shop, &id);
+                (list, progress, unknown)
             },
-            move |(list, progress), cx| {
+            move |(list, progress, unknown), cx| {
                 let _ = page.update(cx, |page, cx| {
                     if page.asked != asked {
                         return;
@@ -156,6 +160,7 @@ impl AchievementListPage {
                         Ok(list) => {
                             page.list = list;
                             page.progress = progress;
+                            page.unknown = unknown;
                             page.load = Load::Done;
                         }
                         Err(()) if page.list.is_empty() => page.load = Load::Failed,
@@ -354,10 +359,18 @@ impl AchievementListPage {
                     .flex()
                     .justify_between()
                     .text_color(hex(theme::BODY))
-                    .child(count_text(unlocked, all))
-                    .child(tr_with("rewards.points", &[("points", earned.into())])),
+                    .child(if self.unknown {
+                        unknown_text(all)
+                    } else {
+                        count_text(unlocked, all)
+                    })
+                    .when(!self.unknown, |d| {
+                        d.child(tr_with("rewards.points", &[("points", earned.into())]))
+                    }),
             )
-            .child(pixel_bar(unlocked as f32 / all as f32, 40, 18.0))
+            .when(!self.unknown, |d| {
+                d.child(pixel_bar(unlocked as f32 / all as f32, 40, 18.0))
+            })
             .when(self.progress.completed_at.is_some(), |d| d.child(trophy()));
 
         let weak = cx.entity().downgrade();

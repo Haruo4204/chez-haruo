@@ -144,6 +144,9 @@ pub fn notification_info(definitions: &[&Value], completes_game: bool) -> Vec<No
         .collect()
 }
 
+/// How long the Steam account is taken to be the same.
+const ACCOUNT_KEPT: Duration = Duration::from_secs(10);
+
 /// What the app does with the watcher's findings.
 pub trait Events: Send + Sync + 'static {
     /// New unlocks to announce.
@@ -154,6 +157,11 @@ pub trait Events: Send + Sync + 'static {
     /// servers, not those of a game that came from a store.
     fn follows(&self, _shop: &str, _object_id: &str) -> bool {
         true
+    }
+    /// The game is the Steam client's own: its unlocks are in the client's
+    /// files, and Steam announced them itself.
+    fn is_steams(&self, _shop: &str, _object_id: &str) -> bool {
+        false
     }
     /// The counts on a game's record changed.
     fn counted(&self) {}
@@ -483,6 +491,15 @@ fn resolve_names(achievements: Vec<StoredUnlock>, definitions: &[Value]) -> Vec<
         .collect()
 }
 
+/// A file's name for the log, which people share: Steam's have the account's
+/// number in them.
+fn in_log(file: &AchievementFile) -> String {
+    match file.source {
+        AchievementSource::SteamStats | AchievementSource::Steam => "Steam's own file".into(),
+        _ => file.path.display().to_string(),
+    }
+}
+
 fn parse_all(files: &[AchievementFile]) -> Vec<StoredUnlock> {
     files
         .iter()
@@ -683,6 +700,8 @@ pub struct Watcher {
     merge: Mutex<()>,
     pre_searched: AtomicBool,
     sync: Mutex<SyncState>,
+    /// the Steam account used last, and when it was looked up
+    account: Mutex<Option<(Instant, Option<String>)>>,
     sync_wake: Condvar,
 }
 
@@ -713,6 +732,7 @@ impl Watcher {
             merge: Mutex::new(()),
             pre_searched: AtomicBool::new(false),
             sync: Mutex::new(SyncState::default()),
+            account: Mutex::new(None),
             sync_wake: Condvar::new(),
         })
     }
@@ -862,6 +882,49 @@ impl Watcher {
             || (game.app_id.is_some() && self.events.follows(&game.shop, &game.object_id))
     }
 
+    /// Followed without the servers through the Steam client's files.
+    fn is_steams(&self, game: &Game) -> bool {
+        !ONLINE_SERVICES && self.events.is_steams(&game.shop, &game.object_id)
+    }
+
+    /// The Steam client's files about the game, of the account used last.
+    /// Its library cache isn't one of them: that has twelve unlocks at most.
+    fn steams_files(&self, game: &Game) -> Vec<AchievementFile> {
+        let Some(path) = &self.config.steam.path else {
+            return Vec::new();
+        };
+        let account = {
+            let mut known = self.account.lock().unwrap_or_else(|e| e.into_inner());
+            match known.as_ref() {
+                Some((at, account)) if at.elapsed() < ACCOUNT_KEPT => account.clone(),
+                _ => {
+                    let account = crate::local_games::steam_account(path);
+                    *known = Some((Instant::now(), account.clone()));
+                    account
+                }
+            }
+        };
+        let steam = SteamInstall {
+            path: Some(path.clone()),
+            user_ids: account.into_iter().collect(),
+        };
+        steam.stats_files(game.app_id.as_deref().unwrap_or(&game.object_id))
+    }
+
+    /// Nothing says what is unlocked in the game: Steam has no file about it
+    /// here, or none that can be read. (Blocking.)
+    pub fn unlocks_unknown(&self, shop: &str, object_id: &str) -> bool {
+        let Some(game) = self.game(shop, object_id).filter(|g| self.is_steams(g)) else {
+            return false;
+        };
+        let id = game.app_id.as_deref().unwrap_or(&game.object_id);
+        crate::achievement_rewards::progress(&self.db, id).is_none()
+            && !self
+                .steams_files(&game)
+                .iter()
+                .any(|f| achievement_files::parse_checked(&f.path, f.source).is_some())
+    }
+
     /// The game's effective Wine prefix.
     fn prefix_of(&self, game: &Game, prefs: Option<&Value>) -> Option<PathBuf> {
         let Layout::Wine { roots, .. } = &self.config.layout else {
@@ -908,6 +971,9 @@ impl Watcher {
         static_files: Option<&HashMap<String, Vec<AchievementFile>>>,
         nested_files: Option<&HashMap<String, Vec<AchievementFile>>>,
     ) -> Vec<AchievementFile> {
+        if self.is_steams(game) {
+            return self.steams_files(game);
+        }
         let prefs: Option<Value> = self.db.get(keys::USER_PREFERENCES);
         let prefix = self.prefix_of(game, prefs.as_ref());
         let Some(folders) = self.folders_of(prefix.as_deref()) else {
@@ -918,8 +984,8 @@ impl Watcher {
             .and_then(|p| p.get("enableSteamAchievements"))
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        // without the servers no followed game is Steam's own: its client's
-        // files say nothing about them
+        // without the servers, the client's files say nothing about a game
+        // that isn't Steam's own
         let steam = (steam_enabled && ONLINE_SERVICES).then_some(&self.config.steam);
         let executable = Self::executable_of(game, prefix.as_deref());
         let (shop, object_id) = match &game.app_id {
@@ -1027,7 +1093,7 @@ impl Watcher {
             }
         } else {
             for file in &changed {
-                log::info!(target: "achievements", "change in {}", file.path.display());
+                log::info!(target: "achievements", "change in {}", in_log(file));
             }
             let mut parsed = Vec::new();
             for file in &changed {
@@ -1052,7 +1118,16 @@ impl Watcher {
             if unique.is_empty() {
                 Ok(0)
             } else {
-                let merged = self.merge(game, unique, true, generation);
+                let merged = if self.is_steams(game) {
+                    // Steam showed it already: only the pages follow
+                    let quietly = MergeOptions {
+                        always_update_interface: true,
+                        ..Default::default()
+                    };
+                    self.merge_with(game, unique, false, generation, quietly)
+                } else {
+                    self.merge(game, unique, true, generation)
+                };
                 if merged.is_err() && !ONLINE_SERVICES {
                     self.look_again(&changed);
                 }
@@ -1122,7 +1197,7 @@ impl Watcher {
             .app_id
             .as_deref()
             .is_some_and(|id| crate::achievement_rewards::progress(&self.db, id).is_some());
-        if known || !self.files_of(game, None, None).is_empty() {
+        if known || self.is_steams(game) || !self.files_of(game, None, None).is_empty() {
             return true;
         }
         let Some(executable) = Self::executable_of(game, None) else {
@@ -1446,7 +1521,7 @@ impl Watcher {
         if game.remote_id.is_none() {
             forget();
         }
-        Ok(new)
+        Ok(if self.is_steams(&game) { 0 } else { new })
     }
 
     /// A game's first sync again (game launch, executable change, add to
@@ -1502,7 +1577,7 @@ impl Watcher {
                     target: "achievements",
                     "file for {}: {} ({} unlocked)",
                     game.title,
-                    file.path.display(),
+                    in_log(file),
                     parsed.len()
                 );
             }
@@ -1520,7 +1595,7 @@ impl Watcher {
             Ok(new) => {
                 self.send_update(&game.shop, &game.object_id);
                 if !ONLINE_SERVICES {
-                    return (new, false);
+                    return (if self.is_steams(game) { 0 } else { new }, false);
                 }
             }
             Err(error) => {

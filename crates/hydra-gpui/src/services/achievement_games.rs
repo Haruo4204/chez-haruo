@@ -1,6 +1,7 @@
-//! Which games' achievements the app follows: the ones that didn't come from
-//! a store, each matched to its game on Steam. Reads only; nothing in a
-//! game's folder is changed.
+//! Which games' achievements the app follows: the Steam client's own, by what
+//! the client keeps on this PC, and the ones that didn't come from a store,
+//! each matched to its game on Steam. Reads only; nothing in a game's folder
+//! or in Steam's is changed.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -25,18 +26,35 @@ const TRY_AGAIN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Between two searches.
 const PAUSE: Duration = Duration::from_millis(400);
 
-static FOLLOWED: RwLock<Option<HashSet<String>>> = RwLock::new(None);
+static FOLLOWED: RwLock<Option<Followed>> = RwLock::new(None);
 /// The newest reading asked for; an older one stops.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// The game isn't a store's (any thread). No until the library was read.
-pub fn follows(shop: &str, object_id: &str) -> bool {
+#[derive(Clone, Default)]
+struct Followed {
+    /// The Steam client's own games.
+    steams: HashSet<String>,
+    /// The ones that didn't come from a store.
+    others: HashSet<String>,
+}
+
+/// The game is the Steam client's own (any thread).
+pub fn is_steams(shop: &str, object_id: &str) -> bool {
+    let key = keys::game(shop, object_id);
     FOLLOWED
         .read()
-        .ok()
-        .and_then(|f| Some(f.as_ref()?.contains(&keys::game(shop, object_id))))
-        .unwrap_or(false)
+        .is_ok_and(|f| f.as_ref().is_some_and(|f| f.steams.contains(&key)))
+}
+
+/// The game's achievements are followed (any thread). No until the library
+/// was read.
+pub fn follows(shop: &str, object_id: &str) -> bool {
+    let key = keys::game(shop, object_id);
+    FOLLOWED.read().is_ok_and(|f| {
+        f.as_ref()
+            .is_some_and(|f| f.steams.contains(&key) || f.others.contains(&key))
+    })
 }
 
 fn text<'a>(game: &'a Map<String, Value>, key: &str) -> &'a str {
@@ -106,12 +124,17 @@ pub fn refresh() {
         "achievement-games",
         move || {
             let stores = stores();
-            let followed: HashSet<String> = groups
-                .iter()
-                .filter(|group| data::origin(group, &stores) != data::Origin::Store)
-                .flat_map(|group| &group.members)
-                .map(|m| m.identity_key())
-                .collect();
+            let mut followed = Followed::default();
+            for group in &groups {
+                let store = data::origin(group, &stores) == data::Origin::Store;
+                for member in &group.members {
+                    if !store {
+                        followed.others.insert(member.identity_key());
+                    } else if member.str("shop") == Some("steam") {
+                        followed.steams.insert(member.identity_key());
+                    }
+                }
+            }
             let current = || ASKED.load(Ordering::SeqCst) == asked;
             if !current() {
                 return;
@@ -119,7 +142,7 @@ pub fn refresh() {
             if let Ok(mut now) = FOLLOWED.write() {
                 *now = Some(followed.clone());
             }
-            match_games(&db, &followed, &current);
+            match_games(&db, &followed.others, &current);
             if current() {
                 super::achievements::games_changed();
             }

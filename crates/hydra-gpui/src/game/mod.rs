@@ -527,6 +527,8 @@ pub struct GamePage {
     protondb: Option<Option<data::ProtonDb>>,
     similar: Option<Vec<data::Similar>>,
     achievements: Option<Vec<hydra_core::achievements::Achievement>>,
+    /// Nothing says which of them are unlocked.
+    achievements_unknown: bool,
     reviews: ReviewsState,
     leaderboard: lb::Leaderboard,
     leaderboards_enabled: bool,
@@ -691,6 +693,7 @@ impl GamePage {
                     && *id == page.achievement_target.1
                 {
                     page.achievements = Some(list.clone());
+                    page.achievements_unknown &= !list.iter().any(|a| a.unlocked);
                     page.lazy.invalidate();
                     cx.notify();
                 }
@@ -837,6 +840,7 @@ impl GamePage {
             store_art: (None, None),
             similar: None,
             achievements: None,
+            achievements_unknown: false,
             reviews: ReviewsState {
                 sort: "newest",
                 loading: true,
@@ -1387,9 +1391,11 @@ impl GamePage {
                 shop,
                 object_id,
                 list,
+                unknown,
             } => {
                 if (shop, object_id) == self.achievement_target {
                     self.achievements = Some(list);
+                    self.achievements_unknown = unknown;
                     self.lazy.invalidate();
                 }
             }

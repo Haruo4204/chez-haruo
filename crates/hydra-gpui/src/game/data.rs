@@ -51,6 +51,8 @@ pub enum Msg {
         shop: String,
         object_id: String,
         list: Vec<hydra_core::achievements::Achievement>,
+        /// Nothing says which are unlocked.
+        unknown: bool,
     },
 }
 
@@ -480,6 +482,7 @@ pub fn fetch_achievements(
                 shop,
                 object_id,
                 list,
+                unknown: false,
             });
         });
         return;
@@ -490,10 +493,12 @@ pub fn fetch_achievements(
     std::thread::spawn(move || {
         match crate::services::achievements::sync_and_get(&api, &db, &shop, &object_id) {
             Ok(list) => {
+                let unknown = crate::services::achievements::unlocks_unknown(&shop, &object_id);
                 let _ = tx.unbounded_send(Msg::Achievements {
                     shop,
                     object_id,
                     list,
+                    unknown,
                 });
             }
             Err(e) => log::error!(target: "renderer", "achievements: {e}"),

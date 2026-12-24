@@ -91,9 +91,15 @@ impl GamePage {
             .child(
                 div()
                     .text_color(hex(theme::BODY))
-                    .child(count_text(done, total)),
+                    .child(if self.achievements_unknown {
+                        unknown_text(total)
+                    } else {
+                        count_text(done, total)
+                    }),
             )
-            .child(pixel_bar(done as f32 / total as f32, 20, 14.0))
+            .when(!self.achievements_unknown, |d| {
+                d.child(pixel_bar(done as f32 / total as f32, 20, 14.0))
+            })
             .when(done == total, |d| d.child(trophy()))
             .children(latest)
             .into_any_element();
@@ -114,6 +120,11 @@ pub(crate) fn count_text(done: usize, total: usize) -> SharedString {
             ("total", (total as i64).into()),
         ],
     )
+}
+
+/// Said in place of a count of none, which would be a guess.
+pub(crate) fn unknown_text(total: usize) -> SharedString {
+    tr_with("rewards.unknown", &[("total", (total as i64).into())])
 }
 
 /// The game's trophy: everything is unlocked.

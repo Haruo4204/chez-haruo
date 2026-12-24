@@ -46,10 +46,12 @@ impl GamePage {
             return Vec::new();
         }
         let matched = games::matched(game);
+        let steams = games::is_steams(shop, object_id);
         let finder = self.options.as_ref().and_then(|o| o.finder.as_ref());
         let hint = match &matched {
             Match::Off => tr("rewards.option_off"),
             Match::None => tr("rewards.option_none"),
+            Match::Game(_) if steams => tr("rewards.option_steams"),
             Match::Game(name) => tr_with("rewards.option_game", &[("title", name.clone().into())]),
         };
         let change = button("options-achievements-change", ButtonTheme::Outline)
@@ -63,7 +65,7 @@ impl GamePage {
         let controls = div()
             .flex()
             .gap(px(8.))
-            .when(!off, |d| d.child(change))
+            .when(!off && !steams, |d| d.child(change))
             .when(!matches!(matched, Match::None), |d| {
                 d.child(
                     button("options-achievements-switch", ButtonTheme::Outline)

@@ -98,6 +98,10 @@ impl Events for AppEvents {
         super::achievement_games::follows(shop, object_id)
     }
 
+    fn is_steams(&self, shop: &str, object_id: &str) -> bool {
+        super::achievement_games::is_steams(shop, object_id)
+    }
+
     fn counted(&self) {
         ui_thread::invoke(crate::shell::reload_library);
     }
@@ -280,6 +284,14 @@ pub fn games_changed() {
             });
         }
     });
+}
+
+/// Steam's game, and nothing on this PC says what is unlocked in it
+/// (blocking).
+pub fn unlocks_unknown(shop: &str, object_id: &str) -> bool {
+    WATCHER
+        .get()
+        .is_some_and(|watcher| watcher.unlocks_unknown(shop, object_id))
 }
 
 /// A page now shows this game (`page`: "game" or "achievements").

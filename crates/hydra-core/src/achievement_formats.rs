@@ -475,3 +475,59 @@ pub fn process_nemirtingas_epic(bytes: &[u8], now: i64) -> Option<Vec<Unlock>> {
     }
     Some(unlocks)
 }
+
+#[cfg(test)]
+mod steam_tests {
+    use super::*;
+
+    fn node(name: &str, inside: &[u8]) -> Vec<u8> {
+        [&[0u8], name.as_bytes(), &[0], inside, &[8]].concat()
+    }
+
+    fn number(name: &str, value: i32) -> Vec<u8> {
+        [&[2u8], name.as_bytes(), &[0], &value.to_le_bytes()].concat()
+    }
+
+    fn words(name: &str, value: &str) -> Vec<u8> {
+        [&[1u8], name.as_bytes(), &[0], value.as_bytes(), &[0]].concat()
+    }
+
+    #[test]
+    fn reads_the_steam_clients_own_unlocks() {
+        let folder = std::env::temp_dir().join(format!("chez-steam-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let bit = |i: i32, name: &str| {
+            let inside = [words("name", name), number("bit", i)].concat();
+            node(&i.to_string(), &inside)
+        };
+        let bits = [bit(0, "ACH_A"), bit(1, "ACH_B"), bit(2, "ACH_C")].concat();
+        let schema = node("7", &node("stats", &node("3", &node("bits", &bits))));
+        // the first and the third, one without its time
+        let times = node("AchievementTimes", &number("2", 1_700_000_000));
+        let stats = node(
+            "cache",
+            &node("3", &[number("data", 0b101), times].concat()),
+        );
+        let file = folder.join("UserGameStats_5_7.bin");
+        std::fs::write(&file, stats).unwrap();
+        // nothing without the names
+        assert!(process_steam_stats(&file).is_none());
+        std::fs::write(folder.join("UserGameStatsSchema_7.bin"), schema).unwrap();
+        let found: Vec<(String, i64)> = process_steam_stats(&file)
+            .unwrap()
+            .into_iter()
+            .map(|u| (u.name, u.unlock_time))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("ACH_A".to_string(), 0),
+                ("ACH_C".to_string(), 1_700_000_000_000)
+            ]
+        );
+        // cut short, or something else: refused, never a crash
+        std::fs::write(&file, [0u8, 65, 66]).unwrap();
+        assert!(process_steam_stats(&file).is_none());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}
