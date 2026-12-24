@@ -15,6 +15,11 @@ Based on Hydra commit b6210dc.
   play time from Steam's own files.
 - **Added:** a storage manager, a search of Steam's store and of the user's
   own installer folders, and colour palettes.
+- **Achievements** without a server: from Steam's own files, and for other
+  games matched by name, with points and levels.
+- **Updates** come from this project's own signed releases, and always ask
+  first. Hydra's update address, test builds and reports are gone.
+- **Setup:** a Windows setup program (`packaging/windows/setup.iss`).
 - **Layout:** a menu across the top instead of the sidebar, a redesigned
   game page, a home page, and a Discover page that installs games.
 - **Sources:** the lists of downloads a user adds are matched to games on the
@@ -34,6 +39,9 @@ Based on Hydra commit b6210dc.
 ## Changed files
 
 - `.env.example` (removed)
+- `.github/ISSUE_TEMPLATE/bug.yml` (added)
+- `.github/ISSUE_TEMPLATE/config.yml` (added)
+- `.github/ISSUE_TEMPLATE/idea.yml` (added)
 - `.github/actions/linux-deps/action.yml` (removed)
 - `.github/cargo/per-commit.toml` (removed)
 - `.github/pull-request-template.md` (removed)
@@ -46,6 +54,7 @@ Based on Hydra commit b6210dc.
 - `.github/workflows/torrent-bridge-prebuilt.yml` (removed)
 - `.github/workflows/web-deploy.yml` (removed)
 - `.gitignore`
+- `CHANGELOG.md` (added)
 - `CONTRIBUTING.md`
 - `Cargo.lock`
 - `Cargo.toml`
@@ -134,6 +143,8 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-achievement-hook/src/natives.rs` (removed)
 - `crates/hydra-achievement-hook/src/store.rs` (removed)
 - `crates/hydra-analytics/src/event.rs`
+- `crates/hydra-archive/Cargo.toml`
+- `crates/hydra-archive/tests/hostile.rs` (added)
 - `crates/hydra-bp-data/Cargo.toml` (removed)
 - `crates/hydra-bp-data/data/relative-long.json` (removed)
 - `crates/hydra-bp-data/src/achievement_list.rs` (removed)
@@ -225,12 +236,19 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-cloud-save/src/upload.rs`
 - `crates/hydra-core/Cargo.toml`
 - `crates/hydra-core/build.rs`
+- `crates/hydra-core/src/achievement_catalogue.rs` (added)
+- `crates/hydra-core/src/achievement_files.rs`
+- `crates/hydra-core/src/achievement_formats.rs`
 - `crates/hydra-core/src/achievement_games.rs`
+- `crates/hydra-core/src/achievement_rewards.rs` (added)
+- `crates/hydra-core/src/achievement_store.rs`
 - `crates/hydra-core/src/achievement_watcher.rs`
+- `crates/hydra-core/src/achievements.rs`
 - `crates/hydra-core/src/api.rs`
 - `crates/hydra-core/src/big_picture.rs` (removed)
 - `crates/hydra-core/src/chat/friends.rs`
 - `crates/hydra-core/src/cloud_save_visibility.rs`
+- `crates/hydra-core/src/collection_order.rs`
 - `crates/hydra-core/src/config.rs`
 - `crates/hydra-core/src/debrid.rs`
 - `crates/hydra-core/src/dominant_color.rs` (removed)
@@ -265,6 +283,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-core/src/steam_apps.rs`
 - `crates/hydra-core/src/steam_shortcuts.rs`
 - `crates/hydra-core/src/storage.rs` (added)
+- `crates/hydra-core/src/store_catalogue.rs` (added)
 - `crates/hydra-core/src/support.rs`
 - `crates/hydra-core/src/system_power.rs` (removed)
 - `crates/hydra-core/src/test_mode.rs`
@@ -884,6 +903,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/components/checkbox.rs`
 - `crates/hydra-gpui/src/components/classic_disc.rs` (removed)
 - `crates/hydra-gpui/src/components/classics_onboarding.rs` (removed)
+- `crates/hydra-gpui/src/components/context_menu.rs`
 - `crates/hydra-gpui/src/components/download_icon.rs`
 - `crates/hydra-gpui/src/components/dropdown.rs`
 - `crates/hydra-gpui/src/components/error_fallback.rs`
@@ -896,11 +916,14 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/components/mod.rs`
 - `crates/hydra-gpui/src/components/modal.rs`
 - `crates/hydra-gpui/src/components/painted_line.rs` (added)
+- `crates/hydra-gpui/src/components/panel.rs` (added)
+- `crates/hydra-gpui/src/components/pixel_bar.rs` (added)
 - `crates/hydra-gpui/src/components/prompt.rs`
 - `crates/hydra-gpui/src/components/ra_connect.rs` (removed)
 - `crates/hydra-gpui/src/components/scroll_area.rs`
 - `crates/hydra-gpui/src/components/select.rs`
 - `crates/hydra-gpui/src/components/selectable_text.rs`
+- `crates/hydra-gpui/src/components/side_panel.rs` (added)
 - `crates/hydra-gpui/src/components/switch.rs`
 - `crates/hydra-gpui/src/components/text_field.rs`
 - `crates/hydra-gpui/src/components/tooltip.rs`
@@ -914,6 +937,8 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/emulation_saves/modals.rs` (removed)
 - `crates/hydra-gpui/src/frames.rs`
 - `crates/hydra-gpui/src/friends_window.rs`
+- `crates/hydra-gpui/src/game/achievement_options.rs` (added)
+- `crates/hydra-gpui/src/game/achievements_card.rs` (added)
 - `crates/hydra-gpui/src/game/actions.rs`
 - `crates/hydra-gpui/src/game/assets.rs`
 - `crates/hydra-gpui/src/game/bookmark_video.rs` (removed)
@@ -967,12 +992,15 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/library.rs`
 - `crates/hydra-gpui/src/library/drag.rs`
 - `crates/hydra-gpui/src/library/lead.rs` (added)
-- `crates/hydra-gpui/src/library/menu_keys.rs`
+- `crates/hydra-gpui/src/library/lists.rs` (added)
+- `crates/hydra-gpui/src/library/menu_keys.rs` (removed)
+- `crates/hydra-gpui/src/library/side.rs` (added)
 - `crates/hydra-gpui/src/library_modals.rs`
 - `crates/hydra-gpui/src/main.rs`
 - `crates/hydra-gpui/src/markdown.rs` (added)
 - `crates/hydra-gpui/src/nav.rs`
 - `crates/hydra-gpui/src/overlay.rs`
+- `crates/hydra-gpui/src/pages/achievement_list.rs` (added)
 - `crates/hydra-gpui/src/pages/achievements.rs`
 - `crates/hydra-gpui/src/pages/catalogue/data.rs`
 - `crates/hydra-gpui/src/pages/catalogue/items.rs`
@@ -980,6 +1008,8 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/pages/catalogue/onboarding.rs` (removed)
 - `crates/hydra-gpui/src/pages/catalogue/rail.rs`
 - `crates/hydra-gpui/src/pages/discover.rs` (added)
+- `crates/hydra-gpui/src/pages/discover/filters.rs` (added)
+- `crates/hydra-gpui/src/pages/discover/find.rs` (added)
 - `crates/hydra-gpui/src/pages/downloads.rs`
 - `crates/hydra-gpui/src/pages/home.rs`
 - `crates/hydra-gpui/src/pages/leaderboards/mod.rs`
@@ -1002,6 +1032,9 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/pages/recompilation/reviews.rs` (removed)
 - `crates/hydra-gpui/src/pages/recompilation/rom_sources.rs` (removed)
 - `crates/hydra-gpui/src/pages/settings/appearance.rs`
+- `crates/hydra-gpui/src/pages/settings/compat.rs`
+- `crates/hydra-gpui/src/pages/settings/debrid.rs`
+- `crates/hydra-gpui/src/pages/settings/developer.rs` (removed)
 - `crates/hydra-gpui/src/pages/settings/emulation.rs` (removed)
 - `crates/hydra-gpui/src/pages/settings/emulator_detail.rs` (removed)
 - `crates/hydra-gpui/src/pages/settings/emulator_setup.rs` (removed)
@@ -1013,7 +1046,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/pages/settings/logic.rs`
 - `crates/hydra-gpui/src/pages/settings/mod.rs`
 - `crates/hydra-gpui/src/pages/settings/play_times.rs` (added)
-- `crates/hydra-gpui/src/pages/settings/pr_builds.rs`
+- `crates/hydra-gpui/src/pages/settings/pr_builds.rs` (removed)
 - `crates/hydra-gpui/src/pages/settings/replacement.rs`
 - `crates/hydra-gpui/src/pages/settings/screenshots.rs`
 - `crates/hydra-gpui/src/pages/settings/sources.rs`
@@ -1036,6 +1069,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/screenshots/souvenir.rs`
 - `crates/hydra-gpui/src/search.rs`
 - `crates/hydra-gpui/src/services/achievement_export.rs`
+- `crates/hydra-gpui/src/services/achievement_games.rs` (added)
 - `crates/hydra-gpui/src/services/achievement_setup.rs`
 - `crates/hydra-gpui/src/services/achievements.rs`
 - `crates/hydra-gpui/src/services/analytics.rs`
@@ -1049,6 +1083,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/services/classics_scan.rs` (removed)
 - `crates/hydra-gpui/src/services/cloud_saves.rs`
 - `crates/hydra-gpui/src/services/collection_modals.rs`
+- `crates/hydra-gpui/src/services/collections.rs`
 - `crates/hydra-gpui/src/services/common_redist.rs`
 - `crates/hydra-gpui/src/services/decky.rs`
 - `crates/hydra-gpui/src/services/deeplink.rs`
@@ -1081,10 +1116,13 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/services/notify.rs`
 - `crates/hydra-gpui/src/services/play_times.rs` (added)
 - `crates/hydra-gpui/src/services/power_save.rs`
+- `crates/hydra-gpui/src/services/pr_builds.rs` (removed)
 - `crates/hydra-gpui/src/services/prefs.rs`
 - `crates/hydra-gpui/src/services/ps4_pkg.rs` (removed)
 - `crates/hydra-gpui/src/services/quit.rs`
 - `crates/hydra-gpui/src/services/realtime.rs`
+- `crates/hydra-gpui/src/services/safety.rs` (added)
+- `crates/hydra-gpui/src/services/signature.rs` (added)
 - `crates/hydra-gpui/src/services/steam_browser.rs`
 - `crates/hydra-gpui/src/services/steam_install_watch.rs`
 - `crates/hydra-gpui/src/services/steam_openid.rs`
@@ -1105,6 +1143,8 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/test_script.rs` (added)
 - `crates/hydra-gpui/src/theme.rs`
 - `crates/hydra-gpui/src/titlebar.rs`
+- `crates/hydra-gpui/src/update_callout.rs`
+- `crates/hydra-gpui/src/update_indicator.rs`
 - `crates/hydra-gpui/src/whats_new.rs`
 - `crates/hydra-i18n/Cargo.toml`
 - `crates/hydra-i18n/data/date-distance.json`
@@ -1117,6 +1157,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-launch/src/achievement_hook.rs` (removed)
 - `crates/hydra-launch/src/anticheat.rs` (removed)
 - `crates/hydra-launch/src/galaxy.rs` (removed)
+- `crates/hydra-launch/src/installer.rs` (added)
 - `crates/hydra-launch/src/lib.rs`
 - `crates/hydra-launch/src/overlay/browser.rs` (removed)
 - `crates/hydra-launch/src/overlay/clock.rs` (removed)
@@ -1222,12 +1263,27 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-store/src/html.rs`
 - `crates/hydra-store/src/lib.rs`
 - `crates/hydra-store/src/times.rs` (added)
-- `crates/hydra-update/build.rs`
-- `docs/PROGRESS.md` (added)
+- `crates/hydra-update/Cargo.toml`
+- `crates/hydra-update/build.rs` (removed)
+- `crates/hydra-update/src/apply.rs`
+- `crates/hydra-update/src/download.rs`
+- `crates/hydra-update/src/health.rs`
+- `crates/hydra-update/src/lib.rs`
+- `crates/hydra-update/src/manifest.rs`
+- `crates/hydra-update/src/pr_builds.rs` (removed)
+- `crates/hydra-update/src/releases.rs` (removed)
+- `crates/hydra-update/src/stage.rs`
+- `crates/hydra-update/src/tests.rs` (added)
+- `crates/hydra-update/src/verify.rs`
+- `docs/achievements.png` (added)
 - `docs/development.md`
-- `docs/screenshot-game.png` (added)
+- `docs/discover.png` (added)
+- `docs/game.png` (added)
+- `docs/home.png` (added)
+- `docs/library.png` (added)
 - `docs/screenshot.png` (removed)
 - `packaging/aur/PKGBUILD` (removed)
+- `packaging/windows/setup.iss` (added)
 - `resources/achievement.wav`
 - `resources/icon.png`
 - `resources/message.wav` (added)
@@ -1267,3 +1323,7 @@ Based on Hydra commit b6210dc.
 - `tools/overlay-shaders.sh` (removed)
 - `tools/package/package-linux.sh`
 - `tools/package/package-windows.ps1`
+- `tools/release/manifest.py` (removed)
+- `tools/release/publish.ps1` (added)
+- `tools/run-hidden.ps1`
+- `tools/test.ps1` (added)

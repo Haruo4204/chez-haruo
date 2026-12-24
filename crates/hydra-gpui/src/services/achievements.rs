@@ -221,6 +221,10 @@ pub fn play_sound() {
 
 /// Steam's install folder.
 fn steam_path() -> Option<PathBuf> {
+    // a fixture, as in hydra_core::steam_apps
+    if let Some(path) = std::env::var_os("HYDRA_STEAM_PATH").filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
     #[cfg(windows)]
     {
         use winreg::RegKey;

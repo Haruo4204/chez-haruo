@@ -1,37 +1,69 @@
 <div align="center">
 
-<img src="resources/icon.png" width="112" alt="" />
+<img src="resources/icon.png" width="128" alt="A pixel arcade cabinet" />
 
 # Chez Haruo
 
 **All the games on your PC in one place.**
 
-A local-first game library for Windows: it finds what you have installed,
-starts it, keeps track of your hours, and helps you install more.
+A local-first game library for Windows. It finds what you have installed,
+starts it, counts your hours, follows your achievements and helps you find
+the next one.
+
+[Download](../../releases/latest) · [First steps](#first-steps) ·
+[Privacy](#privacy) · [Build it yourself](#build-it-yourself) ·
+[What changed](CHANGELOG.md)
 
 </div>
 
-![A game's page](docs/screenshot-game.png)
+![The library, with search and filters on the right](docs/library.png)
 
-Chez Haruo is a personal, modified version of
-[Hydra](https://github.com/hydralauncher/hydra). It is not made, endorsed or
-supported by the Hydra team. [FORK.md](FORK.md) lists what differs.
+> Chez Haruo is a personal, modified version of
+> [Hydra](https://github.com/hydralauncher/hydra). It is not made, endorsed or
+> supported by the Hydra team. [FORK.md](FORK.md) lists what differs.
+
+## Contents
+
+- [What it does](#what-it-does)
+- [What it doesn't do](#what-it-doesnt-do)
+- [Install](#install)
+- [First steps](#first-steps)
+- [Sources](#sources)
+- [Achievements](#achievements)
+- [Updates](#updates)
+- [Safety](#safety)
+- [Privacy](#privacy)
+- [Known limits](#known-limits)
+- [Build it yourself](#build-it-yourself)
+- [How it is put together](#how-it-is-put-together)
+- [Releasing](#releasing)
+- [License](#license)
 
 ## What it does
 
-- **Finds your games.** It reads what Steam, Epic Games, Riot and others have
-  installed, and can look through your own folders. Nothing is moved.
-- **Starts them.** Play from the home page, the library or the search bar.
-  Steam and Epic games still start through their own launcher.
-- **Counts your hours**, using Steam's own numbers for Steam games. You can
-  correct the rest.
-- **Shows useful pages** for each game: pictures, details, system
-  requirements, size on disk and how long it takes.
-- **Manages space.** Storage shows what fills each drive, and can move or
-  uninstall games.
-- **Installs games** from Steam, from your own installers, or from lists of
-  downloads (*sources*) that you add.
-- **Looks like an arcade**, in eight colour palettes.
+| | |
+|---|---|
+| **Finds your games** | Reads what Steam, Epic Games, Riot and other launchers installed, and can look through folders you pick. Nothing is moved. |
+| **Starts them** | From the home page, the library or the search (<kbd>Ctrl</kbd>+<kbd>K</kbd>). Steam and Epic games still start through their own launcher. |
+| **Keeps them in order** | Your own lists, sorting, a custom order, and filters for where a game came from. |
+| **Counts your hours** | Steam's own numbers for Steam games. You can correct the rest. |
+| **Follows achievements** | With points, levels and a trophy for a finished list. |
+| **Finds the next game** | Discover searches Steam's store by genre, players, rating and release date, and has the Game of the Year winners. |
+| **Shows the details** | Pictures, description, system requirements, size on disk and how long a game takes. |
+| **Manages space** | Storage shows what fills each drive, and can move or uninstall games. |
+| **Installs games** | From Steam, from your own installers, or from lists of downloads (*sources*) that you add. |
+| **Looks like an arcade** | Pixel letters, drawn icons and eight colour palettes. |
+
+| Discover | A game's page |
+|---|---|
+| ![Discover](docs/discover.png) | ![A game's page](docs/game.png) |
+
+| Home | Achievements |
+|---|---|
+| ![Home](docs/home.png) | ![A game's achievements](docs/achievements.png) |
+
+<sub>The pictures use a made-up library. Game names, pictures and logos belong
+to their owners.</sub>
 
 ## What it doesn't do
 
@@ -46,23 +78,50 @@ an anti-cheat behaves, but nothing here touches a running game.
 
 ## Install
 
-There is no ready-made download yet: [build it](#build) for now. Windows 10 or
-11, 64-bit. Linux code from Hydra is still in the repository but isn't tested.
+You need Windows 10 (version 1809 or newer) or Windows 11, 64-bit.
 
-## Use
+1. Get `Chez-Haruo-Setup-<version>.exe` from the
+   [newest release](../../releases/latest).
+2. Open it. It installs only for you, and needs no administrator rights.
 
-1. Open the app. Your installed games appear by themselves.
-2. Something missing? Press **+**: choose its program, or let the app look
-   through folders you pick.
-3. To install from a list of downloads, open **Settings > Sources**, press
-   **Add a source** and paste the address of its `.json` file. Matching games
-   then offer **Install**.
-4. **Settings** also has the palettes, the downloads folder, the speed limit
-   and **Storage**.
+**Windows may say "Windows protected your PC".** The setup file isn't signed
+with a paid certificate, so Windows doesn't know who made it. If you got it
+from this page, choose **More info**, then **Run anyway**. If you got it
+anywhere else, don't.
 
-Ctrl+K opens the search. Tab, Enter and Esc work everywhere.
+**Without installing:** unpack the `.zip` from the same page and open
+`Chez Haruo.exe`. To keep your library in that folder as well, make an empty
+folder called `data` beside the program before you first open it.
 
-### Format of a source
+**Uninstalling** (Windows Settings > Apps) removes the program. Your games
+stay, and it asks whether your library list and settings should stay too.
+
+## First steps
+
+1. Open the app. The games you have installed appear by themselves.
+2. Something missing? Press **Add a game**: choose its program, or let the app
+   look through folders you pick.
+3. Open **Discover** to look for something new. **Save** keeps a game under
+   *Want to play*.
+4. **Settings** has the palettes, the downloads folder, the speed limit, your
+   sources and **Storage**.
+
+Tab, Enter and Esc work everywhere.
+
+### How long a game takes
+
+- Without any setup, a game shows its **typical playtime** from
+  [SteamSpy](https://steamspy.com): half of its players on Steam have played
+  longer. It isn't the time to finish the game, and the page says so.
+- For **main story, extras and completionist** times, add a free key from
+  [IGDB](https://api-docs.igdb.com/#getting-started) in **Settings > Library**.
+- You can also type your own.
+
+## Sources
+
+A source is a list of downloads somebody publishes as a `.json` file. The app
+comes with none. Add one in **Settings > Sources** by its `https` address;
+matching games then offer **Install**.
 
 ```json
 {
@@ -79,34 +138,80 @@ Ctrl+K opens the search. Tab, Enter and Esc work everywhere.
 ```
 
 Links may be magnet links, or `https` links to `.zip`, `.7z`, `.rar`, `.exe` or
-`.msi` files.
+`.msi` files. Only add a source you trust, and only download what you have the
+right to: a source decides what ends up on your PC.
 
-### How long to beat
+## Achievements
 
-- Without any setup, a game shows its **typical playtime** from
-  [SteamSpy](https://steamspy.com): half of its players on Steam have played
-  longer. It isn't the time to finish the game, and the page says so.
-- For **main story, extras and completionist** times, add a free key from
-  [IGDB](https://api-docs.igdb.com/#getting-started) in **Settings > Library**.
-- You can also type your own.
+- **Steam games:** read from the files Steam keeps on this PC, for the account
+  it used last. No Steam login is needed and nothing in Steam is changed. When
+  Steam has saved nothing about a game here, the app shows the list and says
+  that the unlocked ones can't be read.
+- **Other games:** matched to the same game on Steam by name. An unlock shows
+  when the game saves it somewhere the app can read. Some never do.
+- Rare achievements give more points. Points add up to a level, and a finished
+  list gives a trophy. It is all just for you, on your PC.
+
+## Updates
+
+When a new version is out, a window says what is new. **Update now** downloads
+it; nothing is downloaded before that. **Later** leaves you alone until the
+next start or a newer version. It never appears while a game is running.
+**Settings > About** can look for an update at any time.
+
+An update is only accepted when it is signed with this project's key and
+arrives unchanged. If the new version keeps crashing, the old one comes back.
+Your library and settings are not part of an update.
+
+## Safety
+
+What the app does to protect you:
+
+- Before a downloaded game first runs, Windows' antivirus checks its folder.
+  It is checked again when one of its program files changes.
+- Installers start only after you say yes, through Windows' normal check, and
+  the question names the verified publisher or says that it is unknown.
+- Downloaded programs keep Windows' "from the internet" mark.
+- An archive can't write outside the folder it is unpacked into.
+- A link on a web page can't start a game without asking you.
+- Games from stores and games from elsewhere don't run at the same time.
+
+**This lowers the risk. It doesn't remove it.** The app is not a sandbox: a
+program from a bad source can still do harm once you run it, and an antivirus
+doesn't know every threat. Found a hole? See [SECURITY.md](SECURITY.md).
 
 ## Privacy
 
-Your library, hours and settings stay in `%APPDATA%\chezharuo` on your PC. The app
-connects to:
+Your library, hours and settings stay on your PC, in `%APPDATA%\chezharuo`. The
+app connects to:
 
 | To | For | Sent |
 |---|---|---|
-| Steam's store | search, pictures, details | the game's number, or what you search |
+| Steam | search, pictures, details, lists of achievements | the game's number, or what you search |
 | SteamSpy, IGDB | how long games take (can be turned off) | the game's number or name |
-| Twitch (only with an IGDB key) | signing in to IGDB, which Twitch runs | the key you typed |
+| Twitch, only with an IGDB key | signing in to IGDB, which Twitch runs | the key you typed |
 | Epic's store | details of your Epic games | the game's Epic name |
+| Steam250 | **Surprise me** | an ordinary web request |
+| GitHub | looking for a new version of this app | an ordinary web request |
 | the sources you add, and the hosts they link to | lists and downloads | an ordinary web request |
 | other people, for torrents | downloading | your IP address, as with any torrent |
 
 An IGDB key is stored encrypted for your Windows account.
 
-## Build
+## Known limits
+
+- Windows warns about the setup file, because it isn't signed with a paid
+  certificate.
+- Achievements of games that aren't Steam's depend on what the game writes.
+- Story times from IGDB need your own key, and were only tested against a
+  stand-in for IGDB.
+- Not tested with real files yet: a large torrent, archives in several parts,
+  and `.exe` installers from a source.
+- Only Windows is tested. Hydra's code for Linux and macOS is still in the
+  repository, unused.
+- The app is in English only.
+
+## Build it yourself
 
 You need Windows, [Rust](https://rustup.rs) (stable), Visual Studio's C++ build
 tools, CMake, LLVM, and [vcpkg](https://github.com/microsoft/vcpkg) with FFmpeg
@@ -118,23 +223,63 @@ vcpkg install "ffmpeg[core,avcodec,avformat,avfilter,avdevice,swscale,swresample
 cargo run -p hydra-gpui
 ```
 
-Tests: `cargo test --workspace`. A folder to share:
-`powershell -File tools\package\package-windows.ps1`. More in
-[docs/development.md](docs/development.md).
+| To | Run |
+|---|---|
+| test everything | `powershell -File tools\test.ps1` |
+| make the zip | `powershell -File tools\package\package-windows.ps1` |
+| make the zip and the setup file | the same with `-Setup` (needs [Inno Setup 7](https://jrsoftware.org/isinfo.php)) |
 
-## Known limits
+[docs/development.md](docs/development.md) has the rest: rules, test switches,
+and how the code is laid out.
 
-- Windows may warn about the program, as it isn't signed.
-- The app doesn't update itself.
-- Story times from IGDB need your own key.
-- Some settings and texts that only matter on Linux are Hydra's.
+## How it is put together
 
-[docs/PROGRESS.md](docs/PROGRESS.md) has the full list, with what was tested
-and how.
+Rust throughout, with the window drawn by
+[GPUI CE](https://crates.io/crates/gpui-ce). There is no browser inside.
+
+```mermaid
+flowchart TD
+    UI["hydra-gpui<br/>window, pages, services"]
+    CORE["hydra-core<br/>library, scan, achievements, sources"]
+    DB[("hydra-db<br/>data on this PC")]
+    STORE["hydra-store<br/>Steam's store, playtimes"]
+    DL["hydra-downloads<br/>queue, file hosts"]
+    TOR["hydra-torrent<br/>libtorrent"]
+    ARC["hydra-archive<br/>zip, 7z, rar"]
+    LAUNCH["hydra-launch<br/>starting and watching games"]
+    UPD["hydra-update<br/>signed updates"]
+
+    UI --> CORE
+    UI --> STORE
+    UI --> DL
+    UI --> LAUNCH
+    UI --> UPD
+    CORE --> DB
+    DL --> TOR
+    DL --> ARC
+```
+
+| Folder | What is in it |
+|---|---|
+| `crates/` | the app; most names still say `hydra`, to stay close to the original |
+| `assets/` | the texts |
+| `packaging/windows/` | the setup program |
+| `tools/` | building, packaging, the logo and releases |
+| `third_party/` | patched copies of two libraries |
+| `web/` | Hydra's web version, unused here |
+
+## Releasing
+
+For the owner: raise `VERSION`, write what is new in
+[CHANGELOG.md](CHANGELOG.md), commit, then run `tools\release\publish.ps1`. It
+tests, builds, signs and publishes; everybody's copy finds the new version by
+itself. [docs/development.md](docs/development.md#releasing) explains the
+signing key.
 
 ## License
 
 [Apache License 2.0 with the Commons Clause](LICENSE), like Hydra: you may use,
-change and share it, but not sell it. Bundled parts keep their own licences,
-listed in [NOTICE](NOTICE). Game names, pictures and logos belong to their
-owners.
+change and share it, but not sell it. Thanks to the
+[Hydra](https://github.com/hydralauncher/hydra) contributors, whose work this
+is built on. Bundled parts keep their own licences, listed in
+[NOTICE](NOTICE). Game names, pictures and logos belong to their owners.

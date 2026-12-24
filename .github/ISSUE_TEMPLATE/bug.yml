@@ -1,0 +1,33 @@
+name: Something is wrong
+description: A bug, a crash, or something that doesn't do what it says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a security problem? Use **Report a vulnerability** in the Security tab instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: It is in Settings > About.
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+  - type: textarea
+    id: more
+    attributes:
+      label: Pictures or logs
+      description: Logs are in %APPDATA%\chezharuo\logs. They can hold names of your games and folders, so look before you share them. Please don't link to downloads or sources.

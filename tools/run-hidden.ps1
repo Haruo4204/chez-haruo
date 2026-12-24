@@ -39,7 +39,18 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
+[ComImport, Guid("56FDF342-FD6D-11d0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface ITaskbarList { void HrInit(); void AddTab(IntPtr h); void DeleteTab(IntPtr h); void ActivateTab(IntPtr h); void SetActiveAlt(IntPtr h); }
+
 public static class NeoRun {
+    // no taskbar button either, or the person at the PC clicks and closes it
+    static ITaskbarList bar;
+    static void OffTaskbar(IntPtr h) {
+        try {
+            if (bar == null) { bar = (ITaskbarList)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("56FDF344-FD6D-11d0-958A-006097C9A090"))); bar.HrInit(); }
+            bar.DeleteTab(h);
+        } catch (COMException) { }
+    }
     public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
@@ -88,7 +99,7 @@ public static class NeoRun {
                     // HWND_BOTTOM, SWP_NOSIZE | SWP_NOACTIVATE. Far left, so
                     // a later resize (the test window grows to its client
                     // size after it shows) can't reach the desktop.
-                    SetWindowPos(h, new IntPtr(1), -8000, 0, 0, 0, 0x0011);
+                    SetWindowPos(h, new IntPtr(1), -8000, 0, 0, 0, 0x0011); OffTaskbar(h);
                     var title = new System.Text.StringBuilder(256); GetWindowText(h, title, 256);
                     log.Add(String.Format("{0} ms: window '{5}' {1}x{2} at {3},{4} moved off the desktop", sw.ElapsedMilliseconds, w, r.B - r.T, r.L, r.T, title));
                 }

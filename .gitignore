@@ -33,5 +33,6 @@ node_modules/
 *.pfx
 *.p12
 *.key
+*.pem
 /installer-output/
 /hydra-db/

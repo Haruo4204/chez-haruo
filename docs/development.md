@@ -78,15 +78,12 @@ tools/bundle.sh                                           # macOS .app (dev buil
 tools/package/package-linux.sh                            # release AppImage
 ```
 
-Windows: `tools/package/package-windows.ps1` (release zip). Both strip the
+Windows: `tools/package/package-windows.ps1` (release zip; `-Setup` for the setup
+program too, with Inno Setup 7). Both strip the
 build machine's paths and check the package for them.
 
 On Windows, `. tools/env-windows.ps1` first; `--features console` keeps a
 console for the logs.
-
-Big Picture on Windows uses SDL's controller drivers and mapping database.
-Set `SDL_GAMECONTROLLERCONFIG_FILE` to an SDL mapping file before launching
-Hydra to add or override mappings for a device.
 
 Arguments: `--path <route>`, `--locale <code>`, `--size WxH`, `--hidden`
 (no visible window, for scripted runs), `--quit-after <seconds>`.
@@ -108,12 +105,37 @@ Optional environment:
 | `HYDRA_CLOUD_SAVE_MOCK=<state>` | Sample cloud save data, no network (see `src/cloud_save/ui.rs`). |
 | `HYDRA_DEV_*` | Screens and states opened for checks (each is read where it applies; search `crates/` for the name). |
 | `HYDRA_ANALYTICS_DEBUG=1` | Prints every analytics event instead of sending it, in any build. Nothing is stored. |
-| `HYDRA_UPDATE_RELEASES_FEED` | The release feed the updater reads (default: the API's `/neo/releases`); `off` turns it off. With `HYDRA_UPDATE_PUBLIC_KEY` and `HYDRA_UPDATE_INSTALL_DIR` (a fixture folder) it drives the whole update against a local feed. |
+| `HYDRA_UPDATE_FEED_URL`, `HYDRA_UPDATE_PUBLIC_KEY`, `HYDRA_UPDATE_INSTALL_DIR` | Debug builds only (the last in any build): the folder with `latest.yml`, the key it is signed with, and the folder an update goes into. They drive a whole update against a local server. |
 
 ## Releasing
 
-`tools/package/package-windows.ps1` makes a zip to share, unsigned. The
-**Build** workflow runs the tests and a release build on GitHub, by hand.
+Building and signing happen on the owner's PC, so the signing key never goes
+to GitHub.
+
+1. Raise the number in `VERSION`.
+2. Add a `## <version>` section to `CHANGELOG.md`: its lines are what people
+   read in the update window.
+3. Commit, and push to `main`.
+4. Run `powershell -File tools\release\publish.ps1`. It stops unless
+   everything is committed and pushed and the version is new. Then it runs all
+   tests, builds the zip and the setup file, signs `latest.yml` and publishes
+   the release. `-DryRun` does everything but publish, and leaves the files in
+   `target\package`.
+
+**How an update reaches people.** The app reads `latest.yml` and
+`latest.yml.sig` from the newest release of `hydra_brand::REPOSITORY`. The
+signature is checked before anything in the file is read; then the zip's size
+and SHA-512. Only a higher version counts. GitHub doesn't show the releases of
+a private repository to others, so updates work for them once it is public.
+
+**The signing key** is an Ed25519 key in
+`%USERPROFILE%\chezharuo-signing\update-key.pem`; `-Key` names another place.
+`hydra_brand::UPDATE_KEY` is its public half. Keep a copy somewhere safe and
+offline. Without it, the copies people have can't be updated any more; anybody
+who gets it can sign a false update. To replace a key while you still have it,
+publish a version signed with the old key that carries the new public half.
+
+The **Build** workflow runs the tests and a release build on GitHub, by hand.
 
 ## Validating work
 
@@ -133,10 +155,9 @@ Cargo.toml                    workspace (shared dependency versions, profiles)
 VERSION                       the app version (read by hydra-core, hydra-gpui, tools/package)
 crates/hydra-gpui/            the app (binary `hydra`)
   src/main.rs                 startup, windows, arguments
-  src/shell.rs                the main window: title bar, sidebar, routes, layers
+  src/shell.rs                the main window: title bar, routes, layers
   src/pages/                  the pages (catalogue, library, profile, settings, ...)
   src/game/                   the game page
-  src/big_picture/            Big Picture mode
   src/components/             shared widgets (buttons, modals, menus, scroll area, ...)
   src/services/               API, realtime, notifications, integrations, ...
   assets/                     icons, images and fonts embedded in the binary
@@ -147,20 +168,22 @@ crates/hydra-media/           image loader, video engine
 crates/hydra-store/           Steam store client, Hydra API artwork, Steam HTML
 crates/hydra-launch/          launching games, process watching
 crates/hydra-downloads/, hydra-torrent/, hydra-archive/, hydra-cloud-save/,
-hydra-emulators/, hydra-epic/, hydra-capture/
+hydra-epic/, hydra-capture/
   (hydra-torrent/bridge/ is the C++ libtorrent bridge)
-assets/                       the locales (shared with web/), Big Picture's
-                              locales and sounds
+assets/                       the texts (assets/locales/en)
 web/                          Hydra in the browser (Vite + React; web/README.md)
 resources/                    the app and tray icons, sounds, Legendary's and umu's notices
 about.toml, about.hbs         cargo-about's settings and template (the packages' Rust licenses)
 binaries/                     sidecars (see "Sidecars")
 epic-prerequisite-runner/     the Windows helper Epic prerequisites run through on Linux
-packaging/                    the Linux desktop file, the macOS icon
+packaging/                    the Windows setup program (setup.iss), the Linux desktop
+                              file, the macOS icon
 tools/
   bundle.sh                   macOS .app bundle for local testing
   env-windows.ps1             Windows build environment (vcpkg, FFmpeg)
-  package/                    release packages (Windows zip, AppImage, deb)
+  package/                    release packages (Windows zip and setup, AppImage, deb)
+  release/publish.ps1         publishes a version
+  test.ps1                    builds and runs every test
   run-hidden.ps1, window-shot.ps1   hidden test runs and window captures (Windows)
 ```
 
@@ -169,8 +192,7 @@ from Octicons, Phosphor or Lucide at the size it is drawn, keeping its
 `width`, `height` and `viewBox`. Write every `currentColor` as `#ffffff`, and
 give the root `<svg>` an `xmlns="http://www.w3.org/2000/svg"` and a
 `fill="#ffffff"` when it has none (GPUI tints the alpha mask, so any opaque
-color works). Save it as `<name>.svg`; Big Picture's Phosphor icons are
-`bp-<name>.svg`, with `-bold` or `-fill` for the other weights.
+color works). Save it as `<name>.svg`.
 
 ## Conventions
 

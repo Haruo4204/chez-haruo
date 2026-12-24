@@ -1,0 +1,17 @@
+# What changed
+
+The newest version is on top. `tools/release/publish.ps1` shows a version's
+lines in the update window, so write them for the people who use the app.
+
+## 1.1.0
+
+- Search, lists and filters now sit on the right, beside your games
+- Steam games show their achievements, points and levels
+- A new logo: an arcade cabinet
+- A setup file, and updates from inside the app that always ask first
+- Safer downloads: installers show who made them, and links from web pages ask before they start a game
+- Large searches in Discover, with genres, ratings and Game of the Year winners
+
+## 1.0.0
+
+- The first version, only for its maker

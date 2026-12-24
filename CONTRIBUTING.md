@@ -6,8 +6,7 @@ commit you built.
 
 Before sending a change:
 
-- run `cargo fmt`, `cargo clippy --workspace --all-targets` and
-  `cargo test --workspace`;
+- run `cargo fmt` and `powershell -File tools\test.ps1`;
 - keep to the rules in [docs/development.md](docs/development.md): nothing is
   injected into games, no source comes with the app, and no downloaded
   installer runs without a yes.
