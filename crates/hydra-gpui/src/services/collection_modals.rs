@@ -261,7 +261,7 @@ fn open_rename(id: &str, name: &str, on_change: Option<OnChange>, cx: &mut App) 
             cancel_label: tr("sidebar.cancel"),
             max_len: Some(60),
             needs_text: true,
-            submit_on_enter: false,
+            submit_on_enter: true,
             on_submit: Rc::new(move |text, _, cx| rename(&id, &original, &text, cx)),
         },
         cx,
