@@ -30,7 +30,9 @@ fn palettes(cx: &mut Context<SettingsPage>) -> AnyElement {
         let selected = p.id == active;
         div()
             .id(p.id)
-            .w(px(164.))
+            .flex_grow(1.)
+            .flex_basis(gpui::relative(0.22))
+            .min_w(px(150.))
             .p(px(12.))
             .flex()
             .flex_col()
@@ -240,7 +242,7 @@ impl SettingsPage {
     /// `div.settings-appearance`: the actions, then the cards (or the
     /// placeholder).
     pub(super) fn appearance_group(&mut self, cx: &mut Context<Self>) -> super::Group {
-        let group = super::group(tr("settings.appearance"));
+        let group = super::group(tr("settings.colors"));
         let animate = self.check(
             "alwaysAnimate",
             tr("settings.always_animate"),
@@ -256,7 +258,7 @@ impl SettingsPage {
             .into_any_element();
         // Hydra's theme store is an online service
         if !hydra_core::config::ONLINE_SERVICES && self.themes.is_empty() {
-            return group.child(palettes).child(animate);
+            return group.child(palettes);
         }
         let empty = self.themes.is_empty();
         let actions = div().flex().justify_between().items_center().child(

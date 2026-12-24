@@ -102,7 +102,7 @@ right to: a source decides what ends up on your PC.
 When a new version is out, a window says what is new. **Update now** downloads
 it; nothing is downloaded before that. **Later** leaves you alone until the
 next start or a newer version. It never appears while a game is running.
-**Settings > General**, under About, can look for an update at any time.
+**Settings > About** can look for an update at any time.
 
 An update is only accepted when it is signed with this project's key and
 arrives unchanged. If the new version keeps crashing, the old one comes back.

@@ -126,9 +126,18 @@ pub fn save(window: &Window) {
     let _ = app::db().put(keys::SCREEN_STATE, &state);
 }
 
-/// The first page of a new main window.
+/// The first page of a new main window: the one chosen in Settings.
 pub fn start_path() -> String {
-    "/library".into()
+    let chosen = prefs::get();
+    match chosen.get("startPage").and_then(|page| page.as_str()) {
+        Some("library") => "/library?view=all",
+        Some("discover") => "/discover",
+        // (a build without friends opens Home)
+        Some("friends") if !hydra_brand::FRIENDS_SERVER.is_empty() => "/friends",
+        Some("downloads") => "/downloads",
+        _ => "/library",
+    }
+    .into()
 }
 
 /// The window's close button: save the bounds, then quit

@@ -140,6 +140,19 @@ impl SettingsPage {
                     ),
                 );
             }
+            if self.igdb.is_none() {
+                return div().child(crate::components::panel::row(
+                    tr("settings.igdb_title"),
+                    Some(tr("settings.igdb_short")),
+                    button("igdb-open", ButtonTheme::Outline)
+                        .small(true)
+                        .label(tr("settings.igdb_add"))
+                        .on_click(cx.listener(|page, _, _, cx| {
+                            page.igdb_form(cx);
+                            cx.notify();
+                        })),
+                ));
+            }
             let form = self.igdb_form(cx);
             let (id, secret) = (form.id.clone(), form.secret.clone());
             let (visible, busy) = (form.secret_visible, form.busy);

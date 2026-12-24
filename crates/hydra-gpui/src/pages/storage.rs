@@ -1404,8 +1404,15 @@ impl Render for StoragePage {
             .gap(px(16.))
             .child(
                 div()
-                    .text_color(hex(theme::BODY))
-                    .child(tr("storage.description")),
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(super::settings::page_title(tr("storage.title")))
+                    .child(
+                        div()
+                            .text_color(hex(theme::BODY))
+                            .child(tr("storage.description")),
+                    ),
             )
             .child(
                 button("storage-refresh", ButtonTheme::Outline)

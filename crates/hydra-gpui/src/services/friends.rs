@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext, Context, Entity, Global};
 use hydra_core::friends::{
-    self, Choice, Entered, Error, Live, News, Overview, Person, Profile, Server, Shows, Status,
+    self, Choice, Entered, Error, Live, News, Overview, Person, Presence, Profile, Server, Shows,
+    Status,
 };
 use serde_json::{Value, json};
 
@@ -22,6 +23,9 @@ const GAMES_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Without the mouse or the keys for so long: away.
 const AWAY: Duration = Duration::from_secs(10 * 60);
 const LOOK: Duration = Duration::from_secs(30);
+/// The preferences for being told: on, and off, until changed.
+pub const ALERT_REQUESTS: &str = "friendRequestAlerts";
+pub const ALERT_PLAYING: &str = "friendPlayingAlerts";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -273,6 +277,16 @@ fn tell_games(cx: &mut App) {
     });
 }
 
+/// The game a friend is in now and wasn't before.
+fn started(before: &Presence, now: &Presence) -> Option<String> {
+    let game = now.game.as_ref()?;
+    let same = before
+        .game
+        .as_ref()
+        .is_some_and(|old| old.game == game.game);
+    (!same).then(|| game.title.clone())
+}
+
 #[cfg(windows)]
 fn idle() -> Duration {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
@@ -376,7 +390,17 @@ impl Friends {
             }
             News::Presence(id, presence) => {
                 match self.list.friends.iter_mut().find(|friend| friend.id == id) {
-                    Some(friend) => friend.presence = presence,
+                    Some(friend) => {
+                        let started = started(&friend.presence, &presence);
+                        friend.presence = presence;
+                        if let Some(game) = started
+                            && self.list.me.status != Choice::Busy
+                            && self.status.game.is_none()
+                            && app::preference(ALERT_PLAYING)
+                        {
+                            super::notify::friend_started_playing(&friend.name, None, Some(game));
+                        }
+                    }
                     None => self.read(cx),
                 }
                 // they started or left a game: their page has news
@@ -426,6 +450,14 @@ impl Friends {
                         if self.list.incoming.iter().all(|old| old.id != request.id) {
                             let name = request.name.clone().into();
                             toast::success(app::tr_with("friends.asks", &[("name", name)]), cx);
+                            // the window isn't in front to show it
+                            if cx.active_window().is_none()
+                                && list.me.status != Choice::Busy
+                                && super::prefs::get().get(ALERT_REQUESTS)
+                                    != Some(&Value::Bool(false))
+                            {
+                                super::notify::new_friend_request(&request.name, None);
+                            }
                         }
                     }
                 }
@@ -561,5 +593,30 @@ impl Friends {
     /// The account is erased on the server.
     pub fn erased(&mut self, cx: &mut Context<Self>) {
         self.signed_out(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_is_told_once() {
+        let playing = |game: &str| {
+            let game = hydra_core::friends::Playing {
+                game: game.into(),
+                title: format!("the game {game}"),
+                since: 0,
+            };
+            Presence {
+                game: Some(game),
+                ..Presence::default()
+            }
+        };
+        let none = Presence::default();
+        assert_eq!(started(&none, &playing("a")).as_deref(), Some("the game a"));
+        assert_eq!(started(&playing("a"), &playing("a")), None);
+        assert!(started(&playing("a"), &playing("b")).is_some());
+        assert_eq!(started(&playing("a"), &none), None);
     }
 }

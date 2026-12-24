@@ -69,13 +69,13 @@ pub fn tabs(
 /// The same choices one under another, the open one marked by a block.
 pub fn side_tabs(
     prefix: &str,
-    items: impl IntoIterator<Item = (&'static str, SharedString)>,
+    items: impl IntoIterator<Item = (&'static str, &'static str, SharedString)>,
     active: &str,
     on_tab: OnTab,
 ) -> Div {
     let tabs: Vec<AnyElement> = items
         .into_iter()
-        .map(|(id, label)| {
+        .map(|(id, glyph, label)| {
             let open = id == active;
             let on_tab = on_tab.clone();
             super::focus::keyboard_button(div().id(SharedString::from(format!("{prefix}-{id}"))))
@@ -83,6 +83,7 @@ pub fn side_tabs(
                 .px(px(16.))
                 .flex()
                 .items_center()
+                .gap(px(12.))
                 .border_l(px(2. * TAB_BAR))
                 .border_color(if open {
                     palette::accent()
@@ -99,6 +100,17 @@ pub fn side_tabs(
                 .when(!open, |d| d.hover(|s| s.text_color(hex(theme::MUTED))))
                 .cursor_pointer()
                 .on_click(move |_, window, cx| on_tab(id, window, cx))
+                .child(
+                    gpui::svg()
+                        .path(crate::assets::icon(glyph))
+                        .size(px(16.))
+                        .flex_none()
+                        .text_color(if open {
+                            palette::accent()
+                        } else {
+                            hex(theme::SUBTLE)
+                        }),
+                )
                 .child(label)
                 .into_any_element()
         })

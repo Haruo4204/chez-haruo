@@ -1,10 +1,12 @@
 //! pages/settings: the menu on the left and the scrolling groups, each a
 //! name over its panel of rows.
 
+mod about;
 pub(crate) mod account;
 mod appearance;
 pub(crate) mod compat;
 mod debrid;
+mod find;
 pub(crate) mod integrations;
 mod logic;
 mod play_times;
@@ -48,50 +50,75 @@ const SETTINGS_CATEGORY_KEY: &str = "settings-category";
 const SETTINGS_RADIUS: f32 = 8.0;
 const SETTINGS_INNER_RADIUS: f32 = SETTINGS_RADIUS - 1.0;
 /// The settings' column, however wide the window is.
-const COLUMN: f32 = 880.0;
+const COLUMN: f32 = 1000.0;
+/// The page the app opens on.
+const START_PAGE: &str = "startPage";
 const TRACKER_LINE_HEIGHT: f32 = 18.0;
 
 /// The categories in order. Without the online
 /// services: what works on this PC alone. The debrid services
 /// (Integrations) stay out.
-fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString)> {
+fn categories(cx: &gpui::App) -> Vec<(&'static str, &'static str, SharedString)> {
     if !ONLINE_SERVICES {
         let mut list = vec![
-            ("general", tr("settings.general")),
-            ("content_gameplay", tr("settings.library_appearance")),
-            ("downloads", tr("settings.downloads")),
-            ("download_sources", tr("sources.title")),
+            ("general", "home", tr("settings.general")),
+            ("appearance", "image", tr("settings.appearance")),
+            (
+                "content_gameplay",
+                "gamepad-2",
+                tr("settings.library_appearance"),
+            ),
+            ("downloads", "download", tr("settings.downloads")),
+            ("download_sources", "link", tr("sources.title")),
+            ("notifications", "bell", tr("settings.notifications")),
             // a page of its own
-            ("storage", tr("storage.title")),
+            ("storage", "hard-drive-18", tr("storage.title")),
+            ("about", "info-14", tr("settings.about")),
         ];
         if crate::services::friends::entity(cx).is_some() {
-            list.insert(4, ("friends", tr("friends.title")));
+            list.insert(6, ("friends", "people", tr("friends.title")));
         }
         // Wine and Proton
         if !cfg!(windows) {
-            list.push(("compatibility", tr("settings.compatibility")));
+            list.push(("compatibility", "tools-14", tr("settings.compatibility")));
         }
         return list;
     }
     let mut list = vec![
-        ("general", tr("settings.general")),
-        ("downloads", tr("settings.downloads")),
-        ("download_sources", tr("settings.download_sources")),
-        ("notifications", tr("settings.notifications")),
-        ("content_gameplay", tr("settings.content_gameplay")),
+        ("general", "home", tr("settings.general")),
+        ("downloads", "download", tr("settings.downloads")),
+        ("download_sources", "link", tr("settings.download_sources")),
+        ("notifications", "bell", tr("settings.notifications")),
+        (
+            "content_gameplay",
+            "gamepad-2",
+            tr("settings.content_gameplay"),
+        ),
     ];
     if crate::services::features::enabled("SCREENSHOTS") {
-        list.push(("screenshots", tr("settings.screenshots_category")));
+        list.push(("screenshots", "image", tr("settings.screenshots_category")));
     }
-    list.push(("integrations", tr("settings.integrations")));
-    list.push(("compatibility", tr("settings.compatibility")));
+    list.push(("integrations", "apps", tr("settings.integrations")));
+    list.push(("compatibility", "tools-14", tr("settings.compatibility")));
     if app::session(cx).read(cx).signed_in {
         list.push((
             "account_privacy",
+            "person",
             format!("{} & {}", tr("settings.account"), tr("settings.privacy")).into(),
         ));
     }
     list
+}
+
+/// A page's name, as large as the other pages'.
+pub(crate) fn page_title(text: SharedString) -> gpui::Div {
+    div()
+        .font_family(theme::PIXEL)
+        .font_features(theme::pixel_features())
+        .text_size(px(33.))
+        .line_height(px(40.))
+        .text_color(hex(theme::MUTED))
+        .child(text)
 }
 
 /// Downloads go to `path` from now on; `done` runs once they do.
@@ -120,7 +147,7 @@ pub(crate) fn set_default_folder(
 }
 
 /// How much of the page the menu takes.
-pub(crate) const MENU: f32 = 208.0;
+pub(crate) const MENU: f32 = 256.0;
 
 /// Settings' menu, also beside the Storage page.
 pub(crate) fn menu(active: &str, on_tab: panel::OnTab, cx: &gpui::App) -> gpui::Div {
@@ -177,6 +204,10 @@ pub struct SettingsPage {
     shots: screenshots::State,
     account_busy: bool,
     unblocking: bool,
+    /// The page the app opens on.
+    start_page: Select,
+    /// The search over every setting.
+    search: Entity<EditableTextState>,
     /// General's Appearance cards (the `themes` sublevel, newest first).
     themes: Vec<hydra_theme::store::Theme>,
     /// The last prefs filled into the fields (they refill on open).
@@ -190,9 +221,17 @@ impl SettingsPage {
         let max_speed = text_state(cx);
         let manual_trackers = text_state(cx);
         let trackers_url = text_state(cx);
+        let search = text_state(cx);
         let speed_focus = max_speed.read(cx).focus_handle(cx);
         let url_focus = trackers_url.read(cx).focus_handle(cx);
         let mut subs = vec![
+            cx.subscribe(
+                &search,
+                |page: &mut SettingsPage, _, _: &TextChanged, cx| {
+                    page.scroll.reset();
+                    cx.notify();
+                },
+            ),
             // the speed limit is saved while typing, and tidied up when its
             // field loses focus (a click on a checkbox doesn't take it)
             cx.subscribe(
@@ -265,6 +304,8 @@ impl SettingsPage {
             shots: Default::default(),
             account_busy: false,
             unblocking: false,
+            start_page: Select::default(),
+            search,
             themes: Vec::new(),
             _subs: subs,
         };
@@ -295,8 +336,8 @@ impl SettingsPage {
         let find = |id: Option<&str>| {
             available
                 .iter()
-                .find(|(c, _)| Some(*c) == id)
-                .map(|(c, _)| *c)
+                .find(|(c, _, _)| Some(*c) == id)
+                .map(|(c, _, _)| *c)
         };
         // a tab that isn't shown falls back to the stored one (offline, a
         // link to a hidden tab opens General), then General
@@ -304,6 +345,7 @@ impl SettingsPage {
             .or_else(|| find(stored.as_deref()).filter(|_| ONLINE_SERVICES))
             .unwrap_or("general");
         self.fill_fields(cx);
+        self.clear_search(cx);
         if let Some(url) = source_url.filter(|u| ONLINE_SERVICES && !u.is_empty()) {
             self.select("download_sources", cx);
             self.open_add_source(url, cx);
@@ -348,6 +390,11 @@ impl SettingsPage {
         });
     }
 
+    fn clear_search(&mut self, cx: &mut Context<Self>) {
+        self.search.update(cx, |field, cx| field.emplace("", cx));
+        cx.notify();
+    }
+
     pub fn category(&self) -> &'static str {
         self.category
     }
@@ -366,7 +413,7 @@ impl SettingsPage {
             self.scroll.reset();
             crate::services::analytics::show_in_main(crate::analytics_names::settings_screen(id));
         }
-        if id == "general" {
+        if id == "general" || id == "appearance" {
             self.refresh_themes();
         }
         if id == "screenshots" {
@@ -556,6 +603,53 @@ impl SettingsPage {
         {
             crate::achievement_notification::dispose(cx);
         }
+    }
+
+    /// Finds a setting on any page. Enter opens the first one found.
+    fn search_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let typed = !self.search.read(cx).as_str().is_empty();
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div().w(px(260.)).child(
+                    text_field(
+                        "settings-search",
+                        &self.search,
+                        tr("settings.search"),
+                        FieldTheme::Primary,
+                    )
+                    .on_action(cx.listener(
+                        |page: &mut SettingsPage,
+                         _: &gpui_elements::editable_text::actions::Enter,
+                         _,
+                         cx| {
+                            let query = page.search.read(cx).as_str().trim().to_string();
+                            if query.is_empty() {
+                                return;
+                            }
+                            if let Some(hit) = find::hits(&query, cx).first() {
+                                let id = hit.page;
+                                page.clear_search(cx);
+                                page.select(id, cx);
+                            }
+                        },
+                    )),
+                ),
+            )
+            .when(typed, |d| {
+                d.child(
+                    button("settings-search-clear", ButtonTheme::Outline)
+                        .small(true)
+                        .glyph("x", 12.)
+                        .on_click(
+                            cx.listener(|page: &mut SettingsPage, _, _, cx| page.clear_search(cx)),
+                        ),
+                )
+            })
+            .into_any_element()
     }
 
     fn change_downloads_path(&mut self, cx: &mut Context<Self>) {
@@ -786,42 +880,6 @@ fn hinted_field(
         )
 }
 
-/// The app's name and version, and where its data is.
-fn about() -> Group {
-    let folder = app::db().path().parent().map(std::path::Path::to_path_buf);
-    group(tr("settings.about"))
-        .child(panel::words(
-            format!(
-                "{} {}",
-                hydra_brand::NAME,
-                hydra_core::config::app_version()
-            ),
-            Some(tr("settings.about_data")),
-        ))
-        .children(folder.map(|folder| {
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(path_box(folder.display().to_string()))
-                .child(
-                    button("settings-open-data", ButtonTheme::Outline)
-                        .glyph("file-directory-14", 14.)
-                        .label(tr("game_details.open_folder"))
-                        .on_click(move |_, _, _| crate::game::reveal(&folder)),
-                )
-        }))
-        .when(crate::services::app_update::enabled(), |group| {
-            group.child(
-                div().flex().child(
-                    button("settings-check-updates", ButtonTheme::Outline)
-                        .glyph("sync", 14.)
-                        .label(tr("header.update_check"))
-                        .on_click(|_, _, cx| crate::services::app_update::look_now(cx)),
-                ),
-            )
-        })
-}
-
 fn labeled(label: SharedString, child: impl IntoElement) -> gpui::Div {
     labeled_with(label, child, None)
 }
@@ -980,27 +1038,46 @@ impl SettingsPage {
         let p = prefs::get();
         let run_at_startup_shown = std::env::var_os("PORTABLE_EXECUTABLE_FILE").is_none();
         let run_at_startup = prefs::flag(&p, "runAtStartup");
+        let mut starts = vec![
+            SelectOption::new("home", tr("sidebar.home")),
+            SelectOption::new("library", tr("sidebar.library")),
+            SelectOption::new("discover", tr("discover.title")),
+        ];
+        if crate::services::friends::entity(cx).is_some() {
+            starts.push(SelectOption::new("friends", tr("friends.title")));
+        }
+        starts.push(SelectOption::new("downloads", tr("settings.downloads")));
+        let start = p
+            .get(START_PAGE)
+            .and_then(Value::as_str)
+            .filter(|id| starts.iter().any(|option| option.value.as_ref() == *id))
+            .unwrap_or("home")
+            .to_string();
+        let start = self.start_page.render_with(
+            "settings-start-page",
+            &starts,
+            &start,
+            false,
+            crate::components::select::SelectLook {
+                fit_content: true,
+                ..Default::default()
+            },
+            window,
+            cx,
+            |page: &mut SettingsPage| &mut page.start_page,
+            |page: &mut SettingsPage, value, _, cx| {
+                page.set_pref(START_PAGE, json!(value.to_string()), cx)
+            },
+        );
         div()
             .flex()
             .flex_col()
             .gap(px(28.))
-            .child(self.appearance_group(cx))
+            // the online build's themes stay where they were
+            .when(ONLINE_SERVICES, |d| d.child(self.appearance_group(cx)))
             .child(
-                group(tr("settings.startup"))
-                    .child(self.check(
-                        "preferQuitInsteadOfHiding",
-                        tr("settings.quit_app_instead_hiding"),
-                        prefs::flag(&p, "preferQuitInsteadOfHiding"),
-                        true,
-                        cx,
-                    ))
-                    .child(self.check(
-                        "hideToTrayOnGameStart",
-                        tr("settings.hide_to_tray_on_game_start"),
-                        prefs::flag(&p, "hideToTrayOnGameStart"),
-                        true,
-                        cx,
-                    ))
+                group(tr("settings.open_and_close"))
+                    .child(panel::row(tr("settings.start_page"), None, start))
                     .when(run_at_startup_shown, |d| {
                         d.child(self.check(
                             "runAtStartup",
@@ -1017,6 +1094,14 @@ impl SettingsPage {
                             cx,
                         ))
                     })
+                    .child(self.hinted(
+                        "preferQuitInsteadOfHiding",
+                        tr("settings.quit_app_instead_hiding"),
+                        tr("settings.quit_app_instead_hiding_hint"),
+                        prefs::flag(&p, "preferQuitInsteadOfHiding"),
+                        true,
+                        cx,
+                    ))
                     .when(crate::services::analytics::available(), |d| {
                         d.child(self.hinted(
                             crate::services::analytics::PREF,
@@ -1028,28 +1113,91 @@ impl SettingsPage {
                         ))
                     }),
             )
+            .child(
+                group(tr("settings.while_playing"))
+                    .child(self.check(
+                        "hideToTrayOnGameStart",
+                        tr("settings.hide_to_tray_on_game_start"),
+                        prefs::flag(&p, "hideToTrayOnGameStart"),
+                        true,
+                        cx,
+                    ))
+                    .child(self.hinted(
+                        "pauseDownloadsWhilePlaying",
+                        tr("settings.pause_while_playing"),
+                        tr("settings.pause_while_playing_hint"),
+                        pref_bool(&p, "pauseDownloadsWhilePlaying"),
+                        true,
+                        cx,
+                    )),
+            )
             .when(cfg!(target_os = "linux"), |d| {
                 d.child(
                     // no enableAutoInstall: the AppImage always installs
                     // updates (they aren't optional)
-                    group(tr("settings.behavior"))
-                        // settings-general__hinted-label: the hint on its own
-                        // small line at .6
-                        .child(self.hinted(
-                            "useNativeWindowDecorations",
-                            tr("settings.use_native_window_decorations"),
-                            tr("settings.use_native_window_decorations_hint"),
-                            prefs::flag(&p, "useNativeWindowDecorations"),
-                            true,
-                            cx,
-                        )),
+                    group(tr("settings.behavior")).child(self.hinted(
+                        "useNativeWindowDecorations",
+                        tr("settings.use_native_window_decorations"),
+                        tr("settings.use_native_window_decorations_hint"),
+                        prefs::flag(&p, "useNativeWindowDecorations"),
+                        true,
+                        cx,
+                    )),
                 )
             })
-            .when(!ONLINE_SERVICES, |d| {
-                d.child(self.notifications(window, cx))
+            .when(ONLINE_SERVICES && cfg!(windows), |d| {
+                d.child(self.graphics(&p, window, cx))
             })
+            .into_any_element()
+    }
+
+    /// The colours, what moves, and what the covers say.
+    fn appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = prefs::get();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(28.))
+            .child(self.appearance_group(cx))
+            .child(
+                group(tr("settings.library_cards"))
+                    .child(self.show_check(
+                        "show_library_playtime",
+                        &["hideLibraryGameBadges", "hideLibraryAchievementProgress"],
+                        &p,
+                        cx,
+                    ))
+                    .child(self.show_check(
+                        "show_library_sizes",
+                        &["hideLibraryReadySizeBadges"],
+                        &p,
+                        cx,
+                    ))
+                    .child(self.show_check(
+                        "show_library_stores",
+                        &["hideSteamLibraryBadges", "hideEpicLibraryBadges"],
+                        &p,
+                        cx,
+                    )),
+            )
+            .child(
+                group(tr("settings.motion"))
+                    .child(self.check(
+                        "alwaysAnimate",
+                        tr("settings.always_animate"),
+                        prefs::flag(&p, "alwaysAnimate"),
+                        true,
+                        cx,
+                    ))
+                    .child(self.check(
+                        "autoplayAnimatedArtwork",
+                        tr("settings.autoplay_animated_artwork"),
+                        pref_bool(&p, "autoplayAnimatedArtwork"),
+                        true,
+                        cx,
+                    )),
+            )
             .when(cfg!(windows), |d| d.child(self.graphics(&p, window, cx)))
-            .when(!ONLINE_SERVICES, |d| d.child(about()))
             .into_any_element()
     }
 
@@ -1243,18 +1391,6 @@ impl SettingsPage {
             .child(
                 group(tr("settings.download_behavior"))
                     .child(self.downloads_folder(&p, cx))
-                    .child(
-                        self.hinted_check(
-                            "pauseDownloadsWhilePlaying",
-                            tr("settings.pause_while_playing"),
-                            Some(tr("settings.pause_while_playing_hint")),
-                            p.get("pauseDownloadsWhilePlaying")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(true),
-                            true,
-                            cx,
-                        ),
-                    )
                     .child(hinted_field(
                         tr_with(
                             "settings.max_download_speed",
@@ -1437,6 +1573,7 @@ impl SettingsPage {
         let show_leaderboard = app::session(cx).read(cx).signed_in
             && crate::services::features::enabled("GLOBAL_LEADERBOARDS");
         let leaderboard = Self::leaderboard_notifications();
+        let friends = crate::services::friends::entity(cx).is_some();
         let achievements = pref_bool(&p, "achievementNotificationsEnabled");
         let custom = ONLINE_SERVICES && pref_bool(&p, "achievementCustomNotificationsEnabled");
         let position = p
@@ -1536,7 +1673,7 @@ impl SettingsPage {
                     .top(px(6.))
                     .h(px(6.))
                     .rounded(px(3.))
-                    .bg(hex(theme::DARK_BACKGROUND))
+                    .bg(crate::components::key::plain())
                     .overflow_hidden()
                     .child(
                         div()
@@ -1655,49 +1792,77 @@ impl SettingsPage {
                             )
                         })
                         .when(achievements, |d| {
-                            d.child(
+                            d.child(panel::row(
+                                tr("settings.achievement_sound_volume"),
+                                None,
                                 div()
                                     .flex()
-                                    .flex_col()
-                                    .gap(px(12.))
+                                    .items_center()
+                                    .gap(px(10.))
                                     .child(
-                                        div()
-                                            .text_color(hex(theme::MUTED))
-                                            .child(tr("settings.achievement_sound_volume")),
+                                        svg()
+                                            .path(icon("unmute"))
+                                            .size(px(16.))
+                                            .flex_none()
+                                            .text_color(hex(theme::MUTED)),
                                     )
+                                    .child(div().w(px(160.)).flex().child(slider))
                                     .child(
                                         div()
-                                            .w(px(200.))
+                                            .w(px(44.))
                                             .flex()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .child(
-                                                svg()
-                                                    .path(icon("unmute"))
-                                                    .size(px(16.))
-                                                    .flex_none()
-                                                    .text_color(hex(theme::MUTED)),
-                                            )
-                                            .child(slider)
-                                            .child(
-                                                div()
-                                                    .min_w(px(40.))
-                                                    .flex()
-                                                    .justify_end()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(hex(theme::BODY))
-                                                    .child(format!("{}%", self.volume)),
-                                            ),
+                                            .justify_end()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(hex(theme::BODY))
+                                            .child(format!("{}%", self.volume)),
                                     ),
-                            )
+                            ))
+                            .when(!ONLINE_SERVICES, |d| {
+                                d.child(panel::row(
+                                    tr("settings.try_alert"),
+                                    Some(tr("settings.try_alert_hint")),
+                                    button("settings-try-alert", ButtonTheme::Outline)
+                                        .small(true)
+                                        .glyph("play", 12.)
+                                        .label(tr("settings.try_alert_button"))
+                                        .on_click(|_, _, _| {
+                                            crate::services::notify::show_silent(
+                                                app::tr_string("settings.try_alert_title"),
+                                                app::tr_string("settings.try_alert_body"),
+                                            );
+                                            crate::services::achievements::play_sound();
+                                        }),
+                                ))
+                            })
                         }),
+                )
+            })
+            .when(friends, |d| {
+                use crate::services::friends::{ALERT_PLAYING, ALERT_REQUESTS};
+                d.child(
+                    group(tr("friends.title"))
+                        .child(self.check(
+                            ALERT_REQUESTS,
+                            tr("settings.alert_friend_requests"),
+                            pref_bool(&p, ALERT_REQUESTS),
+                            true,
+                            cx,
+                        ))
+                        .child(self.hinted(
+                            ALERT_PLAYING,
+                            tr("settings.alert_friend_playing"),
+                            tr("settings.alert_friend_playing_hint"),
+                            pref_bool(&p, ALERT_PLAYING),
+                            true,
+                            cx,
+                        )),
                 )
             })
             .into_any_element()
     }
 
-    /// The Library tab without the online services: what the cards show and
-    /// how the game pages behave.
+    /// The Library tab without the online services: where the games come from
+    /// and how their pages behave.
     fn library_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs::get();
         let play_times = self.play_times_group(&p, cx);
@@ -1715,39 +1880,22 @@ impl SettingsPage {
             .flex_col()
             .gap(px(24.))
             .child(
-                group(tr("steam_setup.settings")).child(panel::row(
-                    tr("steam_setup.settings_label"),
-                    Some(tr("steam_setup.settings_hint")),
-                    button("settings-steam", ButtonTheme::Outline)
-                        .label(tr("steam_setup.settings_open"))
-                        .on_click(|_, _, cx| crate::steam_setup::open(cx)),
-                )),
-            )
-            .child(
-                group(tr("settings.library_cards"))
-                    .child(self.show_check(
-                        "show_library_playtime",
-                        &["hideLibraryGameBadges", "hideLibraryAchievementProgress"],
-                        &p,
-                        cx,
+                group(tr("settings.your_games"))
+                    .child(panel::row(
+                        tr("steam_setup.settings_label"),
+                        Some(tr("steam_setup.settings_hint")),
+                        button("settings-steam", ButtonTheme::Outline)
+                            .small(true)
+                            .label(tr("steam_setup.settings_open"))
+                            .on_click(|_, _, cx| crate::steam_setup::open(cx)),
                     ))
-                    .child(self.show_check(
-                        "show_library_sizes",
-                        &["hideLibraryReadySizeBadges"],
-                        &p,
-                        cx,
-                    ))
-                    .child(self.show_check(
-                        "show_library_stores",
-                        &["hideSteamLibraryBadges", "hideEpicLibraryBadges"],
-                        &p,
-                        cx,
-                    ))
-                    .child(check(
-                        self,
-                        "autoplayAnimatedArtwork",
-                        "autoplay_animated_artwork",
-                        cx,
+                    .child(panel::row(
+                        tr("discover.scan"),
+                        Some(tr("discover.scan_hint")),
+                        button("settings-scan", ButtonTheme::Outline)
+                            .small(true)
+                            .label(tr("settings.scan_now"))
+                            .on_click(|_, _, cx| crate::services::local_games::scan(true, cx)),
                     )),
             )
             .child(
@@ -1758,7 +1906,13 @@ impl SettingsPage {
                         "autoplay_trailers_on_game_page",
                         cx,
                     ))
-                    .child(self.show_check("warn_adult_games", &["disableNsfwAlert"], &p, cx)),
+                    .child(self.show_check("warn_adult_games", &["disableNsfwAlert"], &p, cx))
+                    .child(check(
+                        self,
+                        "showHiddenAchievementsDescription",
+                        "show_hidden_achievement_description",
+                        cx,
+                    )),
             )
             .child(play_times)
             .into_any_element()
@@ -2035,7 +2189,10 @@ impl Render for SettingsPage {
         let menu = menu(
             self.category,
             std::rc::Rc::new(move |id, _, cx| {
-                let _ = weak.update(cx, |page, cx| page.select(id, cx));
+                let _ = weak.update(cx, |page, cx| {
+                    page.clear_search(cx);
+                    page.select(id, cx)
+                });
             }),
             cx,
         );
@@ -2043,8 +2200,18 @@ impl Render for SettingsPage {
         if self.category != "compatibility" && self.compat_loaded() {
             self.compat_left();
         }
+        let query = self.search.read(cx).as_str().trim().to_string();
+        let title = categories(cx)
+            .into_iter()
+            .find(|(id, _, _)| *id == self.category)
+            .map(|(_, _, name)| name)
+            .filter(|_| query.is_empty())
+            .unwrap_or_else(|| tr("settings.found"));
         let panel = match self.category {
+            _ if !query.is_empty() => Some(self.found(&query, cx)),
             "general" => Some(self.general(window, cx)),
+            "appearance" => Some(self.appearance(window, cx)),
+            "about" => Some(self.about(cx)),
             "downloads" => Some(self.downloads(window, cx)),
             "notifications" => Some(self.notifications(window, cx)),
             "content_gameplay" => Some(self.content(cx)),
@@ -2069,6 +2236,16 @@ impl Render for SettingsPage {
             .pb(px(48.))
             .flex()
             .flex_col()
+            .gap(px(24.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(20.))
+                    .child(page_title(title))
+                    .child(self.search_field(cx)),
+            )
             .children(panel);
         if self.debrid_running(now) {
             window.request_animation_frame();

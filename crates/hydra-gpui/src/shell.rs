@@ -93,7 +93,7 @@ fn start_path(args: &Args) -> String {
     if let Some(path) = &args.path {
         return path.clone();
     }
-    "/library".into()
+    crate::services::main_window::start_path()
 }
 
 /// Lets any code navigate (notifications, deep links, menus in other views).
