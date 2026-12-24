@@ -28,7 +28,7 @@ pub const DATA_FOLDER: &str = ID;
 pub const PROTOCOL: &str = ID;
 /// The app's own GitHub repository, `owner/name`: updates come from its
 /// releases. Empty: this build doesn't look for updates.
-pub const REPOSITORY: &str = "";
+pub const REPOSITORY: &str = "Haruo4204/chez-haruo";
 /// The Ed25519 key (base64) every update must be signed with. Its private
 /// half never goes into the repository (docs/development.md).
 pub const UPDATE_KEY: &str = "4LyFOUHEhU2YspVYmYU1YBkRS7UWtTdfzTCS7bEdvw4=";
