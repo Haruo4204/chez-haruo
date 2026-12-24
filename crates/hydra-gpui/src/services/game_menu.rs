@@ -29,6 +29,8 @@ const FAVORITES_COLLECTION_ID: &str = "__favorites__";
 /// What the open menu shows and the state its toggles keep locally.
 struct Open {
     group: Rc<Presentation>,
+    /// Only the lists, without the rest of the menu (the game page's button).
+    lists_only: bool,
     favorite: bool,
     collection_ids: Vec<String>,
     hidden_from_others: bool,
@@ -183,17 +185,18 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
         .keep_open()
         .disabled(deleting),
     ];
-    for (id, name) in &collections_state.items {
+    for (i, (id, name)) in collections_state.items.iter().enumerate() {
         collection_items.push(
             Item::new(
                 format!("collection-{id}"),
                 name.clone(),
                 if open.collection_ids.contains(id) {
-                    "folder-fill"
+                    "check"
                 } else {
                     "folder"
                 },
             )
+            .separator(i == 0)
             .keep_open()
             .disabled(deleting),
         );
@@ -204,7 +207,7 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
             tr("game_details.create_collection"),
             "plus",
         )
-        .separator(!collections_state.items.is_empty())
+        .separator(true)
         .keep_open()
         .disabled(deleting || open.collection_pending.is_some()),
     );
@@ -213,6 +216,9 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
     } else {
         collection_items
     };
+    if open.lists_only {
+        return collection_submenu;
+    }
 
     let mut list = vec![
         Item::new(
@@ -373,13 +379,8 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
     }
     if !hydra_core::config::ONLINE_SERVICES {
         // these need an account or a download source
-        const ONLINE_ONLY: [&str; 5] = [
-            "collection",
-            "pin-game",
-            "hide-game",
-            "conceal-game",
-            "download-options",
-        ];
+        const ONLINE_ONLY: [&str; 4] =
+            ["pin-game", "hide-game", "conceal-game", "download-options"];
         list.retain(|item| !ONLINE_ONLY.contains(&item.id.as_str()));
         manage.retain(|item| !ONLINE_ONLY.contains(&item.id.as_str()));
     }
@@ -424,7 +425,26 @@ pub fn show(
     selected_collection: Option<String>,
     cx: &mut App,
 ) {
+    show_menu(group, x, y, selected_collection, false, cx);
+}
+
+/// Only the game's lists, at `(x, y)`.
+pub fn show_lists(group: Rc<Presentation>, x: f32, y: f32, cx: &mut App) {
+    show_menu(group, x, y, None, true, cx);
+}
+
+fn show_menu(
+    group: Rc<Presentation>,
+    x: f32,
+    y: f32,
+    selected_collection: Option<String>,
+    lists_only: bool,
+    cx: &mut App,
+) {
     super::analytics::pressed("game_menu");
+    if !hydra_core::config::ONLINE_SERVICES {
+        collections::load(cx);
+    }
     let game = &group.game;
     let open = Open {
         favorite: game.flag("favorite"),
@@ -434,6 +454,7 @@ pub fn show(
         collection_pending: None,
         visibility_pending: false,
         selected_collection,
+        lists_only,
         group: group.clone(),
     };
     let list = items(&open, cx);
@@ -666,7 +687,7 @@ fn activated(id: &str, window: &mut Window, cx: &mut App) {
         }
         "favorite" => toggle_favorite(cx),
         "collection-create" => {
-            if !app::api().is_logged_in() {
+            if hydra_core::config::ONLINE_SERVICES && !app::api().is_logged_in() {
                 crate::services::auth::sign_in(cx);
                 return;
             }
@@ -959,18 +980,7 @@ fn toggle_collection(collection_id: String, cx: &mut App) {
     if busy {
         return;
     }
-    let assigned = ids.contains(&collection_id);
-    let next: Vec<String> = if assigned {
-        ids.iter()
-            .filter(|id| **id != collection_id)
-            .cloned()
-            .collect()
-    } else {
-        ids.iter()
-            .cloned()
-            .chain(std::iter::once(collection_id.clone()))
-            .collect()
-    };
+    let next = crate::data::toggled_lists(&ids, &collection_id);
     with_open(|o| o.collection_pending = Some(collection_id.clone()));
     refresh(cx);
     // every member gets the group's next set
@@ -985,8 +995,13 @@ fn toggle_collection(collection_id: String, cx: &mut App) {
                 Ok(()) => {
                     toast::success(tr("game_details.game_collection_updated"), cx);
                     let close = with_open(|o| {
+                        // it left the list the library shows
+                        let left = o
+                            .selected_collection
+                            .as_ref()
+                            .is_some_and(|list| ids.contains(list) && !next.contains(list));
                         o.collection_ids = next;
-                        assigned && o.selected_collection.as_deref() == Some(collection_id.as_str())
+                        left
                     })
                     .unwrap_or(false);
                     if close {

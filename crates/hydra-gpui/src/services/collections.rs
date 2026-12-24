@@ -43,9 +43,67 @@ pub fn fetch(api: &HydraApi) -> Result<Value, ApiError> {
     )
 }
 
-/// GET /profile/games/collections (signed in, one request at a time).
+/// Where the lists are kept when there is no account.
+const LISTS_KEY: &str = "library-lists";
+
+fn stored() -> Vec<(String, String)> {
+    crate::data::local_storage(&app::db(), LISTS_KEY)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn store(items: Vec<(String, String)>, cx: &mut App) {
+    if let Ok(text) = serde_json::to_string(&items) {
+        app::storage_set(LISTS_KEY, &text);
+    }
+    load(cx);
+}
+
+/// A new list on this PC; its id.
+pub fn add(name: String, cx: &mut App) -> String {
+    let mut items = stored();
+    let mut number = app::now_ms();
+    let id = loop {
+        let id = format!("list-{number}");
+        if !items.iter().any(|(known, _)| *known == id) {
+            break id;
+        }
+        number += 1;
+    };
+    items.push((id.clone(), name));
+    store(items, cx);
+    id
+}
+
+pub fn rename(id: &str, name: String, cx: &mut App) {
+    let mut items = stored();
+    if let Some(item) = items.iter_mut().find(|(known, _)| known == id) {
+        item.1 = name;
+    }
+    store(items, cx);
+}
+
+pub fn remove(id: &str, cx: &mut App) {
+    let mut items = stored();
+    items.retain(|(known, _)| known != id);
+    store(items, cx);
+}
+
+/// The lists on this PC, or GET /profile/games/collections (signed in, one
+/// request at a time).
 pub fn load(cx: &mut App) {
     let Some(entity) = entity(cx) else { return };
+    if !hydra_core::config::ONLINE_SERVICES {
+        let items = stored();
+        entity.update(cx, |c, cx| {
+            if !c.loaded || c.items != items {
+                c.items = items;
+                c.loaded = true;
+                cx.notify();
+            }
+        });
+        return;
+    }
     if !app::api().is_logged_in() || entity.read(cx).loading {
         return;
     }

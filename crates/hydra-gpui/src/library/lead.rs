@@ -84,7 +84,9 @@ pub(super) fn home(width: f32, viewport: f32, others: usize, line: bool) -> Home
 }
 
 /// Where the covers start on the page of all games.
-pub(super) const ALL_TOP: f32 = TOOLBAR_TOP + TOOLBAR_HEIGHT + 24.0;
+pub(super) const ALL_TOP: f32 = LISTS_TOP + super::lists::HEIGHT + 24.0;
+/// The row of lists, under the page's name.
+pub(super) const LISTS_TOP: f32 = TOOLBAR_TOP + TOOLBAR_HEIGHT + 12.0;
 
 #[derive(Default)]
 pub(super) struct Lead {

@@ -374,7 +374,7 @@ pub fn assign_collections(
 ) -> Result<(), ActionError> {
     let key = game_key(shop, object_id);
     let game = local_game(db, &key).ok_or(ActionError::NotFoundLocal)?;
-    if shop != "custom" {
+    if shop != "custom" && crate::config::ONLINE_SERVICES {
         let path = format!("/profile/games/{shop}/{object_id}/collection");
         let body = json!({ "collectionIds": collection_ids });
         match api.put(&path, &body, auth()) {

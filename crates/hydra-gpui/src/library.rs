@@ -41,6 +41,7 @@ use crate::theme::{self, Tween, black, ease, hex, white};
 mod custom_order;
 mod drag;
 pub(crate) mod lead;
+mod lists;
 mod menu_keys;
 mod order_saves;
 
@@ -238,6 +239,9 @@ pub struct LibraryPage {
     chevron: Tween,
     /// The toolbar menus' keyboard (`library/menu_keys.rs`).
     menu_nav: menu_keys::MenuNav,
+    lists_scroll: gpui::ScrollHandle,
+    /// The list the row last brought into view.
+    lists_shown: std::cell::RefCell<Option<String>>,
     thumb_drag: Option<(f32, f32)>,
 
     last_grid: Option<Grid>,
@@ -306,6 +310,10 @@ impl LibraryPage {
         if let Some(games) = crate::services::games::entity(cx) {
             watched.push(cx.observe(&games, |_, _, cx| cx.notify()));
         }
+        crate::services::collections::load(cx);
+        if let Some(lists) = crate::services::collections::entity(cx) {
+            watched.push(cx.observe(&lists, |_, _, cx| cx.notify()));
+        }
         if let Some(downloads) = crate::services::downloads::state(cx) {
             watched.push(cx.observe(&downloads, |_, _, cx| cx.notify()));
         }
@@ -366,6 +374,8 @@ impl LibraryPage {
             menu_motion: menu_surface::Motion::closed(),
             chevron: Tween::new(0.0, 150.0, ease),
             menu_nav: menu_keys::MenuNav::new(cx),
+            lists_scroll: gpui::ScrollHandle::new(),
+            lists_shown: Default::default(),
             thumb_drag: None,
             last_grid: None,
             covers_logged: false,
@@ -1497,7 +1507,6 @@ impl LibraryPage {
         if !closing {
             self.menu_nav.entries = entries;
             self.menu_nav.disabled = disabled;
-            self.menu_nav.collections_range = 0..0;
         }
         let body = menu_surface::surface("display-menu", t, closing, origin)
             .absolute()
@@ -1707,6 +1716,15 @@ impl Render for LibraryPage {
                     .child(toolbar)
                     .into_any_element(),
             );
+            if !self.groups.is_empty() {
+                let lists = self.lists(cx);
+                lead.push(
+                    at(lead::LISTS_TOP)
+                        .w(px(lead_w))
+                        .child(lists)
+                        .into_any_element(),
+                );
+            }
         }
 
         // ---- the scroll shadow
@@ -1834,7 +1852,13 @@ impl Render for LibraryPage {
                 "collection" => (
                     "file-directory-24",
                     "library.empty_collection_title",
-                    "library.empty_collection_description",
+                    self.filters
+                        .collection
+                        .as_deref()
+                        .and_then(data::Activity::of_id)
+                        .map_or("library.empty_collection_description", |activity| {
+                            activity.empty_text()
+                        }),
                 ),
                 "hidden" => (
                     "file-directory-24",
@@ -1939,7 +1963,7 @@ impl Render for LibraryPage {
         });
 
         let menu = self.display_menu(now, cx).map(|m| m.into_any_element());
-        let filters_menu = self.filters_menu(now, window, cx);
+        let filters_menu = self.filters_menu(now, cx);
         // HYDRA_DEV_LIBRARY_* (drag.rs)
         self.dev_hooks(window, cx);
         if std::mem::take(&mut self.needs_frame) {
@@ -2427,21 +2451,16 @@ impl LibraryPage {
         );
     }
 
-    /// Filters are active: a collection, where the games came from, or
-    /// installed only (the trigger's dot and the menu's Clear filters).
+    /// Filters are active: where the games came from, or installed only
+    /// (the lists aren't one) (the trigger's dot and the menu's Clear filters).
     fn filters_active(&self) -> bool {
         let f = &self.filters;
-        f.collection.is_some() || f.installed_only || !f.origins.is_empty()
+        f.installed_only || !f.origins.is_empty()
     }
 
-    /// The Filters menu in the toolbar: collections, where the games
+    /// The Filters menu in the toolbar: where the games
     /// came from, installed only, clear filters.
-    fn filters_menu(
-        &mut self,
-        now: Instant,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
+    fn filters_menu(&mut self, now: Instant, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let (t, closing) = self.menu_shown(Menu::Filters, now)?;
         let page = self.page_bounds.get()?;
         let anchor = self.filters_trigger.get()?;
@@ -2456,9 +2475,6 @@ impl LibraryPage {
             f32::from(anchor.origin.x - page.origin.x) + f32::from(anchor.size.width) / 2.0;
         let origin = menu_surface::Origin::new((trigger_mid - x) / width, 0.0);
         let f = &self.filters;
-        let collections = crate::services::collections::entity(cx)
-            .map(|c| c.read(cx).items.clone())
-            .unwrap_or_default();
         let filters_active = self.filters_active();
 
         let label = menu_surface::section_label;
@@ -2492,152 +2508,6 @@ impl LibraryPage {
             }
             menu_surface::row(id, r)
         };
-        let favorites = self
-            .groups
-            .iter()
-            .filter(|g| g.game.flag("favorite"))
-            .count();
-        let hidden_row = (crate::app::api().is_logged_in()
-            && (!self.hidden.is_empty() || self.hidden_selected()))
-        .then(|| {
-            let i = 2;
-            item(
-                i,
-                "collection-hidden".into(),
-                Some(("lock-16", 16.)),
-                tr("library.hidden_games"),
-                Some(self.hidden.len()),
-                Some(self.hidden_selected()),
-                false,
-            )
-            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(i, *h, cx)))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.select_collection(Some(data::HIDDEN_COLLECTION_ID.to_string()), cx)
-            }))
-            .into_any_element()
-        });
-        entries.push((
-            menu_keys::with_count(&tr("library.all_games"), None),
-            menu_keys::MenuAction::Collection(None),
-        ));
-        entries.push((
-            menu_keys::with_count(&tr("library.favorites"), Some(favorites)),
-            menu_keys::MenuAction::Collection(Some(data::FAVORITES_COLLECTION_ID.to_string())),
-        ));
-        if hidden_row.is_some() {
-            entries.push((
-                menu_keys::with_count(&tr("library.hidden_games"), Some(self.hidden.len())),
-                menu_keys::MenuAction::Collection(Some(data::HIDDEN_COLLECTION_ID.to_string())),
-            ));
-        }
-        let mut collection_rows: Vec<gpui::AnyElement> = vec![
-            item(
-                0,
-                "collection-all".into(),
-                None,
-                tr("library.all_games"),
-                None,
-                Some(f.collection.is_none()),
-                false,
-            )
-            .on_hover(cx.listener(|this, h: &bool, _, cx| this.menu_hover(0, *h, cx)))
-            .on_click(cx.listener(|this, _, _, cx| this.select_collection(None, cx)))
-            .into_any_element(),
-            item(
-                1,
-                "collection-favorites".into(),
-                Some(("heart", 16.)),
-                tr("library.favorites"),
-                Some(favorites),
-                Some(f.collection.as_deref() == Some(data::FAVORITES_COLLECTION_ID)),
-                false,
-            )
-            .on_hover(cx.listener(|this, h: &bool, _, cx| this.menu_hover(1, *h, cx)))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.select_collection(Some(data::FAVORITES_COLLECTION_ID.to_string()), cx)
-            }))
-            .into_any_element(),
-        ];
-        collection_rows.extend(hidden_row);
-        for (id, name) in collections {
-            let count = self
-                .groups
-                .iter()
-                .filter(|g| g.game.collection_ids().iter().any(|c| *c == id))
-                .count();
-            let checked = f.collection.as_deref() == Some(id.as_str());
-            let i = entries.len();
-            entries.push((
-                menu_keys::with_count(&name, Some(count)),
-                menu_keys::MenuAction::Collection(Some(id.clone())),
-            ));
-            collection_rows.push(
-                item(
-                    i,
-                    SharedString::from(format!("collection-{id}")),
-                    Some(("file-directory", 16.)),
-                    name.clone().into(),
-                    Some(count),
-                    Some(checked),
-                    false,
-                )
-                .on_mouse_down(gpui::MouseButton::Right, {
-                    let (id, name) = (id.clone(), name.clone());
-                    move |ev: &gpui::MouseDownEvent, _, cx: &mut gpui::App| {
-                        cx.stop_propagation();
-                        crate::services::collection_modals::open_context_menu(
-                            &id,
-                            &name,
-                            f32::from(ev.position.x),
-                            f32::from(ev.position.y),
-                            None,
-                            cx,
-                        );
-                    }
-                })
-                .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(i, *h, cx)))
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.select_collection(Some(id.clone()), cx)),
-                )
-                .into_any_element(),
-            );
-        }
-        let collections_range = 0..entries.len();
-        // the collections: six rows, then it scrolls
-        let collection_list = menu_surface::scroll_list(
-            "collections-scroll",
-            div()
-                .id("collections-list")
-                .max_h(px(6. * menu_surface::ROW_HEIGHT))
-                .flex()
-                .flex_col()
-                .children(collection_rows),
-            Some(&self.menu_nav.collections),
-            window,
-            cx,
-        );
-        let create_at = entries.len();
-        // a collection needs an account
-        let collections = hydra_core::config::ONLINE_SERVICES;
-        if collections {
-            entries.push((
-                tr("sidebar.create_collection"),
-                menu_keys::MenuAction::CreateCollection,
-            ));
-        }
-        let create = item(
-            create_at,
-            "collection-create".into(),
-            Some(("plus", 16.)),
-            tr("sidebar.create_collection"),
-            None,
-            None,
-            true,
-        )
-        .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(create_at, *h, cx)))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.run_menu_action(menu_keys::MenuAction::CreateCollection, window, cx)
-        }));
         let origins: Vec<gpui::AnyElement> = data::Origin::ALL
             .into_iter()
             .map(|origin| {
@@ -2757,7 +2627,6 @@ impl LibraryPage {
         if !closing {
             self.menu_nav.entries = entries;
             self.menu_nav.disabled.clear();
-            self.menu_nav.collections_range = collections_range;
         }
         let body = menu_surface::surface("filters-menu", t, closing, origin)
             .absolute()
@@ -2796,10 +2665,6 @@ impl LibraryPage {
                 })
         };
         let body = body
-            .child(label(tr("library.collections")))
-            .child(collection_list)
-            .when(collections, |d| d.child(create))
-            .child(separator())
             .child(label(tr("library.from")))
             .children(origins)
             .child(separator())

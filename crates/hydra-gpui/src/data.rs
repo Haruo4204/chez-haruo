@@ -142,6 +142,74 @@ pub fn fuzzy_matches(title: &str, query: &str) -> bool {
     query_chars.peek().is_none()
 }
 
+/// The lists that fill themselves from when a game was last played. Every
+/// game is in exactly one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Activity {
+    /// Played in the last `PLAYING_DAYS` days.
+    Playing,
+    /// Has hours, none of them lately.
+    Paused,
+    /// No hours known; not every launcher shares them.
+    Unplayed,
+}
+
+const PLAYING_DAYS: i64 = 30;
+
+impl Activity {
+    pub const ALL: [Activity; 3] = [Activity::Playing, Activity::Paused, Activity::Unplayed];
+
+    /// The list's id, in the place of a collection's.
+    pub fn id(self) -> &'static str {
+        match self {
+            Activity::Playing => "__playing__",
+            Activity::Paused => "__paused__",
+            Activity::Unplayed => "__unplayed__",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Activity::Playing => "library.list_playing",
+            Activity::Paused => "library.list_paused",
+            Activity::Unplayed => "library.list_unplayed",
+        }
+    }
+
+    pub fn empty_text(self) -> &'static str {
+        match self {
+            Activity::Playing => "library.empty_playing",
+            Activity::Paused => "library.empty_paused",
+            Activity::Unplayed => "library.empty_unplayed",
+        }
+    }
+
+    pub fn of_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|activity| activity.id() == id)
+    }
+
+    pub fn of(game: &library::LibraryGame, now_ms: i64) -> Self {
+        let last = game
+            .str("lastTimePlayed")
+            .and_then(library::parse_iso_millis);
+        match last {
+            Some(at) if now_ms - at <= PLAYING_DAYS * 24 * 60 * 60 * 1000 => Activity::Playing,
+            Some(_) => Activity::Paused,
+            None if game.displayed_play_time() > 0.0 => Activity::Paused,
+            None => Activity::Unplayed,
+        }
+    }
+}
+
+/// The game's lists once `list` is put on, or taken off when it was there.
+pub fn toggled_lists(lists: &[String], list: &str) -> Vec<String> {
+    let mut next: Vec<String> = lists.iter().filter(|own| *own != list).cloned().collect();
+    if next.len() == lists.len() {
+        next.push(list.to_string());
+    }
+    next
+}
+
 /// Where a game came from, as far as this PC can tell. It says nothing about
 /// what was paid.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -213,6 +281,10 @@ pub fn filter_ordered(
     match f.collection.as_deref() {
         Some(FAVORITES_COLLECTION_ID) => out.retain(|g| g.game.flag("favorite")),
         Some(HIDDEN_COLLECTION_ID) | None => {}
+        Some(collection) if let Some(activity) = Activity::of_id(collection) => {
+            let now = crate::app::now_ms();
+            out.retain(|g| Activity::of(&g.game, now) == activity)
+        }
         Some(collection) => {
             out.retain(|g| g.game.collection_ids().iter().any(|id| id == collection))
         }
@@ -710,5 +782,43 @@ mod origin_tests {
         let epic = hydra_core::repacks::Downloader::Epic as i64;
         let epic = json!({"download": {"status": "complete", "downloader": epic}});
         assert_eq!(told(epic, None), Origin::Store);
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn game(record: serde_json::Value) -> library::LibraryGame {
+        library::LibraryGame(record.as_object().cloned().unwrap_or_default().into())
+    }
+
+    #[test]
+    fn games_sort_themselves_by_when_they_were_played() {
+        let now = library::parse_iso_millis("2026-12-24T12:00:00.000Z").unwrap();
+        let of = |record| Activity::of(&game(record), now);
+        assert_eq!(
+            of(json!({"lastTimePlayed": "2026-12-01T12:00:00.000Z"})),
+            Activity::Playing
+        );
+        assert_eq!(
+            of(json!({"lastTimePlayed": "2026-10-01T12:00:00.000Z"})),
+            Activity::Paused
+        );
+        // hours from the launcher, without a date
+        assert_eq!(
+            of(json!({"steamPlayTimeInMilliseconds": 60000})),
+            Activity::Paused
+        );
+        assert_eq!(of(json!({"lastTimePlayed": null})), Activity::Unplayed);
+    }
+
+    #[test]
+    fn a_list_goes_on_and_off() {
+        let one = vec!["list-1".to_string()];
+        let both = toggled_lists(&one, "list-2");
+        assert_eq!(both, ["list-1", "list-2"]);
+        assert_eq!(toggled_lists(&both, "list-2"), one);
     }
 }

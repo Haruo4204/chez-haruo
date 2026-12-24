@@ -6,10 +6,11 @@ use std::rc::Rc;
 
 use gpui::{App, SharedString, Window};
 use hydra_core::api::{ApiError, Options};
+use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library_actions;
 use serde_json::{Value, json};
 
-use super::collections::{entity, load};
+use super::collections::{self, entity, load};
 use crate::app::{self, tr, tr_with};
 use crate::components::context_menu::{self, Item};
 use crate::components::modal::{self, Confirm};
@@ -39,6 +40,18 @@ fn names(cx: &App) -> Vec<(String, String)> {
     entity(cx)
         .map(|e| e.read(cx).items.clone())
         .unwrap_or_default()
+}
+
+/// Another list has the name (`own`: the list being renamed).
+fn is_taken(name: &str, own: Option<&str>, cx: &App) -> bool {
+    let name = name.trim().to_lowercase();
+    let built_in = crate::data::Activity::ALL.map(|activity| tr(activity.label()));
+    names(cx)
+        .into_iter()
+        .filter(|(id, _)| Some(id.as_str()) != own)
+        .map(|(_, taken)| SharedString::from(taken))
+        .chain(built_in)
+        .any(|taken| taken.trim().to_lowercase() == name)
 }
 
 /// The API's `message` code, when it sent one.
@@ -82,7 +95,7 @@ fn auth() -> Options {
 
 /// The create-collection modal; `on_created` gets the new collection's id.
 pub fn create_collection_modal(on_created: Option<Rc<dyn Fn(String, &mut App)>>, cx: &mut App) {
-    if !app::api().is_logged_in() {
+    if ONLINE_SERVICES && !app::api().is_logged_in() {
         crate::services::auth::sign_in(cx);
         return;
     }
@@ -99,8 +112,7 @@ pub fn create_collection_modal(on_created: Option<Rc<dyn Fn(String, &mut App)>>,
             cancel_label: tr("sidebar.cancel"),
             max_len: Some(60),
             needs_text: true,
-            // Create needs a name; Enter doesn't submit
-            submit_on_enter: false,
+            submit_on_enter: true,
             on_submit: Rc::new(move |name, _, cx| create(name, on_created.clone(), cx)),
         },
         cx,
@@ -114,12 +126,17 @@ fn create(name: String, on_created: Option<Rc<dyn Fn(String, &mut App)>>, cx: &m
         prompt::set_error(tr("sidebar.collection_name_required"), cx);
         return;
     }
-    let normalized = name.to_lowercase();
-    if names(cx)
-        .iter()
-        .any(|(_, n)| n.trim().to_lowercase() == normalized)
-    {
+    if is_taken(&name, None, cx) {
         prompt::set_error(tr("sidebar.collection_name_already_in_use"), cx);
+        return;
+    }
+    if !ONLINE_SERVICES {
+        let id = collections::add(name, cx);
+        toast::success(tr("sidebar.collection_created"), cx);
+        if let Some(created) = on_created {
+            created(id, cx);
+        }
+        prompt::close(cx);
         return;
     }
     prompt::set_busy(true, tr("sidebar.creating_collection"), cx);
@@ -279,6 +296,16 @@ fn rename(id: &str, original: &str, text: &str, cx: &mut App) {
         prompt::close(cx);
         return;
     }
+    if !ONLINE_SERVICES {
+        if is_taken(&next, Some(id), cx) {
+            prompt::set_error(tr("sidebar.collection_name_already_in_use"), cx);
+            return;
+        }
+        collections::rename(id, next, cx);
+        toast::success(tr("library.collection_renamed"), cx);
+        prompt::close(cx);
+        return;
+    }
     set_busy(true, cx);
     prompt::set_busy(true, tr("library.renaming_collection"), cx);
     let api = app::api();
@@ -353,13 +380,16 @@ fn delete(id: &str, cx: &mut App) {
         return;
     }
     set_busy(true, cx);
-    // the custom games in it, each with its other collections
-    let custom: Vec<(String, Vec<String>)> = app::library()
+    // the games in it the account doesn't keep (without one, all of them),
+    // each with its other collections
+    let kept_here: Vec<(String, String, Vec<String>)> = app::library()
         .iter()
         .flat_map(|g| g.members.iter())
-        .filter(|m| m.shop() == "custom" && m.collection_ids().iter().any(|c| c == id))
+        .filter(|m| m.shop() == "custom" || !ONLINE_SERVICES)
+        .filter(|m| m.collection_ids().iter().any(|c| c == id))
         .map(|m| {
             (
+                m.shop().to_string(),
                 m.object_id().to_string(),
                 m.collection_ids().into_iter().filter(|c| c != id).collect(),
             )
@@ -372,23 +402,24 @@ fn delete(id: &str, cx: &mut App) {
         {
             let id = id.clone();
             move || {
-                api.delete(&format!("/profile/games/collections/{id}"), auth())
-                    .and_then(|_| {
-                        for (object_id, ids) in &custom {
-                            library_actions::assign_collections(
-                                &db, &api, "custom", object_id, ids,
-                            )
-                            .map_err(|error| ApiError::Network(error.to_string()))?;
-                        }
-                        Ok(())
-                    })
+                if ONLINE_SERVICES {
+                    api.delete(&format!("/profile/games/collections/{id}"), auth())?;
+                }
+                for (shop, object_id, ids) in &kept_here {
+                    library_actions::assign_collections(&db, &api, shop, object_id, ids)
+                        .map_err(|error| ApiError::Network(error.to_string()))?;
+                }
+                Ok(())
             }
         },
-        move |result, cx| {
+        move |result: Result<(), ApiError>, cx| {
             set_busy(false, cx);
             match result {
                 Ok(()) => {
                     modal::finish_confirm(cx);
+                    if !ONLINE_SERVICES {
+                        collections::remove(&id, cx);
+                    }
                     crate::shell::on_collection_deleted(id, cx);
                     load(cx);
                     crate::shell::reload_library(cx);

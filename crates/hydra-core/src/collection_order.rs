@@ -328,7 +328,7 @@ fn save_collection_game_order(
     if dry_run() {
         eprintln!("[library-sync] dry run: PUT {path} {body}");
         log::info!("[library-sync] dry run: skipped PUT {path}");
-    } else {
+    } else if crate::config::ONLINE_SERVICES {
         scope.request(api, || {
             api.put(
                 &path,

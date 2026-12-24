@@ -191,6 +191,7 @@ impl LibraryPage {
             .clone()
             .filter(|id| id != crate::data::FAVORITES_COLLECTION_ID)
             .filter(|id| id != crate::data::HIDDEN_COLLECTION_ID)
+            .filter(|id| crate::data::Activity::of_id(id).is_none())
     }
 
     /// Reads the local order again when the account changes (none signed

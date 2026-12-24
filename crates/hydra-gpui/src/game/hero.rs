@@ -697,6 +697,33 @@ impl GamePage {
                         }),
                     )
                 })
+                // the user's own lists
+                .child({
+                    let (glyph, label) = if entry.game.collection_ids().is_empty() {
+                        ("plus", "game_details.add_to_list")
+                    } else {
+                        ("check", "game_details.in_list")
+                    };
+                    let group = std::rc::Rc::new(entry.clone());
+                    outline_button_in(
+                        crate::custom_theme::slot::HERO_PANEL_ACTION,
+                        "hero-lists",
+                        Some(glyph),
+                        Some(self.tr(label)),
+                        border,
+                        true,
+                    )
+                    .on_click(move |ev, _, cx| {
+                        let at = ev.position();
+                        crate::services::game_menu::show_lists(
+                            group.clone(),
+                            f32::from(at.x) - 24.0,
+                            // under the button, so its new word can be read
+                            f32::from(at.y) + 28.0,
+                            cx,
+                        );
+                    })
+                })
                 .child(
                     outline_button_in(
                         crate::custom_theme::slot::HERO_PANEL_ACTION,

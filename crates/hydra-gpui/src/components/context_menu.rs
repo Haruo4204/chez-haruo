@@ -95,6 +95,7 @@ fn glyph(name: &str) -> &'static str {
         "report" => "report",
         "sync" => "sync-16",
         "package-plus" => "package-plus-lucide",
+        "check" => "check",
         _ => "",
     }
 }

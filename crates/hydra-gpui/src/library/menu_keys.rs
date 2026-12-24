@@ -15,12 +15,9 @@
 //!   doesn't (the focus goes where the press puts it, the shell's own
 //!   handle when nothing takes it).
 
-use std::ops::Range;
 use std::time::Instant;
 
-use gpui::{
-    Context, FocusHandle, InteractiveElement, KeyDownEvent, ScrollHandle, SharedString, Window,
-};
+use gpui::{Context, FocusHandle, InteractiveElement, KeyDownEvent, SharedString, Window};
 use hydra_core::library::SortBy;
 
 use super::{LibraryPage, Menu};
@@ -32,8 +29,6 @@ use crate::data::ViewMode;
 pub(super) enum MenuAction {
     Sort(SortBy),
     View(ViewMode),
-    Collection(Option<String>),
-    CreateCollection,
     Origin(crate::data::Origin),
     InstalledOnly,
     ClearFilters,
@@ -53,10 +48,6 @@ pub(super) struct MenuNav {
     pub entries: Vec<(SharedString, MenuAction)>,
     /// The entries that are off (the keys and the typeahead skip them).
     pub disabled: Vec<usize>,
-    /// The Filters menu's scrolling collections and the items
-    /// they hold, so the highlight scrolls into view.
-    pub collections: ScrollHandle,
-    pub collections_range: Range<usize>,
 }
 
 impl MenuNav {
@@ -68,8 +59,6 @@ impl MenuNav {
             keys: MenuKeys::default(),
             entries: Vec::new(),
             disabled: Vec::new(),
-            collections: ScrollHandle::new(),
-            collections_range: 0..0,
         }
     }
 
@@ -77,14 +66,6 @@ impl MenuNav {
         match menu {
             Menu::Filters => &self.filters_trigger,
             Menu::Display => &self.sort_trigger,
-        }
-    }
-
-    fn scroll_into_view(&self) {
-        let Some(h) = self.keys.highlight else { return };
-        if self.collections_range.contains(&h) {
-            self.collections
-                .scroll_to_item(h - self.collections_range.start);
         }
     }
 }
@@ -137,9 +118,6 @@ impl LibraryPage {
         self.menu_motion = crate::components::menu_surface::Motion::opening(now);
         self.chevron
             .set(if menu == Menu::Display { 1.0 } else { 0.0 }, now);
-        if menu == Menu::Filters {
-            crate::services::collections::load(cx);
-        }
         // the content takes the focus; from the keyboard, the first item
         // is highlighted (every item here is enabled)
         let nav = &mut self.menu_nav;
@@ -220,16 +198,6 @@ impl LibraryPage {
                     self.filters_changed(false, false);
                 }
             }
-            MenuAction::Collection(id) => self.select_collection(id, cx),
-            MenuAction::CreateCollection => {
-                // the menu stays open under the modal (a press in a modal's box
-                // doesn't close it)
-                if !crate::app::session(cx).read(cx).signed_in {
-                    crate::services::auth::sign_in(cx);
-                    return;
-                }
-                crate::services::collection_modals::create_collection_modal(None, cx);
-            }
             MenuAction::Origin(origin) => {
                 let origins = &mut self.filters.origins;
                 if origins.contains(&origin) {
@@ -244,7 +212,6 @@ impl LibraryPage {
                 self.filters_changed(true, true);
             }
             MenuAction::ClearFilters => {
-                self.filters.collection = None;
                 self.filters.origins.clear();
                 self.filters.installed_only = false;
                 self.close_menu(true, window, cx);
@@ -285,7 +252,6 @@ impl LibraryPage {
                 }
             }
             MenuKey::Moved => {
-                self.menu_nav.scroll_into_view();
                 cx.notify();
             }
             MenuKey::Handled => {}
