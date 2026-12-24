@@ -54,6 +54,10 @@ opt-level = 1
 debug = 0
 
 # Image decoding, rendering, and text shaping are slow unoptimized; keep them at opt-level 3 in dev builds.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
 [profile.dev.package.image]
 opt-level = 3
 [profile.dev.package.zune-jpeg]

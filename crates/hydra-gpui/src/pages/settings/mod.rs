@@ -64,6 +64,9 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString)> {
             // a page of its own
             ("storage", tr("storage.title")),
         ];
+        if crate::services::friends::entity(cx).is_some() {
+            list.insert(4, ("friends", tr("friends.title")));
+        }
         // Wine and Proton
         if !cfg!(windows) {
             list.push(("compatibility", tr("settings.compatibility")));
@@ -89,6 +92,31 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString)> {
         ));
     }
     list
+}
+
+/// Downloads go to `path` from now on; `done` runs once they do.
+pub(crate) fn set_default_folder(
+    path: &str,
+    done: impl Fn(&mut gpui::App) + 'static,
+    cx: &mut gpui::App,
+) {
+    let fallback = prefs::default_downloads_path();
+    if fallback.is_empty() {
+        return;
+    }
+    match download_directories::prepare_default_path_sync(&prefs::get(), path, &fallback) {
+        Prepared::Noop => {}
+        Prepared::Set { preferences, .. } => {
+            prefs::update(preferences, cx);
+            done(cx);
+        }
+        // every saved slot is used: the replacement modal
+        Prepared::ReplaceRequired {
+            next_path,
+            replaceable,
+            recommended,
+        } => replacement::open(&next_path, &replaceable, &recommended, done, cx),
+    }
 }
 
 /// How much of the page the menu takes.
@@ -137,6 +165,7 @@ pub struct SettingsPage {
     sources_removing: bool,
     sources_poll: Option<gpui::Task<()>>,
     add_source: Option<sources::AddSource>,
+    friends: Option<Entity<crate::friends::account::Account>>,
     profile_visibility: Select,
     souvenirs_visibility: Select,
     screenshots_visibility: Select,
@@ -224,6 +253,7 @@ impl SettingsPage {
             sources_removing: false,
             sources_poll: None,
             add_source: None,
+            friends: None,
             profile_visibility: Select::default(),
             souvenirs_visibility: Select::default(),
             screenshots_visibility: Select::default(),
@@ -535,7 +565,7 @@ impl SettingsPage {
             .get("downloadsPath")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .map_or(fallback.clone(), str::to_string);
+            .map_or(fallback, str::to_string);
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "pick-downloads-path",
@@ -550,37 +580,10 @@ impl SettingsPage {
             },
             move |picked, cx| {
                 let Some(picked) = picked else { return };
-                if fallback.is_empty() {
-                    return;
-                }
-                let p = prefs::get();
-                match download_directories::prepare_default_path_sync(
-                    &p,
-                    &picked.to_string_lossy(),
-                    &fallback,
-                ) {
-                    Prepared::Noop => {}
-                    Prepared::Set { preferences, .. } => {
-                        prefs::update(preferences, cx);
-                        let _ = weak.update(cx, |_, cx| cx.notify());
-                    }
-                    Prepared::ReplaceRequired {
-                        next_path,
-                        replaceable,
-                        recommended,
-                    } => {
-                        // every saved slot is used: the replacement modal
-                        replacement::open(
-                            &next_path,
-                            &replaceable,
-                            &recommended,
-                            move |cx| {
-                                let _ = weak.update(cx, |_, cx| cx.notify());
-                            },
-                            cx,
-                        );
-                    }
-                }
+                let done = move |cx: &mut gpui::App| {
+                    let _ = weak.update(cx, |_, cx| cx.notify());
+                };
+                set_default_folder(&picked.to_string_lossy(), done, cx);
             },
         );
     }
@@ -2034,6 +2037,12 @@ impl Render for SettingsPage {
             "notifications" => Some(self.notifications(window, cx)),
             "content_gameplay" => Some(self.content(cx)),
             "download_sources" => Some(self.sources_panel(now, window, cx)),
+            "friends" => Some(
+                self.friends
+                    .get_or_insert_with(|| cx.new(crate::friends::account::Account::new))
+                    .clone()
+                    .into_any_element(),
+            ),
             "account_privacy" => Some(self.account_panel(window, cx)),
             "integrations" => Some(self.integrations_panel(now, window, cx)),
             "compatibility" => Some(self.compat_panel(window, cx)),

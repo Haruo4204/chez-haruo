@@ -1569,6 +1569,23 @@ impl GamePage {
             ))
             .children(free.map(|free| fact(tr("sources.free"), free)));
         let no_links = s.options.is_empty();
+        // another folder than the usual one can become the usual one
+        let usual = download_directory(&Value::Object(crate::services::prefs::get()));
+        let as_default = (s.writable == Some(true) && s.path != usual).then(|| {
+            let path = s.path.clone();
+            div().flex().child(
+                button("download-path-default", ButtonTheme::Outline)
+                    .small(true)
+                    .label(tr("game_details.always_here"))
+                    .on_click(move |_, _, cx| {
+                        let done = |cx: &mut gpui::App| {
+                            crate::components::toast::success(tr("game_details.now_here"), cx);
+                            cx.refresh_windows();
+                        };
+                        crate::pages::settings::set_default_folder(&path, done, cx);
+                    }),
+            )
+        });
         let body = div()
             .w(px(568.))
             .flex()
@@ -1658,6 +1675,12 @@ impl GamePage {
                                         ui_thread::spawn(
                                             "pick-folder",
                                             move || {
+                                                // answers the dialog in scripted runs
+                                                if let Some(path) =
+                                                    std::env::var_os("HYDRA_DEV_PICK_FOLDERS")
+                                                {
+                                                    return Some(PathBuf::from(path));
+                                                }
                                                 crate::services::file_dialog::FileDialog::new()
                                                     .set_directory(&current)
                                                     .pick_folder()
@@ -1676,6 +1699,7 @@ impl GamePage {
                                     })),
                             ),
                     )
+                    .children(as_default)
                     .children(error.map(|e| {
                         div()
                             .flex()

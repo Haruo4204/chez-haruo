@@ -314,6 +314,12 @@ pub fn entity(cx: &App) -> Option<Entity<ImageCrop>> {
     cx.try_global::<CropGlobal>().map(|g| g.0.clone())
 }
 
+impl ImageCrop {
+    pub fn is_open(&self) -> bool {
+        self.crop.is_some()
+    }
+}
+
 /// Open the crop on `request.path`: the picture decodes on a worker, then
 /// fits the frame.
 pub fn open(request: Request, cx: &mut App) {

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -302,6 +303,91 @@ test("each privacy switch hides its part on the server", async () => {
   await Promise.all([eyes.close(), socket.close()]);
 });
 
+test("idle, busy and offline, and activity hidden", async () => {
+  const [ren, sol] = [await join_("Ren-1"), await join_("Sol-1")];
+  await friends(ren, sol);
+  const eyes = await live(ren);
+  const socket = await live(sol);
+  await eyes.hears(state(sol.id, "online"));
+  const choose = (status) => call("PUT", "/status", { body: { status }, session: sol.session });
+  await choose("idle");
+  await eyes.hears(state(sol.id, "away"));
+  await choose("busy");
+  await eyes.hears(state(sol.id, "busy"));
+  socket.say({ what: "status", game: HADES });
+  assert.equal((await eyes.hears(state(sol.id, "playing"))).presence.busy, true);
+  await show(sol, { game: false });
+  await eyes.hears(state(sol.id, "busy"));
+  await choose("offline");
+  assert.ok((await eyes.hears(state(sol.id, "offline"))).presence.seen > 0);
+  // hidden, a game started is no news, and they still see their friend
+  await show(sol, { game: true });
+  eyes.heard.length = 0;
+  socket.say({ what: "status", game: null });
+  socket.say({ what: "status", game: HADES });
+  await new Promise((done) => setTimeout(done, 400));
+  assert.ok(eyes.heard.every((m) => m.what !== "presence" || m.presence.state === "offline"));
+  assert.equal((await list(sol)).friends[0].presence.state, "online");
+  await call("POST", "/activity", { body: { ...HADES, kind: "started" }, session: sol.session });
+  const page = await call("GET", `/friends/${sol.id}`, { session: ren.session });
+  assert.deepEqual(page.body.activity, [], "someone who looks gone does nothing");
+  assert.equal((await choose("sleeping")).status, 400);
+  await Promise.all([eyes.close(), socket.close()]);
+});
+
+/** A square PNG of one gray. */
+function png(side, more = 0) {
+  const chunk = (name, body) => {
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(body.length);
+    return Buffer.concat([size, Buffer.from(name), body, Buffer.alloc(4)]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  head[8] = 8;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", head),
+    chunk("IDAT", deflateSync(Buffer.alloc(side * (side + 1)))),
+    chunk("IEND", Buffer.alloc(more)),
+  ]);
+}
+
+test("a picture is seen by friends and by who was asked, and nobody else", async () => {
+  const [tia, uma, vic] = [await join_("Tia-1"), await join_("Uma-1"), await join_("Vic-1")];
+  const put = async (who, body) => {
+    const headers = { authorization: `Bearer ${who.session}` };
+    const response = await fetch(`${HOME}/picture`, { method: "PUT", headers, body });
+    return { status: response.status, body: await response.json() };
+  };
+  const look = async (who) => {
+    const headers = { authorization: `Bearer ${who.session}` };
+    const response = await fetch(`${HOME}/pictures/${tia.id}`, { headers });
+    return { status: response.status, bytes: Buffer.from(await response.arrayBuffer()) };
+  };
+  assert.equal((await put(tia, png(500))).status, 400);
+  assert.equal((await put(tia, Buffer.from("<svg onload=alert(1)>".repeat(9)))).status, 400);
+  assert.equal((await put(tia, png(192, 200_000))).status, 413);
+  const image = png(192);
+  const { body } = await put(tia, image);
+  assert.match(body.picture, /^photo:[0-9a-f]{16}:1$/);
+  assert.equal((await look(tia)).status, 200);
+  assert.equal((await look(uma)).status, 404);
+  assert.equal((await call("GET", "/find?who=Tia-1", { session: uma.session })).body.picture, "letter:1");
+  await call("POST", "/requests", { body: { id: uma.id }, session: tia.session });
+  assert.deepEqual((await look(uma)).bytes, image);
+  await call("POST", "/requests", { body: { id: tia.id }, session: vic.session });
+  assert.equal((await look(vic)).status, 404, "asking someone doesn't show theirs");
+  await call("PUT", `/requests/${tia.id}`, { session: uma.session });
+  assert.equal((await look(uma)).status, 200);
+  await call("PUT", `/blocks/${uma.id}`, { session: tia.session });
+  assert.equal((await look(uma)).status, 404);
+  const gone = await call("DELETE", "/picture", { session: tia.session });
+  assert.equal(gone.body.picture, "letter:1");
+  assert.equal((await look(tia)).status, 404);
+});
+
 test("a game from outside a store stays hidden", async () => {
   const [lea, max] = [await join_("Lea-1"), await join_("Max-1")];
   await friends(lea, max);
@@ -340,7 +426,7 @@ test("a deleted account leaves nothing", async () => {
     (name) => /[\\/]d1[\\/].*\.sqlite$/.test(name) && !name.endsWith("metadata.sqlite"),
   );
   const db = new DatabaseSync(join(data, file), { readOnly: true });
-  const tables = ["users", "sessions", "friends", "requests", "blocks", "games", "activity", "tries"];
+  const tables = ["users", "sessions", "friends", "requests", "blocks", "games", "pictures", "activity", "tries"];
   const text = JSON.stringify(tables.map((table) => db.prepare(`SELECT * FROM ${table}`).all()));
   db.close();
   assert.ok(text.includes(pam.id));

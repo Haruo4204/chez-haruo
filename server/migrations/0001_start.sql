@@ -11,6 +11,8 @@ CREATE TABLE users (
   recovery TEXT NOT NULL,
   created INTEGER NOT NULL,
   seen INTEGER NOT NULL,
+  -- what they chose: online, idle, busy or offline
+  status TEXT NOT NULL DEFAULT 'online',
   show_online INTEGER NOT NULL DEFAULT 1,
   show_game INTEGER NOT NULL DEFAULT 1,
   show_hours INTEGER NOT NULL DEFAULT 0,
@@ -52,6 +54,13 @@ CREATE INDEX blocks_blocked ON blocks(blocked);
 CREATE TABLE games (
   user TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   list TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- A person's own picture: always a square PNG of 192 pixels.
+CREATE TABLE pictures (
+  user TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  hash TEXT NOT NULL,
+  image BLOB NOT NULL
 ) WITHOUT ROWID;
 
 CREATE TABLE activity (

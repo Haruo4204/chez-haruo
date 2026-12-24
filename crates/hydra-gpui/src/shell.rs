@@ -60,6 +60,7 @@ pub struct Shell {
     pending_catalogue_title: Option<String>,
     /// The speed history lives in the download slice for the session.
     discover: Option<Entity<crate::pages::discover::DiscoverPage>>,
+    friends: Option<Entity<crate::pages::friends::FriendsPage>>,
     storage: Option<Entity<crate::pages::storage::StoragePage>>,
     downloads: Option<Entity<crate::pages::downloads::DownloadsPage>>,
     settings: Option<Entity<crate::pages::settings::SettingsPage>>,
@@ -514,6 +515,7 @@ impl Shell {
             catalogue: None,
             pending_catalogue_title: None,
             discover: None,
+            friends: None,
             storage: None,
             downloads: None,
             settings: None,
@@ -833,6 +835,30 @@ impl Shell {
                     self.discover = Some(page);
                 }
             }
+        }
+        crate::friends::panel::close(cx);
+        if route != RouteName::Friends {
+            self.friends = None;
+        }
+        if route == RouteName::Friends {
+            let location = self.location();
+            let page = match &self.friends {
+                Some(page) => page.clone(),
+                None => {
+                    let page = cx.new(crate::pages::friends::FriendsPage::new);
+                    cx.subscribe_in(
+                        &page,
+                        window,
+                        |this: &mut Shell, _, ev: &NavEvent, window, cx| {
+                            this.on_nav(ev.clone(), window, cx)
+                        },
+                    )
+                    .detach();
+                    self.friends = Some(page.clone());
+                    page
+                }
+            };
+            page.update(cx, |p, cx| p.show(&location, cx));
         }
         // the storage manager reads the drives each time it opens
         if let Some(page) = self.storage.take() {
@@ -1308,6 +1334,9 @@ impl Render for Shell {
             (RouteName::Discover, _) if self.discover.is_some() => {
                 self.discover.clone().unwrap().into_any_element()
             }
+            (RouteName::Friends, _) if self.friends.is_some() => {
+                self.friends.clone().unwrap().into_any_element()
+            }
             (RouteName::Storage, _) if self.storage.is_some() => {
                 self.storage.clone().unwrap().into_any_element()
             }
@@ -1500,6 +1529,9 @@ impl Render for Shell {
             // a custom theme's body / #root ::before / ::after over the app
             .children(crate::custom_theme::root_overlays())
             .children(resize_handles(window))
+            .children(crate::friends::panel::entity(cx).map(|panel| {
+                crate::overlay::window_layer(window, crate::overlay::priority::PANEL, panel)
+            }))
             // the image crop over the modal that opened it, under the dialogs
             .children(crate::components::image_crop::entity(cx).map(|crop| {
                 crate::overlay::window_layer(window, crate::overlay::priority::MODAL + 2, crop)

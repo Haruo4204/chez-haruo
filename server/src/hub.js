@@ -73,7 +73,7 @@ export class Hub extends DurableObject {
   /** A person's presence changed: their friends who are here hear it. */
   async changed(user) {
     const person = await this.env.DB.prepare(
-      "SELECT id, seen, show_online, show_game FROM users WHERE id = ?",
+      "SELECT id, seen, status, show_online, show_game FROM users WHERE id = ?",
     )
       .bind(user)
       .first();
@@ -132,7 +132,7 @@ export class Hub extends DurableObject {
       await this.changed(user);
       return;
     }
-    await this.env.DB.prepare("UPDATE users SET seen = ? WHERE id = ?").bind(Date.now(), user).run();
+    await this.env.DB.prepare("UPDATE users SET seen = ? WHERE id = ? AND status <> 'offline'").bind(Date.now(), user).run();
     await this.changed(user);
   }
 

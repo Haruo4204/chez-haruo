@@ -25,6 +25,7 @@ mod components;
 mod custom_theme;
 mod data;
 mod frames;
+mod friends;
 mod friends_window;
 mod frost;
 mod game;
@@ -407,6 +408,8 @@ fn main() {
             components::leaderboard_notification::dev_hook(cx);
             services::decky::install(cx);
             services::realtime::init(cx);
+            services::friends::init(cx);
+            friends::panel::install(cx);
             services::notifications::refresh_count(cx);
             // the update check (the sidebar's update card)
             services::app_update::init(cx);

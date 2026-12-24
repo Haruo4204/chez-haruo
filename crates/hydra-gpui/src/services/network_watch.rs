@@ -131,6 +131,7 @@ fn on_resume() {
     log::info!("[network] system resumed");
     super::epic_launch::resume_playtime();
     super::realtime::reconnect_now();
+    super::friends::reconnect_now();
     if let Some(manager) = super::downloads::manager() {
         manager.on_network_status_changed(true);
     }

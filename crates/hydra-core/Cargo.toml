@@ -29,6 +29,9 @@ rustls-platform-verifier = "0.7"
 # screenshots: upload compression, souvenir path hashes, client ids
 image.workspace = true
 sha2 = "0.10"
+# the key sent to the friends server instead of the password; already in the
+# tree
+pbkdf2 = { version = "0.12", features = ["hmac"] }
 uuid = { version = "1", features = ["v4"] }
 # Extended_Pictographic for emoji-only chat messages; already in the tree through
 # icu_collator.

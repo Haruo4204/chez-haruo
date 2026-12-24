@@ -35,6 +35,7 @@ pub mod favorites;
 pub mod features;
 pub mod feedback;
 pub mod file_dialog;
+pub mod friends;
 pub mod game_assets;
 pub mod game_icons;
 pub mod game_menu;

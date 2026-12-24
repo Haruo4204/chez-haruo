@@ -5,6 +5,7 @@ pub mod achievements;
 pub mod catalogue;
 pub mod discover;
 pub mod downloads;
+pub mod friends;
 pub mod home;
 pub mod home_data;
 pub mod leaderboards;

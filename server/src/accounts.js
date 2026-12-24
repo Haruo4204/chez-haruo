@@ -54,6 +54,7 @@ function me(row) {
     name: row.name,
     code: row.code,
     picture: row.picture,
+    status: row.status,
     shows: {
       online: !!row.show_online,
       game: !!row.show_game,
@@ -105,7 +106,7 @@ export async function signUp(request, env) {
     throw error;
   }
   const session = await newSession(env, row.id);
-  return answer({ session, me: me({ ...row, show_online: 1, show_game: 1 }) }, 201);
+  return answer({ session, me: me({ ...row, status: "online", show_online: 1, show_game: 1 }) }, 201);
 }
 
 /** The account a name and a key open. Wrong ones are counted, for the name
@@ -177,7 +178,7 @@ export async function erase(request, env, { row }) {
   if (!isKey(body.key) || !same(await sealed(row.salt, body.key), row.password)) {
     throw new Refused(403, "wrong");
   }
-  const tables = ["sessions", "games", "activity"];
+  const tables = ["sessions", "games", "pictures", "activity"];
   await env.DB.batch([
     ...tables.map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE user = ?`).bind(row.id)),
     env.DB.prepare("DELETE FROM friends WHERE user = ?1 OR friend = ?1").bind(row.id),

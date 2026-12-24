@@ -163,6 +163,7 @@ fn on_running(running: Vec<Running>, cx: &mut App) {
     for id in started {
         // the achievement files of each game that just started are synced
         super::achievements::on_game_opened(&id);
+        super::friends::on_game_opened(&id, cx);
         // the game launcher window closes (Linux: shows the game started)
         crate::game_launcher::on_game_opened(&id, cx);
     }

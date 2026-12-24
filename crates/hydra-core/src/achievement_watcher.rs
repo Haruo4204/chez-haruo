@@ -99,6 +99,8 @@ pub struct NotificationInfo {
 /// An unlock notification: the game and its newly unlocked achievements.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnlockNotice {
+    /// The library game: its shop and id.
+    pub game: (String, String),
     pub game_title: String,
     pub game_icon: Option<String>,
     pub achievements: Vec<NotificationInfo>,
@@ -416,6 +418,7 @@ fn build_notice(
         .collect();
     let completes = new.len() + existing_count == definitions.len();
     UnlockNotice {
+        game: (game.shop.clone(), game.object_id.clone()),
         game_title: game.title.clone(),
         game_icon: game.icon_url.clone(),
         achievements: notification_info(&found, completes),

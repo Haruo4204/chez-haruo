@@ -66,6 +66,18 @@ async function route(request, env) {
       await hub.changed(who.row.id);
       return response;
     }
+    case "PUT /status": {
+      const response = await people.setStatus(request, env, who);
+      await hub.changed(who.row.id);
+      await hub.tell([who.row.id]);
+      return response;
+    }
+    case "PUT /picture":
+      return done(await people.putPicture(request, env, who));
+    case "DELETE /picture":
+      return done(await people.dropPicture(env, who));
+    case "GET /pictures/:id":
+      return people.picture(env, who, id);
     case "PUT /games":
       return people.putGames(request, env, who);
     case "POST /activity":

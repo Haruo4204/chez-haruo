@@ -3693,6 +3693,7 @@ dependencies = [
  "libc",
  "libwebp-sys",
  "log",
+ "pbkdf2 0.12.2",
  "prost",
  "pulldown-cmark",
  "rayon",

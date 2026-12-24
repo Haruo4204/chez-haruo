@@ -232,6 +232,9 @@ impl TitleBar {
         if let Some(indicator) = indicator {
             subs.push(cx.observe(&indicator, |_, _, cx| cx.notify()));
         }
+        if let Some(friends) = crate::services::friends::entity(cx) {
+            subs.push(cx.observe(&friends, |_, _, cx| cx.notify()));
+        }
         let update_room = Rc::new(Cell::new(0.0));
         let update = {
             let room = update_room.clone();
@@ -707,7 +710,19 @@ impl Render for TitleBar {
         let update = crate::services::app_update::entity(cx)
             .is_some_and(|e| e.read(cx).phase != crate::services::app_update::Phase::Hidden);
         let free = if update { width - update_room } else { width };
+        // the friends' own page has them already; the bar stays as it is
+        let on_friends =
+            crate::nav::Location::parse(&self.route).route() == crate::nav::RouteName::Friends;
+        let has_friends = crate::services::friends::entity(cx).is_some();
+        let free = if has_friends {
+            free - crate::friends::panel::ROOM
+        } else {
+            free
+        };
         let wide = free > 1240.;
+        let friends = (has_friends && !on_friends)
+            .then(|| crate::friends::panel::opener(!wide, cx))
+            .flatten();
         let menu = self.menu(!wide, window, cx);
         let install = self.install_button(!wide);
 
@@ -989,6 +1004,7 @@ impl Render for TitleBar {
                     .child(field),
             )
             .child(div().flex_none().pr(px(12.)).child(install))
+            .children(friends.map(|friends| div().flex_none().pr(px(12.)).child(friends)))
             .when(self.signed_in, |bar| {
                 let route = self.route.clone();
                 bar.child(feedback_button(route))

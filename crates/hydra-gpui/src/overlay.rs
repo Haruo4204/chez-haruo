@@ -12,6 +12,8 @@ pub mod priority {
     /// The update callout under the title bar's update indicator: under
     /// every modal.
     pub const UPDATE_CALLOUT: usize = 8;
+    /// The friends beside the page, under every window over it.
+    pub const PANEL: usize = 7;
     /// The cloud gift notification: under the other modals.
     pub const GIFT: usize = 9;
     pub const MODAL: usize = 10;
