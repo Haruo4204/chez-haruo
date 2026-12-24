@@ -434,7 +434,7 @@ fn vdf_line(line: &str) -> Option<(&str, Option<&str>)> {
 }
 
 /// Calls `visit(section path, key, value)` for every value of a text VDF.
-fn read_vdf(text: &str, mut visit: impl FnMut(&[&str], &str, &str)) {
+pub(crate) fn read_vdf(text: &str, mut visit: impl FnMut(&[&str], &str, &str)) {
     let mut path: Vec<&str> = Vec::new();
     let mut section = "";
     for line in text.lines() {
@@ -454,13 +454,13 @@ fn read_vdf(text: &str, mut visit: impl FnMut(&[&str], &str, &str)) {
 
 /// An app's minutes played and when it was last played (Unix seconds).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct SteamPlaytime {
-    minutes: u64,
-    last_played: i64,
+pub(crate) struct SteamPlaytime {
+    pub(crate) minutes: u64,
+    pub(crate) last_played: i64,
 }
 
 /// The playtimes in an account's `localconfig.vdf`.
-fn read_playtimes(text: &str) -> HashMap<String, SteamPlaytime> {
+pub(crate) fn read_playtimes(text: &str) -> HashMap<String, SteamPlaytime> {
     let mut found: HashMap<String, SteamPlaytime> = HashMap::new();
     read_vdf(text, |path, key, value| {
         let [.., steam, apps, app_id] = path else {
@@ -494,11 +494,28 @@ fn signed_in_account() -> Option<String> {
     None
 }
 
-/// The `userdata` folder name of the account Steam used last: a PC can hold
-/// several people's. `config/loginusers.vdf` would say it, but antivirus
-/// programs stop a program that reads it, taking it for a password thief.
+/// The `userdata` folder name of the account the library follows: the one the
+/// user picked, else the one Steam used last.
 pub fn steam_account(steam: &Path) -> Option<String> {
+    crate::steam_played::picked()
+        .filter(|id| playtimes_file(steam, id).is_file())
+        .or_else(|| account_in_use(steam))
+}
+
+/// The account Steam used last: a PC can hold several people's.
+/// `config/loginusers.vdf` would say it, but antivirus programs stop a program
+/// that reads it, taking it for a password thief.
+pub(crate) fn account_in_use(steam: &Path) -> Option<String> {
     account_of(steam, signed_in_account())
+}
+
+/// Where Steam keeps an account's hours.
+pub(crate) fn playtimes_file(steam: &Path, account: &str) -> PathBuf {
+    steam
+        .join("userdata")
+        .join(account)
+        .join("config")
+        .join("localconfig.vdf")
 }
 
 fn account_of(steam: &Path, signed_in: Option<String>) -> Option<String> {
@@ -520,15 +537,10 @@ fn account_of(steam: &Path, signed_in: Option<String>) -> Option<String> {
         .map(|(_, id)| id.to_string())
 }
 
-/// Steam's playtimes of the account it used last.
-fn steam_playtimes(steam: &Path) -> HashMap<String, SteamPlaytime> {
+/// Steam's playtimes of the account the library follows.
+pub(crate) fn steam_playtimes(steam: &Path) -> HashMap<String, SteamPlaytime> {
     let read = || {
-        let config = steam
-            .join("userdata")
-            .join(steam_account(steam)?)
-            .join("config")
-            .join("localconfig.vdf");
-        let text = std::fs::read(config).ok()?;
+        let text = std::fs::read(playtimes_file(steam, &steam_account(steam)?)).ok()?;
         Some(read_playtimes(&String::from_utf8_lossy(&text)))
     };
     read().unwrap_or_default()
@@ -550,7 +562,7 @@ pub fn sync_steam_hours(db: &Db) -> bool {
     library_actions::with_write_lock(|| apply_steam_hours(db, &playtimes))
 }
 
-fn apply_steam_hours(db: &Db, playtimes: &HashMap<String, SteamPlaytime>) -> bool {
+pub(crate) fn apply_steam_hours(db: &Db, playtimes: &HashMap<String, SteamPlaytime>) -> bool {
     let mut changed = false;
     for (key, game) in db.entries::<Obj>(keys::GAMES).unwrap_or_default() {
         let text = |field: &str| game.get(field).and_then(Value::as_str);
@@ -817,7 +829,7 @@ fn steam_assets(steam: Option<&Path>, app_id: &str, title: &str) -> Obj {
     }
 }
 
-fn add_steam(
+pub(crate) fn add_steam(
     db: &Db,
     steam: Option<&Path>,
     game: &LocalGame,

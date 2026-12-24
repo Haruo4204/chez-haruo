@@ -3,6 +3,16 @@
 The newest version is on top. `tools/release/publish.ps1` shows a version's
 lines in the update window, so write them for the people who use the app.
 
+## 1.2.0
+
+- A first start that shows what was found on your PC and brings in your Steam games and hours
+- Games you played on Steam but don't have installed can join your library, with their hours
+- The Library shows installed games first, and the others grayed out below them
+- Several people use Steam on your PC? Choose which account is yours
+- Hours come in by themselves once you sign in to Steam, without restarting the app
+- Steam is found in more cases, such as before its first start on a new PC
+- Change all this in Settings > Library > Steam
+
 ## 1.1.1
 
 - The taskbar shows the new logo

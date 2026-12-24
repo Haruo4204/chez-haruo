@@ -13,20 +13,38 @@ use std::path::{Component, Path, PathBuf};
 /// tests (nothing then reads or writes the real Steam install).
 pub fn steam_location() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("HYDRA_STEAM_PATH").filter(|p| !p.is_empty()) {
-        return Some(PathBuf::from(path));
+        return Some(PathBuf::from(path)).filter(|path| path.is_dir());
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let output = crate::process::system(crate::process::system32("reg.exe"))
-            .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&output.stdout);
-        // The registry's forward slashes become backslashes.
-        parse_reg_value(&text, "SteamPath").map(|p| PathBuf::from(p.replace('/', "\\")))
+        use winreg::RegKey;
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        // the user's own entry is missing until Steam has started once under
+        // this Windows account: then the installer's, then the usual folder
+        let entry = |root, key: &str, name: &str| {
+            RegKey::predef(root)
+                .open_subkey(key)
+                .and_then(|key| key.get_value::<String, _>(name))
+                .ok()
+        };
+        let usual = std::env::var("ProgramFiles(x86)")
+            .ok()
+            .map(|folder| format!(r"{folder}\Steam"));
+        [
+            entry(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+            entry(
+                HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\WOW6432Node\Valve\Steam",
+                "InstallPath",
+            ),
+            entry(HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+            usual,
+        ]
+        .into_iter()
+        .flatten()
+        // the registry's forward slashes become backslashes
+        .map(|path| PathBuf::from(path.trim().replace('/', "\\")))
+        .find(|path| path.is_absolute() && path.is_dir())
     }
     #[cfg(target_os = "macos")]
     {
@@ -48,20 +66,6 @@ pub fn steam_location() -> Option<PathBuf> {
             .cloned()
             .or_else(|| candidates.first().cloned())
     }
-}
-
-/// The value of `name` in `reg query` output (`    SteamPath    REG_SZ    c:/program files (x86)/steam`).
-pub fn parse_reg_value(output: &str, name: &str) -> Option<String> {
-    output.lines().find_map(|line| {
-        let line = line.trim();
-        let rest = line.strip_prefix(name)?;
-        let rest = rest.trim_start();
-        let rest = rest
-            .strip_prefix("REG_SZ")
-            .or_else(|| rest.strip_prefix("REG_EXPAND_SZ"))?;
-        let value = rest.trim();
-        (!value.is_empty()).then(|| value.to_string())
-    })
 }
 
 /// Every `"path"` value and numbered entry of `libraryfolders.vdf` that is

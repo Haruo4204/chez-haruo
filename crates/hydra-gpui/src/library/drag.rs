@@ -232,11 +232,9 @@ impl LibraryPage {
 
     /// Card `index`'s place in the scroll content.
     pub(super) fn slot_xy(grid: &Grid, index: usize) -> (f32, f32) {
-        let (row, col) = (index / grid.columns, index % grid.columns);
-        (
-            4.0 + col as f32 * (grid.card_w + GAP),
-            grid.lead + 4.0 + row as f32 * grid.row_step,
-        )
+        let cell = grid.cell(index);
+        let (row, col) = (cell / grid.columns, cell % grid.columns);
+        (4.0 + col as f32 * (grid.card_w + GAP), grid.row_top(row))
     }
 
     /// A left press on the page: on a card in the custom sort, it may become
@@ -405,8 +403,7 @@ impl LibraryPage {
         };
         drag.checked = (offset, grid.scroll_y);
         let x = f32::from(drag.pointer.x - page.origin.x) - grid.scroll_x - 4.0;
-        let y =
-            f32::from(drag.pointer.y - page.origin.y) - grid.scroll_y - 4.0 + offset - grid.lead;
+        let y = f32::from(drag.pointer.y - page.origin.y) - grid.scroll_y + offset;
         if let Some((lx, ly)) = drag.last_move
             && (x - lx).hypot(y - ly) < MOVE_MIN_DISTANCE
         {
@@ -414,16 +411,26 @@ impl LibraryPage {
         }
         // the grid cell under the pointer
         let column = (x / (grid.card_w + GAP)).floor();
-        let row = (y / grid.row_step).floor();
-        if column < 0.0 || column >= grid.columns as f32 || row < 0.0 {
+        if column < 0.0 || column >= grid.columns as f32 {
             return;
         }
-        let index = row as usize * grid.columns + column as usize;
+        let Some(index) = grid
+            .row_at(y)
+            .and_then(|row| grid.index_at(row * grid.columns + column as usize, self.shown.len()))
+        else {
+            return;
+        };
         let source = drag.source_key.clone();
         let Some(hovered) = self.shown_keys.get(index).cloned() else {
             return;
         };
+        // an installed game stays among the installed ones
+        let parted = self
+            .shown_index
+            .get(&source)
+            .is_some_and(|&from| (from < self.installed) != (index < self.installed));
         if hovered != source
+            && !parted
             && self.preview_move_onto(&source, &hovered)
             && let Some(drag) = self.drag.as_mut()
         {

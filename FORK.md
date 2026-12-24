@@ -281,6 +281,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-core/src/screenshots/paths.rs`
 - `crates/hydra-core/src/souvenir_worker/mod.rs`
 - `crates/hydra-core/src/steam_apps.rs`
+- `crates/hydra-core/src/steam_played.rs` (added)
 - `crates/hydra-core/src/steam_shortcuts.rs`
 - `crates/hydra-core/src/storage.rs` (added)
 - `crates/hydra-core/src/store_catalogue.rs` (added)
@@ -995,6 +996,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/library/lead.rs` (added)
 - `crates/hydra-gpui/src/library/lists.rs` (added)
 - `crates/hydra-gpui/src/library/menu_keys.rs` (removed)
+- `crates/hydra-gpui/src/library/sections.rs` (added)
 - `crates/hydra-gpui/src/library/side.rs` (added)
 - `crates/hydra-gpui/src/library_modals.rs`
 - `crates/hydra-gpui/src/main.rs`
@@ -1142,6 +1144,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/souvenir_capture.rs`
 - `crates/hydra-gpui/src/souvenir_sync.rs`
 - `crates/hydra-gpui/src/startup.rs`
+- `crates/hydra-gpui/src/steam_setup.rs` (added)
 - `crates/hydra-gpui/src/test_script.rs` (added)
 - `crates/hydra-gpui/src/theme.rs`
 - `crates/hydra-gpui/src/titlebar.rs`

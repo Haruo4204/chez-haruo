@@ -1700,6 +1700,15 @@ impl SettingsPage {
             .flex_col()
             .gap(px(24.))
             .child(
+                group(tr("steam_setup.settings")).child(panel::row(
+                    tr("steam_setup.settings_label"),
+                    Some(tr("steam_setup.settings_hint")),
+                    button("settings-steam", ButtonTheme::Outline)
+                        .label(tr("steam_setup.settings_open"))
+                        .on_click(|_, _, cx| crate::steam_setup::open(cx)),
+                )),
+            )
+            .child(
                 group(tr("settings.library_cards"))
                     .child(self.show_check(
                         "show_library_playtime",

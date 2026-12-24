@@ -29,10 +29,11 @@ pub fn scan(asked: bool, cx: &mut App) {
             // a panic must not leave the button turning forever
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let changed = hydra_core::local_games::sync(&db);
+                let played = hydra_core::steam_played::add_played(&db);
                 // the list below changes too when a game got its picture
                 let icons = super::game_icons::fill_missing(&db);
                 let hours = hydra_core::local_games::sync_steam_hours(&db);
-                (changed, icons || hours)
+                (changed, icons || hours || played > 0)
             }))
             .map_err(|_| log::error!("[LocalGames] The scan stopped unexpectedly"))
         },
@@ -47,6 +48,9 @@ pub fn scan(asked: bool, cx: &mut App) {
                 }
             }
             cx.refresh_windows();
+            if !asked {
+                crate::steam_setup::offer(cx);
+            }
         },
     );
 }

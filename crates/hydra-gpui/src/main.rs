@@ -57,6 +57,7 @@ mod shell;
 mod souvenir_capture;
 mod souvenir_sync;
 mod startup;
+mod steam_setup;
 mod test_script;
 mod theme;
 mod titlebar;
@@ -305,6 +306,8 @@ fn main() {
         scale: std::cell::Cell::new(1.0),
     });
 
+    // whose Steam hours: before anything reads Steam's files
+    hydra_core::steam_played::load(&db);
     let prefs: serde_json::Value = db
         .get(hydra_db::keys::USER_PREFERENCES)
         .unwrap_or(serde_json::Value::Null);
@@ -366,6 +369,7 @@ fn main() {
             components::context_menu::install(cx);
             components::prompt::install(cx);
             library_modals::install(cx);
+            steam_setup::install(cx);
             search::install(cx);
             cloud_save::install(cx);
             hydra_cloud::install(cx);

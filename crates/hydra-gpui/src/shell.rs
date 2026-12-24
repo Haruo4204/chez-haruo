@@ -463,6 +463,7 @@ impl Shell {
         cx.observe_window_activation(window, |_, window, _| {
             if window.is_window_active() {
                 crate::services::missing_programs::recheck();
+                crate::steam_setup::on_window_focus();
             }
         })
         .detach();
@@ -1542,6 +1543,9 @@ impl Render for Shell {
                 crate::overlay::window_layer(window, crate::overlay::priority::CLOUD_SAVE, layers)
             }))
             .children(self.context_game_options.clone())
+            .children(crate::steam_setup::entity(cx).map(|setup| {
+                crate::overlay::window_layer(window, crate::overlay::priority::MODAL, setup)
+            }))
             .children(crate::library_modals::entity(cx).map(|modals| {
                 crate::overlay::window_layer(window, crate::overlay::priority::MODAL, modals)
             }))

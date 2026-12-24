@@ -43,7 +43,7 @@ the next one.
 
 | | |
 |---|---|
-| **Finds your games** | Reads what Steam, Epic Games, Riot and other launchers installed, and can look through folders you pick. Nothing is moved. |
+| **Finds your games** | Reads what Steam, Epic Games, Riot and other launchers installed, and can look through folders you pick. Nothing is moved. Games you played on Steam but don't have installed can join too. |
 | **Starts them** | From the home page, the library or the search (<kbd>Ctrl</kbd>+<kbd>K</kbd>). Steam and Epic games still start through their own launcher. |
 | **Keeps them in order** | Your own lists, sorting, a custom order, and filters for where a game came from. |
 | **Counts your hours** | Steam's own numbers for Steam games. You can correct the rest. |
@@ -141,10 +141,26 @@ Links may be magnet links, or `https` links to `.zip`, `.7z`, `.rar`, `.exe` or
 `.msi` files. Only add a source you trust, and only download what you have the
 right to: a source decides what ends up on your PC.
 
+## Your Steam games and hours
+
+The first start shows what was found and asks two things: which Steam account
+is yours, if several people use Steam on the PC, and whether to add the games
+you played but don't have installed. **Settings > Library > Steam** opens the
+same window later.
+
+- Hours come from the file Steam keeps on this PC for each account. There is no
+  Steam login, and nothing in Steam is changed.
+- Steam writes that file once you have signed in to it. On a new PC, open Steam
+  first.
+- Games you own but never played aren't in that file, so they don't show. Games
+  whose name Steam hasn't saved on this PC are left out too.
+- The Library shows installed games first, and the others grayed out below
+  them.
+
 ## Achievements
 
 - **Steam games:** read from the files Steam keeps on this PC, for the account
-  it used last. No Steam login is needed and nothing in Steam is changed. When
+  you chose, or the one Steam used last. No Steam login is needed and nothing in Steam is changed. When
   Steam has saved nothing about a game here, the app shows the list and says
   that the unlocked ones can't be read.
 - **Other games:** matched to the same game on Steam by name. An unlock shows

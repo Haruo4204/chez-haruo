@@ -45,6 +45,7 @@ mod drag;
 pub(crate) mod lead;
 mod lists;
 mod order_saves;
+mod sections;
 mod side;
 
 const GAP: f32 = 16.0;
@@ -88,6 +89,8 @@ struct Grid {
     row_step: f32,
     /// Where the covers start in the scrolled content.
     lead: f32,
+    /// The installed games' cards when both kinds show, else 0 (sections.rs).
+    installed: usize,
     /// The main page's parts, in place of the covers.
     home: Option<lead::Home>,
     rows: usize,
@@ -173,6 +176,9 @@ pub struct LibraryPage {
     /// drag reorders.
     ordered: Vec<Rc<Presentation>>,
     shown: Vec<Rc<Presentation>>,
+    /// How many of them, from the first, are installed; 0 when they aren't
+    /// parted from the others.
+    installed: usize,
     /// Each shown card's `shop:objectId`, and each key's place.
     shown_keys: Vec<String>,
     shown_index: HashMap<String, usize>,
@@ -336,6 +342,7 @@ impl LibraryPage {
             filters,
             ordered: Vec::new(),
             shown: Vec::new(),
+            installed: 0,
             shown_keys: Vec::new(),
             shown_index: HashMap::new(),
             custom_order: Vec::new(),
@@ -692,7 +699,8 @@ impl LibraryPage {
             });
             base
         };
-        self.shown = data::filter_ordered(&self.ordered, &self.filters, &self.stores);
+        let shown = data::filter_ordered(&self.ordered, &self.filters, &self.stores);
+        (self.shown, self.installed) = sections::part(shown, |g| g.game.is_playable());
         self.shown_keys = self
             .shown
             .iter()
@@ -793,13 +801,21 @@ impl LibraryPage {
         };
         let row_step = card_h + caption + GAP;
         let home = self.home_places(content_w - GAP, viewport);
+        let installed = if home.is_some() { 0 } else { self.installed };
         let lead = home.map_or(lead::ALL_TOP, |home| home.end);
+        // the heading over the installed games, and the one between
+        let headings = if installed > 0 {
+            sections::HEADING
+        } else {
+            0.0
+        };
+        let lead = lead + headings;
         let rows = if home.is_some() {
             0
         } else {
-            count.div_ceil(columns)
+            sections::rows(count, installed, columns)
         };
-        let total = lead + rows as f32 * row_step + 8.0;
+        let total = lead + rows as f32 * row_step + headings + 8.0;
         let total = total + crate::components::scroll_area::end_space(total, viewport);
         let overflows = total > viewport;
         Grid {
@@ -808,6 +824,7 @@ impl LibraryPage {
             card_h,
             row_step,
             lead,
+            installed,
             home,
             rows,
             total,
@@ -834,19 +851,17 @@ impl LibraryPage {
         if lx < 0.0 || ly < 0.0 || ly > grid.scroll_h || lx > grid.scroll_w {
             return None;
         }
-        let ly = ly - 4.0 + offset - grid.lead;
         let col = (lx / (grid.card_w + GAP)).floor();
-        let row = (ly / grid.row_step).floor();
-        if col < 0.0 || row < 0.0 || col as usize >= grid.columns || row as usize >= grid.rows {
+        let row = grid.row_at(ly + offset)?;
+        if col < 0.0 || col as usize >= grid.columns || row >= grid.rows {
             return None;
         }
         if lx - col * (grid.card_w + GAP) > grid.card_w
-            || ly - row * grid.row_step > grid.row_step - GAP
+            || ly + offset - grid.row_top(row) > grid.row_step - GAP
         {
             return None;
         }
-        let index = row as usize * grid.columns + col as usize;
-        (index < self.shown.len()).then_some(index)
+        grid.index_at(row * grid.columns + col as usize, self.shown.len())
     }
 
     fn set_hovered(&mut self, index: Option<usize>, now: Instant) {
@@ -892,8 +907,7 @@ impl LibraryPage {
 
     /// Decode the art of the rows on screen (plus overscan) and evict the rest.
     fn load_visible(&mut self, grid: &Grid, offset: f32, scale: f32) -> (usize, usize) {
-        let first_row = ((offset - 4.0 - grid.lead) / grid.row_step).floor() as i64;
-        let visible_rows = (grid.viewport / grid.row_step).ceil() as i64 + 1;
+        let (first_row, visible_rows) = grid.rows_in_view(offset);
         let lo = (first_row - IMAGE_OVERSCAN).max(0) as usize;
         let hi = ((first_row + visible_rows + IMAGE_OVERSCAN).max(0) as usize).min(grid.rows);
         let large = self.filters.view == ViewMode::Large;
@@ -910,9 +924,10 @@ impl LibraryPage {
         let vis_lo = first_row.max(0) as usize;
         let vis_hi = ((first_row + visible_rows).max(0) as usize).min(grid.rows);
         let order = (vis_lo..vis_hi).chain(lo..vis_lo).chain(vis_hi..hi);
-        let columns = grid.columns;
+        let (columns, count) = (grid.columns, self.shown.len());
         let mut indices: Vec<usize> = order
             .flat_map(|row| (0..columns).map(move |col| row * columns + col))
+            .filter_map(|cell| grid.index_at(cell, count))
             .collect();
         // the dragged card's overlay keeps its art wherever the card scrolls
         if let Some(dragged) = self.dragged_index()
@@ -1286,21 +1301,22 @@ impl Render for LibraryPage {
         }
 
         // ---- the cards on screen
-        let first_row =
-            ((offset - 4.0 - grid.lead) / grid.row_step).floor() as i64 - ELEMENT_OVERSCAN;
-        let rows_shown = (grid.viewport / grid.row_step).ceil() as i64 + 1 + 2 * ELEMENT_OVERSCAN;
+        let (first_row, rows_shown) = grid.rows_in_view(offset);
+        let first_row = first_row - ELEMENT_OVERSCAN;
+        let rows_shown = rows_shown + 2 * ELEMENT_OVERSCAN;
         let lo = first_row.max(0) as usize;
         let hi = ((first_row + rows_shown).max(0) as usize).min(grid.rows);
         let mut cards: Vec<gpui::AnyElement> = Vec::new();
         let mut all_loaded = vis_hi > vis_lo;
         let custom = self.custom_sort();
-        let mut indices: Vec<usize> =
-            (lo * grid.columns..(hi * grid.columns).min(self.shown.len())).collect();
+        let mut indices: Vec<usize> = (lo * grid.columns..hi * grid.columns)
+            .filter_map(|cell| grid.index_at(cell, self.shown.len()))
+            .collect();
         // a drag keeps the cards' paint order from its start
         self.paint_order(&mut indices);
         let mut drawn: HashSet<String> = HashSet::new();
         for index in indices {
-            let row = index / grid.columns;
+            let row = grid.cell(index) / grid.columns;
             let look = if custom {
                 let key = self.shown_keys[index].clone();
                 let look = self.look(&key, index, &grid, now);
@@ -1396,6 +1412,11 @@ impl Render for LibraryPage {
                     .child(toolbar)
                     .into_any_element(),
             );
+        }
+        if !self.loading {
+            for (y, heading) in self.section_headings(&grid) {
+                lead.push(at(y).child(heading).into_any_element());
+            }
         }
 
         // ---- the scroll shadow
@@ -1947,6 +1968,13 @@ impl LibraryPage {
         // a drag's source: dimmed, shrunk and gray (the settle shows it whole)
         let source = if fx.settle.is_some() { 0.0 } else { fx.source };
         let (opacity, source_scale) = drag::source_look(source);
+        // a game that isn't installed is gray until the pointer is on it
+        let away = if group.game.is_playable() || running || fx.overlay {
+            0.0
+        } else {
+            1.0 - ((s - 1.0) / 0.02).clamp(0.0, 1.0)
+        };
+        let gray = source.max(away);
         let element = if large {
             let logo = logo_url.and_then(|url| self.covers.get(&url));
             let large_sheen = self.grads.borrow_mut().sheen(sheen_w, sheen_h, 0.5);
@@ -1969,7 +1997,7 @@ impl LibraryPage {
                     sticker: sticker.clone(),
                     scale_factor: scale,
                     native_backdrop: self.args.native_backdrop,
-                    gray: source,
+                    gray,
                     radius: None,
                 },
             );
@@ -1999,7 +2027,7 @@ impl LibraryPage {
                     sticker: sticker.clone(),
                     scale_factor: scale,
                     native_backdrop: self.args.native_backdrop,
-                    gray: source,
+                    gray,
                     radius: fx.overlay.then_some(8.0),
                 },
             )
@@ -2035,7 +2063,16 @@ impl LibraryPage {
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(button)
         });
-        let element = element.children(play);
+        let element = element
+            .when(away > 0.0, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::with_alpha(hex(theme::BACKGROUND), 0.35 * away)),
+                )
+            })
+            .children(play);
         let element = match fx.settle {
             Some(transform) => element.transform(transform),
             None if source > 0.0005 => element.opacity(opacity).opacity_group(),
@@ -2099,6 +2136,8 @@ impl LibraryPage {
             Some("active") => "library.downloading",
             Some("paused") => "game_details.download_paused",
             Some("error") => "sources.download_failed",
+            // the heading says it
+            _ if self.installed > 0 => return None,
             _ => "game_simple.not_installed",
         }))
     }
