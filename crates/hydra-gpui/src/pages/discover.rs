@@ -30,7 +30,6 @@ use crate::components::side_panel::{self, SidePanel};
 use crate::components::text_field::text_state;
 use crate::components::{ButtonTheme, ScrollArea, button, focus, key, panel, toast, tooltip};
 use crate::nav::{GameRoute, NavEvent};
-use crate::palette;
 use crate::theme::{self, ease, hex, white};
 use crate::ui_thread;
 use filters::{Chosen, Filters};
@@ -43,14 +42,22 @@ const GAP: f32 = 20.0;
 const PADDING: f32 = 32.0;
 const MAX_WIDTH: f32 = 1500.0;
 const CORNER: f32 = 8.0;
-/// A row's picture, in Steam's own shape (460 x 215).
-const PICTURE: (f32, f32) = (300.0, 140.0);
-const ROW: f32 = 164.0;
-const ROW_GAP: f32 = 12.0;
+/// A picture in Steam's own shape (460 x 215), as large as a card gets.
+const PICTURE: (f32, f32) = (320.0, 150.0);
+const SHAPE: f32 = 215.0 / 460.0;
+/// The least a card is wide, and the most beside each other.
+const CARD: f32 = 230.0;
+const ACROSS: f32 = 5.0;
+const CARD_GAP: f32 = 16.0;
+/// Under a card's picture: its name, its genres, and its buttons.
+const WORDS: f32 = 118.0;
 const HEADING: f32 = 78.0;
 /// Rows drawn beyond what is seen, and pictures kept.
 const BEYOND: f32 = 600.0;
 const KEPT_PICTURES: usize = 60;
+/// Fewer new games than this, and the player says whether to look on: with
+/// narrow filters it would be asking Steam without an end.
+const FEW: usize = 10;
 /// The genres shown before "More genres".
 const FIRST_GENRES: usize = 10;
 
@@ -91,13 +98,48 @@ enum Item {
     Game(Listed),
 }
 
-impl Item {
-    fn height(&self) -> f32 {
-        match self {
-            Item::Heading(..) => HEADING,
-            Item::Game(_) => ROW + ROW_GAP,
+/// How the cards stand in a width.
+#[derive(Clone, Copy)]
+struct Cards {
+    across: usize,
+    wide: f32,
+}
+
+impl Cards {
+    fn new(width: f32) -> Self {
+        let across = ((width + CARD_GAP) / (CARD + CARD_GAP))
+            .floor()
+            .clamp(1.0, ACROSS);
+        Cards {
+            across: across as usize,
+            wide: ((width + CARD_GAP) / across - CARD_GAP).floor(),
         }
     }
+
+    fn picture(self) -> f32 {
+        (self.wide * SHAPE).round()
+    }
+
+    fn tall(self) -> f32 {
+        self.picture() + WORDS
+    }
+}
+
+/// The items in lines: a heading has its own, the games `across` each.
+fn lines(items: &[Item], across: usize) -> Vec<std::ops::Range<usize>> {
+    let mut lines: Vec<std::ops::Range<usize>> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let game = matches!(item, Item::Game(_));
+        match lines.last_mut() {
+            Some(line)
+                if game && line.len() < across && matches!(items[line.start], Item::Game(_)) =>
+            {
+                line.end = index + 1;
+            }
+            _ => lines.push(index..index + 1),
+        }
+    }
+    lines
 }
 
 /// What a worker found.
@@ -124,6 +166,9 @@ pub struct DiscoverPage {
     list: Option<(u64, u64, bool)>,
     loading_more: bool,
     more_failed: bool,
+    /// The last part of the list had games: the next is read on its own
+    /// when the end comes near.
+    goes_on: bool,
     surprising: bool,
     owned: Owned,
     /// The sources that are on, to look again when they change.
@@ -163,6 +208,7 @@ impl DiscoverPage {
             list: None,
             loading_more: false,
             more_failed: false,
+            goes_on: false,
             surprising: false,
             owned: Owned::read(),
             sources: sources_on(),
@@ -343,6 +389,7 @@ impl DiscoverPage {
                     let games = found.games.into_iter().map(Item::Game);
                     page.items = groups.chain(games).collect();
                     page.list = found.list;
+                    page.goes_on = page.items.len() >= FEW;
                     page.load = Load::Done;
                 }
                 Err(error) => {
@@ -385,7 +432,9 @@ impl DiscoverPage {
                             .collect();
                         let new = more.games.into_iter();
                         let new = new.filter(|listed| !have.contains(&listed.game.id));
+                        let before = page.items.len();
                         page.items.extend(new.map(Item::Game));
+                        page.goes_on = page.items.len() >= before + FEW;
                         page.list = Some((more.next, more.total, more.ended));
                     }
                     Err(error) => {
@@ -493,36 +542,53 @@ impl DiscoverPage {
 
     // ---- the rows ------------------------------------------------------------
 
-    /// The rows in sight, with the space of the others over and under them.
+    /// The lines in sight, with the space of the others over and under them.
     fn rows(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let seen = self.scroll.offset(Instant::now()) - self.rows_top.get();
+        let offset = self.scroll.offset(Instant::now());
+        let seen = offset - self.rows_top.get();
         let end = seen + self.scroll.viewport_height().max(600.0) + BEYOND;
         let seen = seen - BEYOND;
+        let cards = Cards::new(width);
         let (mut over, mut under, mut y) = (0.0, 0.0, 0.0);
         let mut shown = Vec::new();
-        for (index, item) in self.items.iter().enumerate() {
-            let height = item.height();
+        for line in lines(&self.items, cards.across) {
+            let height = match self.items[line.start] {
+                Item::Heading(..) => HEADING,
+                Item::Game(_) => cards.tall() + CARD_GAP,
+            };
             if y + height < seen {
                 over += height;
             } else if y > end {
                 under += height;
             } else {
-                shown.push(index);
+                shown.push(line);
             }
             y += height;
         }
+        if offset > 0.0 && y < end && self.goes_on && !self.more_failed {
+            self.goes_on = false;
+            cx.defer_in(window, |page, _, cx| page.look_on(cx));
+        }
         let mut rows = Vec::new();
         let mut ids = HashSet::new();
-        for index in shown {
-            let row = match &self.items[index] {
-                Item::Heading(title, note) => heading_row(title.clone(), note.clone()),
-                Item::Game(listed) => {
+        for line in shown {
+            if let Item::Heading(title, note) = &self.items[line.start] {
+                rows.push(heading_row(title.clone(), note.clone()));
+                continue;
+            }
+            let mut row = div()
+                .h(px(cards.tall() + CARD_GAP))
+                .flex_none()
+                .flex()
+                .gap(px(CARD_GAP));
+            for index in line {
+                if let Item::Game(listed) = &self.items[index] {
                     let listed = listed.clone();
                     ids.insert(listed.game.id);
-                    self.row(index, &listed, width, cx)
+                    row = row.child(self.card(index, &listed, cards, cx));
                 }
-            };
-            rows.push(row);
+            }
+            rows.push(row.into_any_element());
         }
         if self.images.len() > KEPT_PICTURES {
             let gone: Vec<u64> = self
@@ -547,11 +613,12 @@ impl DiscoverPage {
             .into_any_element()
     }
 
-    fn row(
+    /// A game: its picture, what it is, and what can be done with it.
+    fn card(
         &mut self,
         index: usize,
         listed: &Listed,
-        width: f32,
+        cards: Cards,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let game = listed.game.clone();
@@ -559,76 +626,70 @@ impl DiscoverPage {
         let open = path(&game);
         let saved = self.saved.contains(&game.id);
         let owned = self.owned.has(&game);
-        let genres: Vec<&str> = game
+        let mut about: Vec<String> = game
             .tags
             .iter()
-            .filter_map(|tag| self.names.get(tag))
-            .map(String::as_str)
-            .take(if width < 900.0 { 3 } else { 5 })
+            .filter_map(|tag| self.names.get(tag).cloned())
+            .take(2)
             .collect();
-        let mark = |glyph: &'static str, text: SharedString, color: gpui::Rgba| {
+        about.extend(game.year().map(|year| year.to_string()));
+        let line = |size: f32| {
+            div()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(size))
+        };
+        let rating = game.rating.map(|rating| {
+            let liked = i18n().format_number(game.reviews as f64);
+            let tip = tr_with(
+                "discover.liked_by",
+                &[
+                    ("percent", i64::from(rating).into()),
+                    ("count", liked.into()),
+                ],
+            );
+            let score = div()
+                .id(("rating", index))
+                .relative()
+                .flex_none()
+                // (the pixel font's 5 and 8 look the same in a percentage)
+                .text_size(px(16.))
+                .font_weight(FontWeight::BOLD)
+                .child(format!("{rating}%"));
+            tooltip::attach(
+                score,
+                format!("rating-{}", game.id),
+                tip,
+                tooltip::Place::Top,
+            )
+        });
+        // what the game is to the player: theirs, or one to install
+        let now = if owned {
+            let color = hex(theme::WARNING);
             div()
                 .flex()
-                .flex_none()
                 .items_center()
                 .gap(px(7.))
                 .text_size(px(theme::HINT_SIZE))
                 .text_color(color)
-                .child(svg().path(icon(glyph)).size(px(13.)).text_color(color))
-                .child(text)
-        };
-        let marks = div()
-            .flex()
-            .items_center()
-            .gap(px(18.))
-            .when(listed.winner, |d| {
-                d.child(mark("trophy", tr("discover.winner"), hex(theme::WARNING)))
-            })
-            .when(owned, |d| {
-                d.child(mark(
-                    "check",
-                    tr("discover.in_library"),
-                    hex(theme::WARNING),
-                ))
-            })
-            .when(listed.in_sources, |d| {
-                d.child(mark(
-                    "download",
-                    tr("sources.in_sources"),
-                    palette::accent(),
-                ))
-            });
-        let rating = match game.rating {
-            Some(rating) => {
-                let liked = i18n().format_number(game.reviews as f64);
-                let tip = tr_with(
-                    "discover.liked_by",
-                    &[
-                        ("percent", i64::from(rating).into()),
-                        ("count", liked.into()),
-                    ],
-                );
-                let score = div()
-                    .id(("rating", index))
-                    .relative()
-                    // (the pixel font's 5 and 8 look the same in a percentage)
-                    .text_size(px(20.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(hex(theme::MUTED))
-                    .child(format!("{rating}%"));
-                tooltip::attach(
-                    score,
-                    format!("rating-{}", game.id),
-                    tip,
-                    tooltip::Place::Top,
-                )
+                .child(svg().path(icon("check")).size(px(13.)).text_color(color))
+                .child(tr("discover.in_library"))
                 .into_any_element()
-            }
-            None => div()
-                .text_size(px(theme::HINT_SIZE))
-                .text_color(hex(theme::SUBTLE))
-                .child(tr("discover.no_rating"))
-                .into_any_element(),
+        } else if listed.in_sources {
+            let install = format!("{open}&install=1");
+            button(("install", index), ButtonTheme::Outline)
+                .small(true)
+                .glyph("download", 12.)
+                .label(tr("discover.install"))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    // not the card's own click under it
+                    cx.stop_propagation();
+                    cx.emit(NavEvent::Navigate(install.clone()));
+                }))
+                .into_any_element()
+        } else {
+            div().into_any_element()
         };
         let keep = {
             let game = game.clone();
@@ -641,110 +702,106 @@ impl DiscoverPage {
                     "discover.save"
                 }))
                 .on_click(cx.listener(move |page: &mut Self, _, _, cx| {
-                    // not the row's own click under it
                     cx.stop_propagation();
                     page.save(&game, cx);
                 }))
         };
         div()
-            .h(px(ROW + ROW_GAP))
+            .id(("game", index))
+            .w(px(cards.wide))
+            .h(px(cards.tall()))
             .flex_none()
+            .flex()
+            .flex_col()
+            .rounded(px(CORNER))
+            .overflow_hidden()
+            .bg(hex(theme::DARK_BACKGROUND))
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::mix(hex(theme::DARK_BACKGROUND), white(1.0), 0.07)))
+            .map(focus::keyboard_button)
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Navigate(open.clone()))))
             .child(
                 div()
-                    .id(("game", index))
-                    .group("discover-row")
+                    .relative()
                     .w_full()
-                    .h(px(ROW))
+                    .h(px(cards.picture()))
+                    .flex_none()
+                    .bg(white(0.05))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .map(|d| match picture {
+                        Some(image) => d.child(
+                            img(image)
+                                .size_full()
+                                .rounded(px(CORNER))
+                                .object_fit(gpui::ObjectFit::Cover),
+                        ),
+                        None => d.child(
+                            svg()
+                                .path(icon("gamepad-2"))
+                                .size(px(32.))
+                                .text_color(hex(theme::SUBTLE)),
+                        ),
+                    })
+                    .when(listed.winner, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(8.))
+                                .left(px(8.))
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(CORNER))
+                                .bg(hex(theme::BACKGROUND))
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .text_size(px(theme::HINT_SIZE))
+                                .text_color(hex(theme::WARNING))
+                                .child(
+                                    svg()
+                                        .path(icon("trophy"))
+                                        .size(px(13.))
+                                        .text_color(hex(theme::WARNING)),
+                                )
+                                .child(tr("discover.winner")),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
                     .p(px(12.))
                     .flex()
-                    .gap(px(20.))
-                    .rounded(px(CORNER))
-                    .bg(hex(theme::DARK_BACKGROUND))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::mix(hex(theme::DARK_BACKGROUND), white(1.0), 0.05)))
-                    .map(focus::keyboard_button)
-                    .on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Navigate(open.clone()))),
-                    )
+                    .flex_col()
                     .child(
                         div()
-                            .w(px(PICTURE.0))
-                            .h(px(PICTURE.1))
-                            .flex_none()
-                            .rounded(px(CORNER))
-                            .overflow_hidden()
-                            .bg(white(0.05))
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .map(|d| match picture {
-                                Some(image) => d.child(
-                                    img(image)
-                                        .size_full()
-                                        .rounded(px(CORNER))
-                                        .object_fit(gpui::ObjectFit::Cover),
-                                ),
-                                None => d.child(
-                                    svg()
-                                        .path(icon("gamepad-2"))
-                                        .size(px(32.))
-                                        .text_color(hex(theme::SUBTLE)),
-                                ),
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
+                            .gap(px(10.))
                             .child(
-                                div()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(18.))
+                                line(16.)
+                                    .flex_1()
+                                    .min_w_0()
                                     .font_weight(FontWeight::BOLD)
                                     .child(game.title.clone()),
                             )
-                            .child(
-                                div()
-                                    .mt(px(2.))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(theme::HINT_SIZE))
-                                    .text_color(palette::accent())
-                                    .child(genres.join("  \u{b7}  ")),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(8.))
-                                    .text_size(px(theme::HINT_SIZE))
-                                    .text_color(hex(theme::BODY))
-                                    .line_clamp(2)
-                                    .text_ellipsis()
-                                    .child(one_line(&game.about)),
-                            )
-                            .child(div().flex_1())
-                            .child(marks),
+                            .children(rating),
                     )
                     .child(
+                        line(theme::HINT_SIZE)
+                            .mt(px(2.))
+                            .text_color(hex(theme::BODY))
+                            .child(about.join("  \u{b7}  ")),
+                    )
+                    .child(div().flex_1())
+                    .child(
                         div()
-                            .w(px(104.))
-                            .flex_none()
                             .flex()
-                            .flex_col()
-                            .items_end()
-                            .gap(px(2.))
-                            .child(rating)
-                            .children(game.year().map(|year| {
-                                div()
-                                    .text_size(px(theme::HINT_SIZE))
-                                    .text_color(hex(theme::BODY))
-                                    .child(year.to_string())
-                            }))
-                            .child(div().flex_1())
+                            .items_center()
+                            .justify_between()
+                            .child(now)
                             .child(keep),
                     ),
             )
@@ -932,32 +989,6 @@ impl DiscoverPage {
                 })
             },
         );
-        let checks = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                checkbox(
-                    "discover-in-sources",
-                    self.filters.in_sources,
-                    tr("discover.only_sources"),
-                    false,
-                )
-                .on_click(cx.listener(|page: &mut Self, _, _, cx| {
-                    page.choose(Duration::ZERO, cx, |f| f.in_sources = !f.in_sources)
-                })),
-            )
-            .child(
-                checkbox(
-                    "discover-hide-owned",
-                    self.filters.hide_owned,
-                    tr("discover.hide_owned"),
-                    false,
-                )
-                .on_click(cx.listener(|page: &mut Self, _, _, cx| {
-                    page.choose(Duration::ZERO, cx, |f| f.hide_owned = !f.hide_owned)
-                })),
-            );
         div()
             .flex()
             .flex_col()
@@ -967,7 +998,48 @@ impl DiscoverPage {
             .child(boxed("discover.players", players))
             .child(boxed("discover.rating", rating))
             .child(boxed("discover.released", years))
-            .child(checks)
+            .into_any_element()
+    }
+
+    /// Over the cards: what can be installed, what is new, and any game.
+    fn quick(&self, cx: &mut Context<Self>) -> AnyElement {
+        type Part = fn(&mut Filters) -> &mut bool;
+        let mut filters = self.filters.clone();
+        let switches: [(&'static str, &str, Part); 2] = [
+            ("discover-in-sources", "discover.only_sources", |f| {
+                &mut f.in_sources
+            }),
+            ("discover-hide-owned", "discover.hide_owned", |f| {
+                &mut f.hide_owned
+            }),
+        ];
+        let switches = switches.map(|(id, text, part)| {
+            let on = *part(&mut filters);
+            checkbox(id, on, tr(text), false).on_click(cx.listener(
+                move |page: &mut Self, _, _, cx| {
+                    page.choose(Duration::ZERO, cx, |f| *part(f) = !on)
+                },
+            ))
+        });
+        let surprise = tooltip::attach(
+            button("discover-surprise", ButtonTheme::Primary)
+                .small(true)
+                .disabled(self.surprising)
+                .label(tr("discover.surprise"))
+                .on_click(cx.listener(|page: &mut Self, _, _, cx| page.surprise(cx)))
+                .relative(),
+            "discover-surprise",
+            tr("discover.surprise_hint"),
+            tooltip::Place::Top,
+        );
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(24.))
+            .children(switches)
+            .child(div().flex_1())
+            .child(surprise)
             .into_any_element()
     }
 
@@ -987,30 +1059,13 @@ impl DiscoverPage {
             .on_click(cx.listener(|page: &mut Self, _, _, cx| {
                 page.choose(Duration::ZERO, cx, Filters::clear)
             }));
-        let surprise = tooltip::attach(
-            button("discover-surprise", ButtonTheme::Primary)
-                .disabled(self.surprising)
-                .label(tr("discover.surprise"))
-                .on_click(cx.listener(|page: &mut Self, _, _, cx| page.surprise(cx)))
-                .relative(),
-            "discover-surprise",
-            tr("discover.surprise_hint"),
-            tooltip::Place::Top,
-        );
         div()
             .flex()
             .flex_col()
             .gap(px(22.))
             .child(search)
             .child(self.tools(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(10.))
-                    .child(clear)
-                    .child(surprise),
-            )
+            .child(div().flex().child(clear))
             .into_any_element()
     }
 
@@ -1065,13 +1120,9 @@ impl DiscoverPage {
             });
             labels.push((text, Box::new(|f| f.years = 0)));
         }
-        if filters.in_sources {
-            let drop: Drop = Box::new(|f| f.in_sources = false);
-            labels.push((tr("sources.in_sources"), drop));
-        }
-        if filters.hide_owned {
-            let drop: Drop = Box::new(|f| f.hide_owned = false);
-            labels.push((tr("discover.hide_owned"), drop));
+        // (the switches over the cards say the rest)
+        if labels.is_empty() {
+            return None;
         }
         let labels: Vec<AnyElement> = labels
             .into_iter()
@@ -1337,12 +1388,6 @@ fn sources_on() -> Vec<String> {
         .collect()
 }
 
-/// A description without its line breaks: the row has two lines.
-fn one_line(text: &str) -> String {
-    let text = hydra_store::html::decode_entities(text);
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 fn path(game: &StoreGame) -> String {
     GameRoute {
         shop: "steam".into(),
@@ -1410,9 +1455,10 @@ impl Render for DiscoverPage {
             .py(px(32.))
             .flex()
             .flex_col()
-            .gap(px(24.))
+            .gap(px(20.))
             .child(title)
             .child(views)
+            .child(self.quick(cx))
             .children(self.chosen(cx))
             .child(
                 // the rows need to know how far down they start
@@ -1476,5 +1522,36 @@ impl Render for DiscoverPage {
                     .child(body),
             )
             .children(panel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game() -> Item {
+        Item::Game(Listed {
+            game: Arc::new(StoreGame::default()),
+            in_sources: false,
+            winner: false,
+        })
+    }
+
+    #[test]
+    fn a_heading_starts_a_line_of_its_own() {
+        let title = || Item::Heading("2024".into(), None);
+        let items = [title(), game(), game(), game(), title(), game()];
+        assert_eq!(lines(&items, 2), [0..1, 1..3, 3..4, 4..5, 5..6]);
+        assert!(lines(&[], 3).is_empty());
+    }
+
+    #[test]
+    fn the_cards_fit_the_page() {
+        for width in [280.0, 700.0, 1010.0, 1500.0] {
+            let cards = Cards::new(width);
+            let all = cards.across as f32 * (cards.wide + CARD_GAP) - CARD_GAP;
+            assert!(all <= width && cards.wide >= CARD, "{width}");
+        }
+        assert_eq!(Cards::new(1010.0).across, 4);
     }
 }

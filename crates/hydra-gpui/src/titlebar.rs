@@ -315,7 +315,7 @@ impl TitleBar {
             crate::shell::animating();
         }
         let friends = crate::services::friends::entity(cx).is_some();
-        let entries: [(&'static str, &'static str, &'static str, bool); 6] = [
+        let entries: [(&'static str, &'static str, &'static str, bool); 5] = [
             (
                 crate::library::lead::HOME_PATH,
                 "home",
@@ -347,12 +347,6 @@ impl TitleBar {
                 "download",
                 "sidebar.downloads",
                 route == RouteName::Downloads,
-            ),
-            (
-                "/settings",
-                "gear",
-                "sidebar.settings",
-                matches!(route, RouteName::Settings | RouteName::Storage),
             ),
         ];
         let entries = entries
@@ -429,6 +423,43 @@ impl TitleBar {
             .gap(px(if tight { 1. } else { 4. }))
             .children(entries)
             .into_any_element()
+    }
+
+    /// Settings, a gear beside the window's buttons.
+    fn settings_button(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::nav::RouteName;
+        let route = crate::nav::Location::parse(&self.route).route();
+        let open = matches!(route, RouteName::Settings | RouteName::Storage);
+        let fill = if open { key::main() } else { key::plain() };
+        let face = div()
+            .id("/settings")
+            .occlude()
+            .size(px(46.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .cursor_pointer();
+        let button = key::key(face, fill)
+            .map(crate::components::focus::keyboard_button)
+            .on_click(cx.listener(|_, _, _, cx| {
+                crate::components::tooltip::hide("settings-open", cx);
+                cx.emit(NavEvent::Navigate("/settings".into()))
+            }))
+            .child(
+                svg()
+                    .path(icon("gear"))
+                    .size(px(18.))
+                    .flex_none()
+                    .text_color(key::ink(fill)),
+            );
+        crate::components::tooltip::attach(
+            button,
+            "settings-open",
+            crate::app::tr("sidebar.settings"),
+            crate::components::tooltip::Place::Bottom,
+        )
+        .into_any_element()
     }
 
     /// "Install a game": every way to add one. Quiet: Play is the filled
@@ -755,6 +786,7 @@ impl Render for TitleBar {
             .flatten();
         let menu = self.menu(!wide, tight, free < TIGHTEST_BELOW, window, cx);
         let install = self.install_button(!wide);
+        let settings = self.settings_button(cx);
 
         let nav = div()
             .flex()
@@ -1035,6 +1067,7 @@ impl Render for TitleBar {
             )
             .child(div().flex_none().pr(px(apart)).child(install))
             .children(friends.map(|friends| div().flex_none().pr(px(apart)).child(friends)))
+            .child(div().flex_none().pr(px(apart)).child(settings))
             .when(self.signed_in, |bar| {
                 let route = self.route.clone();
                 bar.child(feedback_button(route))

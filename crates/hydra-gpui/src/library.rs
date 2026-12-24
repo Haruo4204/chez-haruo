@@ -395,7 +395,6 @@ impl LibraryPage {
     pub fn set_library(&mut self, groups: Vec<Presentation>, _len: usize, cx: &mut Context<Self>) {
         self.groups = groups.into_iter().map(Rc::new).collect();
         self.lead.read(&self.groups);
-        self.lead.rewards = hydra_core::achievement_rewards::summary(&crate::app::db());
         self.loading = false;
         self.info_cache.clear();
         self.cards_dirty = true;

@@ -6,6 +6,8 @@ lines in the update window, so write them for the people who use the app.
 ## 1.3.1
 
 - Friends has its own page, in the menu at the top
+- Discover shows more games at once, with Install on each one your sources have
+- Settings is now the gear at the top right
 - Downloads pause while you play and go on when you close the game
 - Lost your recovery code? Get a new one in Settings > Friends
 
