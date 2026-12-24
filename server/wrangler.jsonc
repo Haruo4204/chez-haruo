@@ -10,7 +10,7 @@
       "binding": "DB",
       "database_name": "chez-haruo-friends",
       // filled in when the database is made at Cloudflare
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "b32507bb-fb26-4662-b760-e83b5d1bc43b",
       "migrations_dir": "migrations"
     }
   ],
