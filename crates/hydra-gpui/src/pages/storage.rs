@@ -1141,7 +1141,7 @@ impl StoragePage {
                     .h(px(ROW))
                     .flex()
                     .items_center()
-                    .gap(px(16.))
+                    .gap(px(12.))
                     .child(
                         div()
                             .w(px(4.))
@@ -1183,7 +1183,7 @@ impl StoragePage {
                     .children(letter)
                     .child(
                         div()
-                            .w(px(96.))
+                            .w(px(80.))
                             .flex_none()
                             .flex()
                             .justify_end()
@@ -1193,7 +1193,7 @@ impl StoragePage {
                     )
                     .child(
                         div()
-                            .w(px(214.))
+                            .w(px(196.))
                             .flex_none()
                             .flex()
                             .items_center()
@@ -1365,44 +1365,8 @@ impl Render for StoragePage {
             .gap(px(16.))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .id("storage-back")
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .pb(px(6.))
-                            .cursor_pointer()
-                            .text_size(px(theme::HINT_SIZE))
-                            .text_color(hex(theme::SUBTLE))
-                            .hover(|s| s.text_color(hex(theme::MUTED)))
-                            .map(focus::keyboard_button)
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(NavEvent::Navigate("/settings".into()))
-                            }))
-                            .child(
-                                svg()
-                                    .path(icon("arrow-left"))
-                                    .size(px(12.))
-                                    .text_color(hex(theme::SUBTLE)),
-                            )
-                            .child(tr("sidebar.settings")),
-                    )
-                    .child(
-                        div()
-                            .font_family(theme::PIXEL)
-                            .font_features(theme::pixel_features())
-                            .text_size(px(33.))
-                            .child(tr("storage.title")),
-                    )
-                    .child(
-                        div()
-                            .text_color(hex(theme::BODY))
-                            .child(tr("storage.description")),
-                    ),
+                    .text_color(hex(theme::BODY))
+                    .child(tr("storage.description")),
             )
             .child(
                 button("storage-refresh", ButtonTheme::Outline)
@@ -1415,7 +1379,7 @@ impl Render for StoragePage {
                         cx.notify();
                     })),
             );
-        let page = shell::container_width() - 9.0;
+        let page = shell::container_width() - 9.0 - super::settings::MENU;
         let width = (page - 2.0 * 32.0).clamp(280.0, 1200.0).floor();
         let drives: Vec<AnyElement> = (0..self.drives.len())
             .map(|i| self.drive_line(i, width, cx))
@@ -1467,6 +1431,18 @@ impl Render for StoragePage {
             .children(drives)
             .child(games);
         let body = self.scroll.render(now, window, content);
+        let weak = cx.entity().downgrade();
+        let menu = super::settings::menu(
+            "storage",
+            Rc::new(move |id, _, cx| {
+                let _ = weak.update(cx, |_, cx| {
+                    if id != "storage" {
+                        cx.emit(NavEvent::Navigate(format!("/settings?tab={id}")))
+                    }
+                });
+            }),
+            cx,
+        );
         div()
             .id("storage")
             .relative()
@@ -1481,6 +1457,8 @@ impl Render for StoragePage {
                     cx.notify();
                 }
             }))
-            .child(body)
+            .flex()
+            .child(menu)
+            .child(div().flex_1().min_w_0().h_full().child(body))
     }
 }

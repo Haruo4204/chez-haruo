@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, FontWeight, Global, InteractiveElement,
-    IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, Window, div, img, prelude::FluentBuilder, px, svg,
+    AnyElement, App, AppContext, Context, Entity, FontWeight, Global, IntoElement, ParentElement,
+    RenderImage, SharedString, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px,
+    svg,
 };
 
 use super::SettingsPage;
@@ -478,17 +478,11 @@ impl SettingsPage {
         // page-max-width(760px): the app container, not the card
         let narrow = crate::shell::container_width() <= 760.0;
         // settings-context-panel__group
-        let column = div()
-            .pt(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .map(super::group_box)
-            .children(
-                cards
-                    .into_iter()
-                    .map(|card| card_view(card, narrow, started)),
-            );
+        let column = div().pt(px(12.)).flex().flex_col().gap(px(12.)).children(
+            cards
+                .into_iter()
+                .map(|card| card_view(card, narrow, started)),
+        );
         div()
             .flex()
             .flex_col()

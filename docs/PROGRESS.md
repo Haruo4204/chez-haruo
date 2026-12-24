@@ -74,6 +74,10 @@ source, and no downloaded installer run without a yes.
 | Home offered deleted games | Medium | Read once, before the disk had answered | `Lead::follow_programs` | On screen |
 | A downloaded game had no cover | Low | The page's pictures weren't kept | `keep_artwork` at the download's start | On screen |
 | "Extract files" read "Extract Ales" | Low | The pixel font joins f and i | `theme::pixel_features` | On screen |
+| "Look for games in my folders" did nothing | High | It asked a server that is off | `local_games::find_in`; each game found is confirmed | Test, and on screen |
+| The speed limit was forgotten after a restart | Medium | Saved only on Enter | Saved while typed | Test, and on screen |
+| A shortcut could replace another program's | High | The file was always overwritten | `replaceable`, `free_name` | Test |
+| Reset title did nothing; a renamed game kept its old name | Medium | Asked the server; the page read the store's name | The store's own name; the user's name first | On screen |
 
 ## Known limits
 
@@ -87,5 +91,5 @@ source, and no downloaded installer run without a yes.
 - A download checks the disk for the archive's size, not for the unpacked one.
 - Removing files leaves the game's desktop shortcut.
 - Not tested: a real torrent, `.exe` installers and split archives from a
-  source, the packaged app's upload workflow, dragging games into an order, the notification area menu, start
+  source, the packaged app's upload workflow, the notification area menu, start
   with Windows, and anything on Linux.

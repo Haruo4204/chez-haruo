@@ -98,14 +98,6 @@ pub fn on_accent() -> Rgba {
 pub fn selected() -> Rgba {
     gpui::rgb(active().selected)
 }
-/// A sidebar row under the pointer: the open one keeps its colour.
-pub fn row_hover(open: bool) -> Rgba {
-    if open {
-        theme::mix(selected(), theme::white(1.), 0.06)
-    } else {
-        theme::white(0.08)
-    }
-}
 
 /// The palette's colour for one of the app's own (`None`: not a token, drawn
 /// as it is).

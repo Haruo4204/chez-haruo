@@ -174,33 +174,6 @@ impl Button {
         self
     }
 
-    /// `label` that ends in "…" when the button is narrower than it (the
-    /// game options' buttons).
-    pub fn label_truncated(mut self, text: impl Into<SharedString>) -> Self {
-        let (size, color) = self.label_style();
-        self.children.push(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .map(|d| {
-                    if self.small {
-                        d.text_size(px(size))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                    } else {
-                        d.font_family(theme::PIXEL)
-                            .font_features(theme::pixel_features())
-                            .text_size(px(22.))
-                    }
-                })
-                .whitespace_nowrap()
-                .when_some(color, |d, color| d.text_color(color))
-                .child(text.into())
-                .into_any_element(),
-        );
-        self
-    }
-
     /// An icon from assets/icons in the button's color.
     pub fn glyph(mut self, name: &str, size: f32) -> Self {
         // an svg paints with its own color only (none is inherited)

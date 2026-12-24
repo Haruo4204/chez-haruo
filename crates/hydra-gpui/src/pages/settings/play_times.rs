@@ -112,9 +112,10 @@ impl SettingsPage {
                 .text_color(hex(theme::SUBTLE))
                 .child(tr(text))
         };
-        let switch = self.check(
+        let switch = self.hinted(
             play_times::PREF,
             tr("settings.play_times_look_up"),
+            tr("settings.play_times_hint"),
             on,
             true,
             cx,
@@ -196,7 +197,6 @@ impl SettingsPage {
         });
         group(tr("settings.play_times"))
             .child(switch)
-            .child(hint("settings.play_times_hint"))
             .when_some(key, |d, key| d.child(key))
             .into_any_element()
     }

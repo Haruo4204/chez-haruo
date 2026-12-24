@@ -19,6 +19,7 @@ use gpui::{
 
 use crate::assets::icon;
 use crate::components::{ButtonTheme, button};
+use crate::palette;
 use crate::theme::{self, Tween, black, hex};
 
 fn scale_fade(t: f32) -> f32 {
@@ -194,7 +195,6 @@ pub fn modal_frame_box_with(
         Some(width),
         Some(height),
         true,
-        false,
         extras,
         anim,
         now,
@@ -296,7 +296,6 @@ fn modal_frame_full(
         fixed_width,
         fixed_height,
         outside_closes,
-        false,
         Extras::default(),
         anim,
         now,
@@ -314,7 +313,6 @@ fn modal_frame_inner(
     fixed_width: Option<f32>,
     fixed_height: Option<f32>,
     outside_closes: bool,
-    setup_title: bool,
     extras: Extras,
     anim: &ModalAnim,
     now: Instant,
@@ -336,6 +334,23 @@ fn modal_frame_inner(
     let close_x = on_close.clone();
     let close_backdrop = on_close.clone();
     let custom = custom_header.is_some();
+    let description = description_element
+        .or_else(|| spec.description.map(IntoElement::into_any_element))
+        .map(|d| {
+            div()
+                .flex_none()
+                .px(px(16.))
+                .pt(px(18.))
+                .text_size(px(theme::BODY_SIZE))
+                .text_color(hex(theme::BODY))
+                .map(|d| {
+                    crate::custom_theme::apply::text(
+                        d,
+                        crate::custom_theme::slot::MODAL_DESCRIPTION,
+                    )
+                })
+                .child(d)
+        });
     let Extras {
         header_actions,
         overlay,
@@ -347,11 +362,13 @@ fn modal_frame_inner(
         .gap(px(8.))
         // .modal__header: padding 16px inside the card's 1px border
         // (`--custom`: padding-block 8px)
-        .when(!custom, |d| d.pt(px(16.)).pb(px(16.)))
-        .when(custom, |d| d.pt(px(8.)).pb(px(8.)))
+        // a solid bar, like the title of an old window
+        .when(!custom, |d| d.py(px(10.)).bg(palette::accent()))
+        .when(custom, |d| {
+            d.py(px(8.)).border_b_1().border_color(theme::border())
+        })
+        .flex_none()
         .px(px(16.))
-        .border_b_1()
-        .border_color(theme::border())
         .map(|d| {
             crate::custom_theme::apply::surface(d, crate::custom_theme::slot::MODAL_HEADER, 0.)
         })
@@ -381,11 +398,7 @@ fn modal_frame_inner(
                                     .font_family(theme::PIXEL)
                                     .font_features(theme::pixel_features())
                                     .text_size(px(22.))
-                                    .text_color(hex(if setup_title {
-                                        theme::MUTED
-                                    } else {
-                                        theme::BODY
-                                    }))
+                                    .text_color(palette::on_accent())
                                     .map(|d| {
                                         crate::custom_theme::apply::text(
                                             d,
@@ -400,31 +413,15 @@ fn modal_frame_inner(
                                     .min_w(px(24.))
                                     .px(px(8.))
                                     .rounded(px(6.))
-                                    .bg(theme::white(0.1))
+                                    .bg(palette::on_accent())
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .text_size(px(theme::SMALL_SIZE))
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(theme::white(0.7))
+                                    .text_color(palette::accent())
                                     .child(count)
                             })),
-                    )
-                    .children(
-                        description_element
-                            .or_else(|| spec.description.map(IntoElement::into_any_element))
-                            .map(|d| {
-                                div()
-                                    .text_size(px(theme::BODY_SIZE))
-                                    .text_color(hex(theme::BODY))
-                                    .map(|d| {
-                                        crate::custom_theme::apply::text(
-                                            d,
-                                            crate::custom_theme::slot::MODAL_DESCRIPTION,
-                                        )
-                                    })
-                                    .child(d)
-                            }),
                     ),
             ),
         })
@@ -439,7 +436,6 @@ fn modal_frame_inner(
                 .id("modal-close")
                 // .modal__close-button: Tab, Enter / Space, the ring
                 .map(crate::components::focus::keyboard_button)
-                .when(!custom, |d| d.self_start())
                 // button.modal__close-button
                 .relative()
                 .map(|d| {
@@ -477,7 +473,11 @@ fn modal_frame_inner(
                                     crate::custom_theme::slot::MODAL_CLOSE,
                                 )
                             })
-                            .unwrap_or(hex(theme::BODY)),
+                            .unwrap_or(if custom {
+                                hex(theme::BODY)
+                            } else {
+                                palette::on_accent()
+                            }),
                         )
                         .map(|d| {
                             crate::custom_theme::apply::boxed(
@@ -496,9 +496,8 @@ fn modal_frame_inner(
         .when_some(fixed_height, |d, h| d.h(px(h)))
         .flex()
         .flex_col()
-        .rounded(px(4.))
-        .border_1()
-        .border_color(theme::border())
+        .border_2()
+        .border_color(palette::accent())
         .bg(hex(theme::BACKGROUND))
         .text_color(hex(theme::BODY))
         .map(|d| crate::custom_theme::apply::surface(d, crate::custom_theme::slot::MODAL, 4.))
@@ -519,6 +518,7 @@ fn modal_frame_inner(
         })
         .map(crate::overlay::block_presses)
         .child(header)
+        .children(description)
         // .modal__content: height 100%, scrolling, with the animated wheel
         // and its 9px scrollbar over the right edge
         .child({

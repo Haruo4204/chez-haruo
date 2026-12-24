@@ -26,6 +26,7 @@ pub mod menu_keys;
 pub mod menu_surface;
 pub mod modal;
 pub mod painted_line;
+pub mod panel;
 pub mod prompt;
 pub mod rich_editor;
 pub mod scroll_area;

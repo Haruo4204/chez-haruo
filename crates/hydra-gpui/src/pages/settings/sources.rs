@@ -16,8 +16,8 @@ use serde_json::Value;
 use super::SettingsPage;
 use crate::app::{self, tr};
 use crate::assets::icon;
-use crate::components::checkbox::checkbox;
 use crate::components::modal::{self, Confirm, ModalAnim, ModalSpec, modal_frame};
+use crate::components::panel;
 use crate::components::text_field::{FieldTheme, text_field, text_state};
 use crate::components::{ButtonTheme, button, prompt, toast};
 use crate::theme::{self, hex};
@@ -426,7 +426,7 @@ impl SettingsPage {
         div()
             .id(SharedString::from(format!("source-row-{id}")))
             .p(px(18.))
-            .rounded(px(14.))
+            .rounded(px(crate::components::key::CORNER))
             .bg(hex(theme::DARK_BACKGROUND))
             .flex()
             .flex_col()
@@ -450,12 +450,19 @@ impl SettingsPage {
                             .child(name),
                     )
                     .child(
-                        checkbox(("source-on", index), enabled, tr("sources.use"), false).on_click(
-                            cx.listener(move |page: &mut SettingsPage, _, _, cx| {
+                        panel::switch_row(
+                            ("source-on", index),
+                            enabled,
+                            tr("sources.use"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |page: &mut SettingsPage, _, _, cx| {
                                 download_sources::set_enabled(&app::db(), &toggle, !enabled);
                                 page.refresh_sources(cx);
-                            }),
-                        ),
+                            },
+                        )),
                     ),
             )
             .child(
@@ -574,25 +581,34 @@ impl SettingsPage {
             .gap(px(16.))
             .child(
                 div()
-                    .text_color(hex(theme::BODY))
-                    .child(tr("sources.description")),
+                    .flex()
+                    .items_center()
+                    .gap(px(24.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(hex(theme::BODY))
+                            .child(tr("sources.description")),
+                    )
+                    .when(!empty, |d| {
+                        d.child(
+                            button("sources-sync", ButtonTheme::Outline)
+                                .disabled(busy)
+                                .glyph("sync", 14.)
+                                .label(tr("sources.refresh_all"))
+                                .on_click(cx.listener(|page: &mut SettingsPage, _, _, cx| {
+                                    page.sync_sources(cx)
+                                })),
+                        )
+                    })
+                    .child(add),
             )
-            .child(div().flex().gap(px(8.)).child(add).when(!empty, |d| {
-                d.child(
-                    button("sources-sync", ButtonTheme::Outline)
-                        .disabled(busy)
-                        .glyph("sync", 14.)
-                        .label(tr("sources.refresh_all"))
-                        .on_click(
-                            cx.listener(|page: &mut SettingsPage, _, _, cx| page.sync_sources(cx)),
-                        ),
-                )
-            }))
             .when(empty, |d| {
                 d.child(
                     div()
                         .py(px(36.))
-                        .rounded(px(14.))
+                        .rounded(px(crate::components::key::CORNER))
                         .bg(hex(theme::DARK_BACKGROUND))
                         .flex()
                         .flex_col()

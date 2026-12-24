@@ -1,5 +1,5 @@
-//! pages/settings: a bordered box (24px in, radius 8, shadow) with the
-//! category list (220..320px, dark) and the scrolling panel.
+//! pages/settings: the menu on the left and the scrolling groups, each a
+//! name over its panel of rows.
 
 pub(crate) mod account;
 mod appearance;
@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 
 use gpui::Focusable;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, MotionDurationExt,
-    MouseButton, MouseMoveEvent, ParentElement, Render, ScrollWheelEvent, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, millis, prelude::*, px, svg,
+    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    MouseMoveEvent, ParentElement, Render, ScrollWheelEvent, SharedString,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::*, px, svg,
 };
 use gpui_elements::editable_text::{EditableTextState, TextChanged, text_area};
 use hydra_core::config::ONLINE_SERVICES;
@@ -32,13 +32,14 @@ use crate::assets::icon;
 use crate::components::checkbox::checkbox;
 use crate::components::input_viewport::{area_viewport, input_viewport};
 use crate::components::modal::{self, Confirm};
+use crate::components::panel;
 use crate::components::select::{Select, SelectOption};
 use crate::components::text_field::{FieldTheme, text_field, text_state};
 use crate::components::{ButtonTheme, ScrollArea, button};
 use crate::nav::NavEvent;
 use crate::palette;
 use crate::services::prefs;
-use crate::theme::{self, ease, hex, white};
+use crate::theme::{self, hex, white};
 use crate::ui_thread;
 use logic::pref_bool;
 
@@ -49,7 +50,7 @@ const SETTINGS_CATEGORY_KEY: &str = "settings-category";
 const SETTINGS_RADIUS: f32 = 8.0;
 const SETTINGS_INNER_RADIUS: f32 = SETTINGS_RADIUS - 1.0;
 /// The settings' column, however wide the window is.
-const COLUMN: f32 = 820.0;
+const COLUMN: f32 = 880.0;
 const TRACKER_LINE_HEIGHT: f32 = 18.0;
 
 /// The categories in order. Without the online
@@ -95,22 +96,22 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString)> {
     list
 }
 
-fn category_icon(id: &str) -> &'static str {
-    match id {
-        "general" => "gear",
-        "downloads" => "download",
-        "storage" => "hard-drive-18",
-        "download_sources" => "link",
-        "notifications" => "bell",
-        "content_gameplay" if !ONLINE_SERVICES => "apps",
-        "content_gameplay" => "play",
-        "screenshots" => "camera",
-        "integrations" => "cloud",
-        "compatibility" => "wrench",
-        "account_privacy" => "shield-check",
-        "developer" => "code-16",
-        _ => "gamepad-2",
-    }
+/// How much of the page the menu takes.
+pub(crate) const MENU: f32 = 208.0;
+
+/// Settings' menu, also beside the Storage page.
+pub(crate) fn menu(active: &str, on_tab: panel::OnTab, cx: &gpui::App) -> gpui::Div {
+    div()
+        .w(px(MENU))
+        .pl(px(24.))
+        .pt(px(28.))
+        .flex_none()
+        .child(panel::side_tabs(
+            "settings-cat",
+            categories(cx),
+            active,
+            on_tab,
+        ))
 }
 
 pub struct SettingsPage {
@@ -727,72 +728,26 @@ impl SettingsPage {
 
 // ---- pieces ---------------------------------------------------------------
 
-/// `.settings-context-panel__group > h3`
+/// A group's name, over its rows.
 fn group_title(text: SharedString) -> gpui::Div {
     div()
-        .h(px(22.))
-        .flex()
-        .items_center()
         .font_family(theme::PIXEL)
         .font_features(theme::pixel_features())
         .text_size(px(22.))
+        .line_height(px(26.))
         .text_color(hex(theme::MUTED))
-        .map(|d| crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H3))
-        .map(|d| {
-            let slot = crate::custom_theme::slot::SETTINGS_GROUP_TITLE;
-            let d = crate::custom_theme::apply::text(d, slot);
-            crate::custom_theme::apply::boxed(d, slot, crate::custom_theme::apply::BoxProps::INNER)
-        })
         .child(text)
 }
 
-/// `div.settings-context-panel__group`: a column whose children are the
-/// group's rows. Under a theme each child sits in a row box
-/// (`.settings-context-panel__group > *`), the first one after the title
-/// (`h3 + *`) with its own slot, so themes that pad and divide the rows
-/// instead of the group lay out as intended.
+/// A named panel; each child is one of its rows.
 pub(crate) struct Group {
-    div: gpui::Div,
-    rows: usize,
-}
-
-impl Group {
-    fn row(&mut self, child: gpui::AnyElement) -> gpui::AnyElement {
-        use crate::custom_theme::{apply, slot};
-        let Some(active) = crate::custom_theme::current() else {
-            return child;
-        };
-        let slot = if self.rows == 0 {
-            slot::SETTINGS_GROUP_ROW_FIRST
-        } else {
-            slot::SETTINGS_GROUP_ROW
-        };
-        self.rows += 1;
-        if active
-            .styles
-            .get(slot, hydra_theme::State::Normal)
-            .is_none()
-        {
-            return child;
-        }
-        let d = div().flex().flex_col().justify_center();
-        let d = apply::surface(d, slot, 0.);
-        apply::boxed(d, slot, apply::BoxProps::INNER_HEIGHT)
-            .child(child)
-            .into_any_element()
-    }
+    title: SharedString,
+    rows: Vec<AnyElement>,
 }
 
 impl gpui::ParentElement for Group {
     fn extend(&mut self, elements: impl IntoIterator<Item = gpui::AnyElement>) {
-        let rows: Vec<_> = elements.into_iter().map(|e| self.row(e)).collect();
-        self.div.extend(rows);
-    }
-}
-
-impl gpui::Styled for Group {
-    fn style(&mut self) -> &mut gpui::StyleRefinement {
-        self.div.style()
+        self.rows.extend(elements);
     }
 }
 
@@ -800,95 +755,56 @@ impl IntoElement for Group {
     type Element = gpui::Div;
 
     fn into_element(self) -> gpui::Div {
-        self.div
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(group_title(self.title))
+            .child(panel::rows(self.rows))
     }
-}
-
-/// `div.settings-context-panel__group`: a theme's look and padding (call
-/// before its children).
-fn group_box(d: gpui::Div) -> gpui::Div {
-    let slot = crate::custom_theme::slot::SETTINGS_GROUP;
-    let d = crate::custom_theme::apply::surface(d, slot, 0.);
-    crate::custom_theme::apply::boxed(d, slot, crate::custom_theme::apply::BoxProps::INNER)
-}
-
-/// `.settings-context-panel__group > .checkbox-field`: a theme's direction
-/// and alignment for a group's checkbox row (Windows-style rows put the box
-/// at the end).
-pub(crate) fn group_checkbox<E: gpui::Styled>(el: E) -> E {
-    crate::custom_theme::apply::flex_layout(el, crate::custom_theme::slot::SETTINGS_GROUP_CHECKBOX)
 }
 
 fn group(title: SharedString) -> Group {
     Group {
-        div: div()
-            .pt(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .map(group_box)
-            .child(group_title(title)),
-        rows: 0,
+        title,
+        rows: Vec::new(),
     }
 }
 
-/// A field with a hint under it (`.text-field-container` / a select with a
-/// `<small>`): label, control (`width` when it has a natural one) and hint
-/// in a column, or under a theme's two-column row the label and hint on the
-/// left and the control on the right.
+/// A field `width` wide, right of its label and hint.
 fn hinted_field(
     label: SharedString,
     control: AnyElement,
     hint: gpui::Div,
     width: Option<f32>,
 ) -> gpui::Div {
-    let field = crate::custom_theme::slot::SETTINGS_GROUP_FIELD;
-    if let (Some(hydra_theme::GridColumns::Count(2)), _, column_gap) =
-        crate::custom_theme::apply::grid(field)
-    {
-        return div()
-            .flex()
-            .items_center()
-            .gap(px(column_gap.unwrap_or(16.)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().text_color(hex(theme::BODY)).child(label))
-                    .child(hint),
-            )
-            .child(div().w(px(320.)).flex_none().child(control));
-    }
     div()
-        .when(width.is_some(), |d| d.py(px(16.)))
         .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(div().text_color(hex(theme::BODY)).child(label))
-        .child(match width {
-            Some(w) => div().w(px(w)).child(control).into_any_element(),
-            None => control,
-        })
-        .child(hint)
+        .items_center()
+        .gap(px(20.))
+        .child(panel::words(label, None).child(hint))
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .justify_end()
+                .when_some(width, |d, w| d.w(px(w)))
+                .child(control),
+        )
 }
 
 /// The app's name and version, and where its data is.
 fn about() -> Group {
     let folder = app::db().path().parent().map(std::path::Path::to_path_buf);
     group(tr("settings.about"))
-        .child(div().text_color(hex(theme::BODY)).child(format!(
-            "{} {}",
-            hydra_brand::NAME,
-            hydra_core::config::app_version()
-        )))
-        .child(
-            div()
-                .text_color(hex(theme::SUBTLE))
-                .child(tr("settings.about_data")),
-        )
+        .child(panel::words(
+            format!(
+                "{} {}",
+                hydra_brand::NAME,
+                hydra_core::config::app_version()
+            ),
+            Some(tr("settings.about_data")),
+        ))
         .children(folder.map(|folder| {
             div()
                 .flex()
@@ -988,20 +904,32 @@ impl SettingsPage {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        checkbox(
+        self.hinted_check(key, label, None, checked, enabled, cx)
+    }
+
+    fn hinted_check(
+        &self,
+        key: &'static str,
+        label: SharedString,
+        hint: Option<SharedString>,
+        checked: bool,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        panel::switch_row(
             SharedString::from(format!("check-{key}")),
             checked,
             label,
+            hint,
             !enabled,
         )
         .when(enabled, |d| {
             d.on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| page.toggle(key, cx)))
         })
-        .map(group_checkbox)
         .into_any_element()
     }
 
-    /// A positive "Show ..." box over the stored "hide" preferences: checked
+    /// A positive "Show ..." switch over the stored "hide" preferences: checked
     /// while none of `keys` hides anything; a click sets them all.
     fn show_check(
         &self,
@@ -1011,10 +939,11 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shown = logic::all_shown(p, keys);
-        checkbox(
+        panel::switch_row(
             SharedString::from(format!("check-{id}")),
             shown,
             tr(&format!("settings.{id}")),
+            None,
             false,
         )
         .on_click(cx.listener(move |_, _, _, cx| {
@@ -1028,11 +957,10 @@ impl SettingsPage {
             crate::shell::reload_library(cx);
             cx.notify();
         }))
-        .map(group_checkbox)
         .into_any_element()
     }
 
-    /// A checkbox with the label and a .6 hint under it.
+    /// A switch with the label and a hint under it.
     fn hinted(
         &self,
         key: &'static str,
@@ -1042,47 +970,7 @@ impl SettingsPage {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .id(SharedString::from(format!("hinted-{key}")))
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .map(group_checkbox)
-            .when(!enabled, |d| d.opacity(theme::DISABLED_OPACITY))
-            .when(enabled, |d| {
-                d.cursor_pointer().on_click(
-                    cx.listener(move |page: &mut SettingsPage, _, _, cx| page.toggle(key, cx)),
-                )
-            })
-            .child(checkbox(
-                SharedString::from(format!("hinted-box-{key}")),
-                checked,
-                "",
-                false,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    // a long hint wraps
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .min_h(px(21.))
-                            .text_color(hex(theme::BODY))
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .min_h(px(19.))
-                            .text_size(px(theme::SMALL_SIZE))
-                            .text_color(theme::with_alpha(hex(theme::BODY), 0.6))
-                            .child(hint),
-                    ),
-            )
-            .into_any_element()
+        self.hinted_check(key, label, Some(hint), checked, enabled, cx)
     }
 
     fn general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1092,8 +980,8 @@ impl SettingsPage {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .child(group(tr("settings.appearance")).child(self.appearance(cx)))
+            .gap(px(28.))
+            .child(self.appearance_group(cx))
             .child(
                 group(tr("settings.startup"))
                     .child(self.check(
@@ -1348,7 +1236,7 @@ impl SettingsPage {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(24.))
             .child(
                 group(tr("settings.download_behavior"))
                     .child(self.downloads_folder(&p, cx))
@@ -1371,13 +1259,13 @@ impl SettingsPage {
                         ))
                         .into_any_element(),
                         div()
-                            .text_size(px(11.67))
-                            .text_color(hex(theme::BODY))
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(hex(theme::SUBTLE))
                             .child(tr_with(
                                 "settings.max_download_speed_hint",
                                 &[("unit", unit.as_ref().into())],
                             )),
-                        None,
+                        Some(200.),
                     ))
                     .child(self.check(
                         "showDownloadSpeedInMegabytes",
@@ -1419,9 +1307,9 @@ impl SettingsPage {
                             network_select.into_any_element(),
                             div()
                                 .text_size(px(13.))
-                                .text_color(hex(theme::MUTED))
+                                .text_color(hex(theme::SUBTLE))
                                 .child(tr("settings.network_interface_hint")),
-                            Some((longest as f32 * 7.6 + 54.0).max(180.0)),
+                            Some((longest as f32 * 7.6 + 54.0).clamp(180.0, 340.0)),
                         ))
                         .child(self.check(
                             "seedAfterDownloadComplete",
@@ -1809,7 +1697,7 @@ impl SettingsPage {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.))
+            .gap(px(24.))
             .child(
                 group(tr("settings.library_cards"))
                     .child(self.show_check(
@@ -2118,113 +2006,14 @@ fn screenshots_open() -> String {
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        let list = categories(cx);
-        let label = list
-            .iter()
-            .find(|(id, _)| *id == self.category)
-            .map(|(_, l)| l.clone())
-            .unwrap_or_default();
-        let sidebar_items: Vec<AnyElement> = list
-            .iter()
-            .map(|(id, text)| {
-                let id = *id;
-                let active = self.category == id;
-                let (button_slot, label_slot) = if active {
-                    (
-                        crate::custom_theme::slot::SETTINGS_SIDEBAR_BUTTON_ACTIVE,
-                        crate::custom_theme::slot::SETTINGS_SIDEBAR_BUTTON_ACTIVE_LABEL,
-                    )
-                } else {
-                    (
-                        crate::custom_theme::slot::SETTINGS_SIDEBAR_BUTTON,
-                        crate::custom_theme::slot::SETTINGS_SIDEBAR_BUTTON_LABEL,
-                    )
-                };
-                // the icon and the label have no color of their own: they
-                // inherit the button's (a theme's
-                // `.settings__sidebar-button { color }`)
-                let button_color = crate::custom_theme::apply::text_color(button_slot)
-                    .unwrap_or_else(|| hex(theme::MUTED));
-                // …and its `:hover` color, unless the label has its own
-                let hover_color =
-                    crate::custom_theme::with_style(button_slot, hydra_theme::State::Hover, |s| {
-                        s.color.map(crate::custom_theme::apply::rgba)
-                    })
-                    .flatten()
-                    .filter(|c| *c != button_color)
-                    .filter(|_| crate::custom_theme::apply::text_color(label_slot).is_none());
-                let group = SharedString::from(format!("settings-cat-{id}"));
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .id(group.clone())
-                            .group(group.clone())
-                            .map(crate::components::focus::keyboard_button)
-                            .h(px(40.))
-                            .px(px(16.))
-                            .rounded(px(crate::components::key::CORNER))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .bg(if active {
-                                palette::selected()
-                            } else {
-                                white(0.0)
-                            })
-                            .relative()
-                            .map(|d| crate::custom_theme::apply::surface(d, button_slot, 4.))
-                            .map(|d| {
-                                crate::custom_theme::apply::boxed(
-                                    d,
-                                    button_slot,
-                                    crate::custom_theme::apply::BoxProps::INNER_HEIGHT,
-                                )
-                            })
-                            .transitions(|t| {
-                                crate::custom_theme::apply::eased(
-                                    t.bg(millis(100).with_easing(ease)),
-                                    button_slot,
-                                )
-                            })
-                            .hover(move |s| {
-                                crate::custom_theme::apply::hover(
-                                    s.bg(palette::row_hover(active)),
-                                    button_slot,
-                                )
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |page: &mut SettingsPage, _, _, cx| {
-                                page.select(id, cx)
-                            }))
-                            .child(
-                                svg()
-                                    .path(icon(category_icon(id)))
-                                    .size(px(16.))
-                                    .flex_none()
-                                    .text_color(theme::with_alpha(button_color, 0.9))
-                                    .when_some(hover_color, |d, c| {
-                                        d.group_hover(group.clone(), move |s| {
-                                            s.text_color(theme::with_alpha(c, 0.9))
-                                        })
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .whitespace_nowrap()
-                                    .text_color(button_color)
-                                    .when_some(hover_color, |d, c| {
-                                        d.group_hover(group.clone(), move |s| s.text_color(c))
-                                    })
-                                    .map(|d| crate::custom_theme::apply::text(d, label_slot))
-                                    .child(text.clone()),
-                            ),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+        let weak = cx.entity().downgrade();
+        let menu = menu(
+            self.category,
+            std::rc::Rc::new(move |id, _, cx| {
+                let _ = weak.update(cx, |page, cx| page.select(id, cx));
+            }),
+            cx,
+        );
         // leaving Compatibility stops its polling
         if self.category != "compatibility" && self.compat_loaded() {
             self.compat_left();
@@ -2246,32 +2035,10 @@ impl Render for SettingsPage {
         let column = div()
             .max_w(px(COLUMN))
             .px(px(32.))
-            .pt(px(32.))
+            .pt(px(28.))
             .pb(px(48.))
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .h(px(36.))
-                    .flex()
-                    .items_center()
-                    .font_family(theme::PIXEL)
-                    .font_features(theme::pixel_features())
-                    .text_size(px(33.))
-                    .text_color(hex(theme::MUTED))
-                    // .settings__panel > h2
-                    .map(|d| {
-                        crate::custom_theme::apply::text(d, crate::custom_theme::slot::CONTENT_H2)
-                    })
-                    .map(|d| {
-                        crate::custom_theme::apply::text(
-                            d,
-                            crate::custom_theme::slot::SETTINGS_TITLE,
-                        )
-                    })
-                    .child(label),
-            )
             .children(panel);
         if self.debrid_running(now) {
             window.request_animation_frame();
@@ -2324,27 +2091,7 @@ impl Render for SettingsPage {
                         })
                         .overflow_hidden()
                         .flex()
-                        .child(
-                            div()
-                                .id("settings-sidebar")
-                                .min_w(px(220.))
-                                .max_w(px(320.))
-                                .flex_none()
-                                .map(|d| {
-                                    crate::custom_theme::apply::surface(
-                                        d,
-                                        crate::custom_theme::slot::SETTINGS_SIDEBAR,
-                                        0.,
-                                    )
-                                })
-                                .pl(px(24.))
-                                .pr(px(8.))
-                                .pt(px(32.))
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.))
-                                .children(sidebar_items),
-                        )
+                        .child(menu)
                         // div.settings__panel (the scroll is its overflow)
                         .child(
                             div()

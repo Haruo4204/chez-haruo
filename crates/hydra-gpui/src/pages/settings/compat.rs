@@ -464,7 +464,6 @@ impl SettingsPage {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .map(super::group_box)
                     .child(group_title(tr("settings.common_redist")))
                     .child(
                         div()

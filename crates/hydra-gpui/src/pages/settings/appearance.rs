@@ -30,7 +30,7 @@ fn palettes(cx: &mut Context<SettingsPage>) -> AnyElement {
         let selected = p.id == active;
         div()
             .id(p.id)
-            .w(px(190.))
+            .w(px(164.))
             .p(px(12.))
             .flex()
             .flex_col()
@@ -239,7 +239,8 @@ impl SettingsPage {
 
     /// `div.settings-appearance`: the actions, then the cards (or the
     /// placeholder).
-    pub(super) fn appearance(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn appearance_group(&mut self, cx: &mut Context<Self>) -> super::Group {
+        let group = super::group(tr("settings.appearance"));
         let animate = self.check(
             "alwaysAnimate",
             tr("settings.always_animate"),
@@ -252,11 +253,10 @@ impl SettingsPage {
             .flex_col()
             .gap(px(24.))
             .child(palettes(cx))
-            .child(animate)
             .into_any_element();
         // Hydra's theme store is an online service
         if !hydra_core::config::ONLINE_SERVICES && self.themes.is_empty() {
-            return palettes;
+            return group.child(palettes).child(animate);
         }
         let empty = self.themes.is_empty();
         let actions = div().flex().justify_between().items_center().child(
@@ -298,14 +298,11 @@ impl SettingsPage {
                 .collect();
             list.children(cards)
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        group
             .child(palettes)
+            .child(animate)
             .child(actions)
             .child(list)
-            .into_any_element()
     }
 
     /// `div.theme-card`

@@ -246,22 +246,17 @@ impl GamePage {
         // the storage manager knows which games their launcher has to move
         if !hydra_core::config::ONLINE_SERVICES {
             return Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(12.))
-                    .child(header(Some(tr("game_simple.move_in_storage"))))
-                    .child(
-                        button("options-open-storage", ButtonTheme::Outline)
-                            .glyph("hard-drive-14", 14.)
-                            .label(tr("sidebar.storage"))
-                            .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
-                                page.close_options(cx);
-                                crate::shell::navigate("/storage", cx);
-                            })),
-                    )
-                    .into_any_element(),
+                crate::components::panel::row(
+                    tr("game_details.transfer_game"),
+                    Some(tr("game_simple.move_in_storage")),
+                    button("options-open-storage", ButtonTheme::Outline)
+                        .label(tr("sidebar.storage"))
+                        .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
+                            page.close_options(cx);
+                            crate::shell::navigate("/storage", cx);
+                        })),
+                )
+                .into_any_element(),
             );
         }
         let f = &o.transfer;

@@ -7,8 +7,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px,
 };
 use hydra_core::{library_actions, steam_apps};
 use hydra_db::keys;
@@ -17,6 +16,7 @@ use serde_json::{Map, Value, json};
 use super::GamePage;
 use crate::app::{self, tr, tr_with};
 use crate::components::modal::{self, Confirm};
+use crate::components::panel;
 use crate::components::{ButtonTheme, button, toast};
 use crate::services::game_shortcuts::{self, Location};
 use crate::services::steam_shortcuts;
@@ -555,8 +555,6 @@ impl GamePage {
         shop: &str,
         object_id: &str,
         game: &Map<String, Value>,
-        header: impl Fn(SharedString, Option<SharedString>) -> gpui::Div,
-        window: &mut Window,
     ) -> Option<AnyElement> {
         // a shortcut needs something to launch: the executable
         let has_target = !text(game, "executablePath").is_empty();
@@ -569,88 +567,67 @@ impl GamePage {
         let (s2, o2) = (shop.to_string(), object_id.to_string());
         let (s3, o3) = (shop.to_string(), object_id.to_string());
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(header(
-                    tr("game_details.shortcuts_section_title"),
-                    Some(tr("game_details.shortcuts_section_description")),
-                ))
-                // Desktop / Steam / Start Menu in one line, long labels cut with "…"
-                .child(
-                    div()
-                        .flex()
-                        .flex_nowrap()
-                        .gap(px(8.))
-                        .when(has_target, |d| {
-                            let label = tr("game_details.create_shortcut");
-                            d.child(super::options::row_button(
-                                button("options-shortcut-desktop", ButtonTheme::Outline)
-                                    .label_truncated(label.clone())
-                                    .on_click(move |_, _, cx| {
-                                        game_shortcuts::create_with_toast(
-                                            &s1,
-                                            &o1,
-                                            Location::Desktop,
-                                            cx,
-                                        )
-                                    }),
-                                label,
-                                None,
-                                window,
-                            ))
-                        })
-                        .when(show_steam, |d| {
-                            let label = tr(if steam_exists {
+            panel::row(
+                tr("game_details.shortcuts_section_title"),
+                Some(tr("game_details.shortcuts_section_description")),
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .when(has_target, |d| {
+                        d.child(
+                            button("options-shortcut-desktop", ButtonTheme::Outline)
+                                .label(tr("game_details.create_shortcut"))
+                                .on_click(move |_, _, cx| {
+                                    game_shortcuts::create_with_toast(
+                                        &s1,
+                                        &o1,
+                                        Location::Desktop,
+                                        cx,
+                                    )
+                                }),
+                        )
+                    })
+                    .when(show_steam, |d| {
+                        d.child(
+                            button(
+                                "options-shortcut-steam",
+                                if steam_exists {
+                                    ButtonTheme::Danger
+                                } else {
+                                    ButtonTheme::Outline
+                                },
+                            )
+                            .label(tr(if steam_exists {
                                 "game_details.delete_steam_shortcut"
                             } else {
                                 "game_details.steam_shortcut_short"
-                            });
-                            d.child(super::options::row_button(
-                                button(
-                                    "options-shortcut-steam",
-                                    if steam_exists {
-                                        ButtonTheme::Danger
-                                    } else {
-                                        ButtonTheme::Outline
-                                    },
-                                )
-                                .glyph("steam-logo", 16.)
-                                .label_truncated(label.clone())
-                                .disabled(steam_busy)
+                            }))
+                            .disabled(steam_busy)
+                            .on_click(move |_, _, cx| {
+                                if steam_exists {
+                                    delete_steam_shortcut(s2.clone(), o2.clone(), cx);
+                                } else {
+                                    open_create_steam_shortcut(s2.clone(), o2.clone(), cx);
+                                }
+                            }),
+                        )
+                    })
+                    .when(has_target && cfg!(windows), |d| {
+                        d.child(
+                            button("options-shortcut-start-menu", ButtonTheme::Outline)
+                                .label(tr("game_details.create_start_menu_shortcut"))
                                 .on_click(move |_, _, cx| {
-                                    if steam_exists {
-                                        delete_steam_shortcut(s2.clone(), o2.clone(), cx);
-                                    } else {
-                                        open_create_steam_shortcut(s2.clone(), o2.clone(), cx);
-                                    }
+                                    game_shortcuts::create_with_toast(
+                                        &s3,
+                                        &o3,
+                                        Location::StartMenu,
+                                        cx,
+                                    )
                                 }),
-                                label,
-                                Some(16.),
-                                window,
-                            ))
-                        })
-                        .when(has_target && cfg!(windows), |d| {
-                            let label = tr("game_details.create_start_menu_shortcut");
-                            d.child(super::options::row_button(
-                                button("options-shortcut-start-menu", ButtonTheme::Outline)
-                                    .label_truncated(label.clone())
-                                    .on_click(move |_, _, cx| {
-                                        game_shortcuts::create_with_toast(
-                                            &s3,
-                                            &o3,
-                                            Location::StartMenu,
-                                            cx,
-                                        )
-                                    }),
-                                label,
-                                None,
-                                window,
-                            ))
-                        }),
-                )
-                .into_any_element(),
+                        )
+                    }),
+            )
+            .into_any_element(),
         )
     }
 
@@ -661,18 +638,21 @@ impl GamePage {
         }
         let (loading, found) = with(|s| (s.save_folder_loading, s.save_folder.is_some()));
         Some(
-            button("options-save-folder", ButtonTheme::Outline)
-                .glyph("hard-drive-14", 14.)
-                .label(tr(if loading {
+            panel::row(
+                tr("game_simple.options_saves"),
+                Some(tr(if loading {
                     "game_details.searching_save_folder"
                 } else if found {
-                    "game_details.open_save_folder"
+                    "game_simple.options_saves_hint"
                 } else {
                     "game_details.no_save_folder_found"
-                }))
-                .disabled(loading || !found)
-                .on_click(|_, _, _| open_save_folder())
-                .into_any_element(),
+                })),
+                button("options-save-folder", ButtonTheme::Outline)
+                    .label(tr("game_simple.options_open"))
+                    .disabled(loading || !found)
+                    .on_click(|_, _, _| open_save_folder()),
+            )
+            .into_any_element(),
         )
     }
 
@@ -694,12 +674,22 @@ impl GamePage {
         let paths = tracking_paths(game);
         let count = paths.len();
         let (shop, object_id) = (shop.to_string(), object_id.to_string());
+        let add_to = (shop.clone(), object_id.clone());
         Some(
             div()
-                .pt(px(8.))
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(px(10.))
+                .child(panel::row(
+                    tr("game_simple.options_programs"),
+                    Some(tr("game_simple.options_programs_hint")),
+                    button("options-tracking-add", ButtonTheme::Outline)
+                        .disabled(count >= 2)
+                        .label(tr("game_simple.options_add"))
+                        .on_click(move |_, _, _| {
+                            add_tracking_executable(add_to.0.clone(), add_to.1.clone())
+                        }),
+                ))
                 .when(bat, |d| {
                     d.child(
                         div()
@@ -732,18 +722,6 @@ impl GamePage {
                             }),
                         )
                 }))
-                .when(count < 2, |d| {
-                    d.child(
-                        div().pt(px(4.)).flex().child(
-                            button("options-tracking-add", ButtonTheme::Outline)
-                                .glyph("file", 16.)
-                                .label(tr("game_details.add_tracking_executable"))
-                                .on_click(move |_, _, _| {
-                                    add_tracking_executable(shop.clone(), object_id.clone())
-                                }),
-                        ),
-                    )
-                })
                 .into_any_element(),
         )
     }

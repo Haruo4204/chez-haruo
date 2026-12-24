@@ -1,7 +1,6 @@
-//! The game options modal: the game's settings in a large modal with a
-//! category sidebar (210px, dark) and the panel: General (title, Steam/Epic
-//! playtime tracking, launch options), Locations (executable), Downloads,
-//! Danger zone.
+//! The game options modal: tabs over panels of rows. General (title, Steam /
+//! Epic playtime tracking, shortcuts, start options), Files (the program and
+//! its folders), Pictures, Hours, Remove.
 //!
 //! Customization is game/assets.rs; Hydra Cloud (cloud saves v2) shows the
 //! cloud save panel.
@@ -16,9 +15,8 @@ use std::time::{Duration, Instant};
 
 use gpui::Focusable;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, MotionDurationExt,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, millis,
-    prelude::*, px, svg,
+    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_elements::editable_text::{EditableTextState, TextChanged};
 use hydra_core::cloud_save_visibility::{self as visibility, AccessAction, CategoryAvailability};
@@ -29,14 +27,16 @@ use serde_json::{Map, Value, json};
 
 use super::GamePage;
 use crate::app::{self, tr, tr_with};
-use crate::assets::icon;
-use crate::components::checkbox::checkbox;
 use crate::components::modal::{self, Confirm, ModalAnim, ModalSpec, modal_frame};
+use crate::components::panel;
 use crate::components::selectable_text::SelectableText;
 use crate::components::text_field::{FieldTheme, text_field, text_state};
 use crate::components::{ButtonTheme, button, toast};
-use crate::theme::{self, ease, hex, white};
+use crate::theme::{self, hex};
 use crate::{shell, ui_thread};
+
+/// How wide the General rows' fields are.
+const CONTROL: f32 = 380.0;
 
 pub struct OptionsModal {
     pub anim: ModalAnim,
@@ -168,11 +168,8 @@ fn categories(shop: &str, object_id: &str) -> Vec<(&'static str, &'static str, S
             tr("game_details.settings_category_downloads"),
         ));
     }
-    list.push((
-        "danger_zone",
-        "alert",
-        tr("game_details.settings_category_danger_zone"),
-    ));
+    list.push(("hours", "clock-14", tr("game_simple.options_hours")));
+    list.push(("danger_zone", "alert", tr("game_simple.options_remove")));
     list
 }
 
@@ -781,6 +778,21 @@ impl GamePage {
             .into_any_element()
     }
 
+    /// Opens one of the options' tabs.
+    fn select_options_tab(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if let Some(o) = self.options.as_mut()
+            && allow_category(&o.shop, &o.object_id, id)
+        {
+            if id == "hydra_cloud" && self.options_opener.is_some() && self.options_cloud.is_none()
+            {
+                self.options_cloud =
+                    crate::cloud_save::page::OptionsGame::open(&o.shop, &o.object_id);
+            }
+            o.category = id;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn render_options(
         &mut self,
         now: Instant,
@@ -807,100 +819,17 @@ impl GamePage {
         let dl = download(&k);
         let custom = o.shop == "custom";
         let flag = |name: &str| game.get(name).and_then(Value::as_bool) == Some(true);
-        let sidebar =
-            div()
-                .w(px(210.))
-                .flex_none()
-                .bg(hex(theme::DARK_BACKGROUND))
-                .border_r_1()
-                .border_color(theme::border())
-                .p(px(16.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                // aside.game-options-modal__sidebar
-                .map(|d| {
-                    let slot = crate::custom_theme::slot::GAME_OPTIONS_SIDEBAR;
-                    crate::custom_theme::apply::boxed(
-                        crate::custom_theme::apply::surface(d, slot, 0.),
-                        slot,
-                        crate::custom_theme::apply::BoxProps::INNER,
-                    )
-                })
-                .children(categories(&o.shop, &o.object_id).into_iter().map(
-                    |(id, glyph, label)| {
-                        let active = o.category == id;
-                        use crate::custom_theme::{apply, slot as s};
-                        // button.game-options-modal__sidebar-button {--active}
-                        let slot = if active {
-                            s::GAME_OPTIONS_SIDEBAR_BUTTON_ACTIVE
-                        } else {
-                            s::GAME_OPTIONS_SIDEBAR_BUTTON
-                        };
-                        div()
-                            .id(SharedString::from(format!("options-{id}")))
-                            .h(px(14. * 1.2 + 24.))
-                            .px(px(12.))
-                            .rounded(px(4.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .bg(if active {
-                                crate::palette::selected()
-                            } else {
-                                white(0.0)
-                            })
-                            .map(|d| {
-                                apply::boxed(
-                                    apply::text(apply::surface(d, slot, 4.), slot),
-                                    slot,
-                                    apply::BoxProps::ROW,
-                                )
-                            })
-                            .transitions(move |t| {
-                                apply::eased(t.bg(millis(100).with_easing(ease)), slot)
-                            })
-                            .hover(move |st| {
-                                apply::hover(st.bg(crate::palette::row_hover(active)), slot)
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |page: &mut GamePage, _, _, cx| {
-                                if let Some(o) = page.options.as_mut()
-                                    && allow_category(&o.shop, &o.object_id, id)
-                                {
-                                    if id == "hydra_cloud"
-                                        && page.options_opener.is_some()
-                                        && page.options_cloud.is_none()
-                                    {
-                                        page.options_cloud =
-                                            crate::cloud_save::page::OptionsGame::open(
-                                                &o.shop,
-                                                &o.object_id,
-                                            );
-                                    }
-                                    o.category = id;
-                                }
-                                cx.notify();
-                            }))
-                            .child(
-                                svg()
-                                    .path(icon(glyph))
-                                    .size(px(16.))
-                                    // span.game-options-modal__sidebar-button-icon
-                                    .text_color(
-                                        apply::icon_color(s::GAME_OPTIONS_SIDEBAR_BUTTON_ICON)
-                                            .or_else(|| apply::icon_color(slot))
-                                            .unwrap_or(theme::with_alpha(hex(theme::MUTED), 0.9)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_color(hex(theme::MUTED))
-                                    .map(|d| apply::text(d, slot))
-                                    .child(label),
-                            )
-                    },
-                ));
+        let page = cx.entity().downgrade();
+        let tabs = panel::tabs(
+            "options",
+            categories(&o.shop, &o.object_id)
+                .into_iter()
+                .map(|(id, _, label)| (id, label)),
+            o.category,
+            std::rc::Rc::new(move |id, _, cx| {
+                let _ = page.update(cx, |page, cx| page.select_options_tab(id, cx));
+            }),
+        );
         let header = |title: SharedString, description: Option<SharedString>| {
             div()
                 .flex()
@@ -919,27 +848,6 @@ impl GamePage {
                 )
                 .children(description.map(|d| div().text_color(hex(theme::BODY)).child(d)))
         };
-        // the General category: one heading size (16px, bold) with a softer
-        // description (13px at 65%), 4px apart
-        let general_header = |title: SharedString, description: Option<SharedString>| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(theme::BODY))
-                        .child(title),
-                )
-                .children(description.map(|d| {
-                    div()
-                        .text_size(px(13.))
-                        .text_color(theme::with_alpha(hex(theme::BODY), 0.65))
-                        .child(d)
-                }))
-        };
         let outline =
             |id: &'static str, label: SharedString| button(id, ButtonTheme::Outline).label(label);
         let my_screenshots = o.category == "danger_zone" && crate::screenshot_ui::enabled();
@@ -952,229 +860,162 @@ impl GamePage {
                     || (o.shop == "epic" && flag("hasActiveEpicImport"));
                 let source = if o.shop == "epic" { "epic" } else { "steam" };
                 let has_launch = !o.launch_text.trim().is_empty();
-                let mut sections: Vec<AnyElement> = Vec::new();
-                sections.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_color(hex(theme::BODY))
-                                .child(tr("game_details.edit_game_modal_title")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .child(
-                                    text_field(
-                                        "options-title",
-                                        &o.title_field,
-                                        tr("game_details.edit_game_modal_enter_title"),
-                                        FieldTheme::Dark,
-                                    )
-                                    .on_action(cx.listener(
-                                        |page: &mut GamePage,
-                                         _: &gpui_elements::editable_text::actions::Enter,
-                                         _,
-                                         cx| {
-                                            page.commit_title(cx)
-                                        },
-                                    )),
+                let mut rows = vec![
+                    panel::row(
+                        tr("game_details.edit_game_modal_title"),
+                        None,
+                        div()
+                            .w(px(CONTROL))
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                text_field(
+                                    "options-title",
+                                    &o.title_field,
+                                    tr("game_details.edit_game_modal_enter_title"),
+                                    FieldTheme::Dark,
                                 )
-                                .child(
-                                    outline("options-title-clear", tr("game_details.danger_reset"))
-                                        .flex_none()
-                                        .disabled(o.title_busy)
-                                        .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
-                                            page.reset_title(cx)
-                                        })),
-                                ),
-                        )
-                        .into_any_element(),
-                );
-                if steam_import {
-                    sections.push(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(12.))
-                                .child(general_header(
-                                    tr(&format!("game_details.{source}_playtime_tracking_title")),
-                                    Some(tr(&format!(
-                                        "game_details.{source}_playtime_tracking_description"
-                                    ))),
-                                ))
-                                .child({
-                                    // Hydra always tracks a non-Steam
-                                    // executable
-                                    let non_steam =
-                                        crate::services::steam_executable_check::is_non_steam_executable(
-                                            &game,
-                                        );
-                                    let field = checkbox(
-                                        "options-hydra-tracking",
-                                        non_steam || flag("enableHydraPlaytimeTracking"),
-                                        tr("game_details.enable_hydra_playtime_tracking"),
-                                        non_steam,
-                                    )
-                                    .when(!non_steam, |c| {
-                                        c.on_click(cx.listener(
-                                            |page: &mut GamePage, _, _, cx| {
-                                                page.toggle_hydra_tracking(cx)
-                                            },
-                                        ))
-                                    });
-                                    if non_steam {
-                                        crate::components::tooltip::attach(
-                                            field,
-                                            "options-hydra-tracking",
-                                            tr("game_details.steam_playtime_non_steam_executable_tooltip"),
-                                            crate::components::tooltip::Place::Top,
-                                        )
-                                    } else {
-                                        field
-                                    }
-                                })
-                                .into_any_element(),
-                    );
-                }
-                sections.extend(self.option_shortcuts(
-                    &o.shop,
-                    &o.object_id,
-                    &game,
-                    general_header,
-                    window,
-                ));
-                // the launch options
-                {
-                    sections.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(general_header(
-                                tr("game_details.launch_options"),
-                                Some(tr("game_details.launch_options_description")),
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(8.))
-                                    .child(text_field(
-                                        "options-launch",
-                                        &o.launch_field,
-                                        tr("game_details.launch_options_placeholder"),
-                                        FieldTheme::Dark,
-                                    ))
-                                    .when(has_launch, |d| {
-                                        d.child(
-                                            outline(
-                                                "options-launch-clear",
-                                                tr("game_details.clear"),
-                                            )
-                                            .flex_none()
-                                            .on_click(
-                                                cx.listener(|page: &mut GamePage, _, _, cx| {
-                                                    if let Some(o) = page.options.as_mut() {
-                                                        o.launch_generation += 1;
-                                                        o.launch_text.clear();
-                                                        let field = o.launch_field.clone();
-                                                        field.update(cx, |t, cx| t.emplace("", cx));
-                                                    }
-                                                    page.save_launch_options("", cx);
-                                                }),
-                                            ),
-                                        )
-                                    }),
+                                .on_action(cx.listener(
+                                    |page: &mut GamePage,
+                                     _: &gpui_elements::editable_text::actions::Enter,
+                                     _,
+                                     cx| page.commit_title(cx),
+                                )),
                             )
-                            .into_any_element(),
-                    );
-                }
-                general_panel(sections)
-            }
-            "locations" => {
-                let executable = text(&game, "executablePath");
-                let has_exe = !executable.is_empty();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(header(
-                        tr("game_details.executable_section_title"),
-                        Some(tr("game_details.executable_section_description")),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(crate::components::tooltip::attach(
-                                div()
-                                    .id("options-exe-path")
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(40.))
-                                    .px(px(9.))
-                                    .rounded(px(8.))
-                                    .border_1()
-                                    .border_color(theme::border())
-                                    .bg(hex(theme::DARK_BACKGROUND))
-                                    .flex()
-                                    .items_center()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(theme::BUTTON_SIZE))
-                                    .map(|d| {
-                                        if has_exe {
-                                            d.text_color(hex(0xdadbe1)).child(executable.clone())
-                                        } else {
-                                            d.text_color(hex(0x757575))
-                                                .child(tr("game_details.no_executable_selected"))
-                                        }
-                                    }),
-                                "options-exe-path",
-                                executable.clone(),
-                                crate::components::tooltip::Place::Top,
-                            ))
                             .child(
-                                button("options-select-exe", ButtonTheme::Outline)
-                                    .glyph("file", 16.)
-                                    .label(tr("game_details.select_executable"))
+                                outline("options-title-clear", tr("game_details.danger_reset"))
+                                    .flex_none()
+                                    .disabled(o.title_busy)
                                     .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
-                                        page.select_executable(cx)
+                                        page.reset_title(cx)
                                     })),
-                            )
-                            .when(has_exe, |d| {
+                            ),
+                    )
+                    .into_any_element(),
+                    panel::row(
+                        tr("game_details.launch_options"),
+                        Some(tr("game_details.launch_options_description")),
+                        div()
+                            .w(px(CONTROL))
+                            .flex()
+                            .gap(px(8.))
+                            .child(text_field(
+                                "options-launch",
+                                &o.launch_field,
+                                tr("game_details.launch_options_placeholder"),
+                                FieldTheme::Dark,
+                            ))
+                            .when(has_launch, |d| {
                                 d.child(
-                                    outline("options-exe-clear", tr("game_details.clear"))
+                                    outline("options-launch-clear", tr("game_details.clear"))
+                                        .flex_none()
                                         .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
-                                            page.set_executable(None, cx)
+                                            if let Some(o) = page.options.as_mut() {
+                                                o.launch_generation += 1;
+                                                o.launch_text.clear();
+                                                let field = o.launch_field.clone();
+                                                field.update(cx, |t, cx| t.emplace("", cx));
+                                            }
+                                            page.save_launch_options("", cx);
                                         })),
                                 )
                             }),
                     )
-                    // the executable's buttons: 4px under the field
-                    .child({
-                        let path = executable.clone();
-                        div()
-                            .pt(px(4.))
-                            .flex()
-                            .gap(px(8.))
-                            .when(has_exe, |d| {
-                                d.child(
-                                    button("options-exe-folder", ButtonTheme::Outline)
-                                        .glyph("folder-open-14", 14.)
-                                        .label(tr("game_details.open_folder"))
-                                        .on_click(move |_, _, _| reveal(Path::new(&path))),
-                                )
-                            })
-                            .children(self.option_save_folder(&o.shop))
-                    })
-                    .children(self.option_tracking(&o.shop, &o.object_id, &game))
-                    .children(self.render_transfer(&game, cx))
-                    .into_any_element()
+                    .into_any_element(),
+                ];
+                rows.extend(self.option_shortcuts(&o.shop, &o.object_id, &game));
+                if steam_import {
+                    // a program that isn't Steam's is always counted here
+                    let non_steam =
+                        crate::services::steam_executable_check::is_non_steam_executable(&game);
+                    rows.push(
+                        panel::switch_row(
+                            "options-hydra-tracking",
+                            non_steam || flag("enableHydraPlaytimeTracking"),
+                            tr("game_details.enable_hydra_playtime_tracking"),
+                            Some(if non_steam {
+                                tr("game_details.steam_playtime_non_steam_executable_tooltip")
+                            } else {
+                                tr(&format!(
+                                    "game_details.{source}_playtime_tracking_description"
+                                ))
+                            }),
+                            non_steam,
+                        )
+                        .when(!non_steam, |c| {
+                            c.on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
+                                page.toggle_hydra_tracking(cx)
+                            }))
+                        })
+                        .into_any_element(),
+                    );
+                }
+                panel::rows(rows).into_any_element()
+            }
+            "locations" => {
+                let executable = text(&game, "executablePath");
+                let has_exe = !executable.is_empty();
+                let mut rows = vec![
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(20.))
+                        .child(crate::components::tooltip::attach(
+                            div().id("options-exe-path").flex_1().min_w_0().child(
+                                panel::words(tr("game_details.executable_section_title"), None)
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(px(theme::SMALL_SIZE))
+                                            .text_color(hex(theme::SUBTLE))
+                                            .child(if has_exe {
+                                                executable.clone().into()
+                                            } else {
+                                                tr("game_details.no_executable_selected")
+                                            }),
+                                    ),
+                            ),
+                            "options-exe-path",
+                            executable.clone(),
+                            crate::components::tooltip::Place::Top,
+                        ))
+                        .child(
+                            button("options-select-exe", ButtonTheme::Outline)
+                                .label(tr("game_details.select_executable"))
+                                .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
+                                    page.select_executable(cx)
+                                })),
+                        )
+                        .when(has_exe, |d| {
+                            d.child(
+                                outline("options-exe-clear", tr("game_details.clear")).on_click(
+                                    cx.listener(|page: &mut GamePage, _, _, cx| {
+                                        page.set_executable(None, cx)
+                                    }),
+                                ),
+                            )
+                        })
+                        .into_any_element(),
+                ];
+                if has_exe {
+                    let path = executable.clone();
+                    rows.push(
+                        panel::row(
+                            tr("game_simple.options_folder"),
+                            Some(tr("game_simple.options_folder_hint")),
+                            button("options-exe-folder", ButtonTheme::Outline)
+                                .label(tr("game_simple.options_open"))
+                                .on_click(move |_, _, _| reveal(Path::new(&path))),
+                        )
+                        .into_any_element(),
+                    );
+                }
+                rows.extend(self.option_save_folder(&o.shop));
+                rows.extend(self.option_tracking(&o.shop, &o.object_id, &game));
+                rows.extend(self.render_transfer(&game, cx));
+                panel::rows(rows).into_any_element()
             }
             "downloads" => {
                 // the game's download is active or extracting
@@ -1232,9 +1073,13 @@ impl GamePage {
                     .into_any_element()
             }
             // Customization
-            "assets" => {
-                super::assets::panel(&o.record_identity.0, &o.record_identity.1, window, cx)
-            }
+            "assets" => panel::rows(vec![super::assets::panel(
+                &o.record_identity.0,
+                &o.record_identity.1,
+                window,
+                cx,
+            )])
+            .into_any_element(),
             "compatibility" => {
                 super::compat::panel(&o.shop, &o.object_id, &o.prefix_text, window, cx)
             }
@@ -1347,7 +1192,7 @@ impl GamePage {
                 } else {
                     tr("game_details.danger_files_description")
                 };
-                let mut rows = vec![
+                let hours = vec![
                     danger_row(
                         tr("game_details.danger_playtime_label"),
                         tr_with(
@@ -1355,25 +1200,22 @@ impl GamePage {
                             &[("time", play_time.to_string().into())],
                         ),
                         false,
-                        warning_button(
-                            "options-update-playtime",
-                            tr("game_details.danger_change"),
-                            cx.listener(|page: &mut GamePage, _, _, cx| {
+                        outline("options-update-playtime", tr("game_details.danger_change"))
+                            .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
                                 page.open_playtime(super::playtime::Kind::Update, cx)
-                            }),
-                        ),
+                            })),
                     ),
                     danger_row(
                         tr("game_details.danger_reset_playtime_label"),
                         tr("game_details.danger_reset_playtime_description"),
                         false,
-                        danger("options-reset-playtime", tr("game_details.danger_reset")).on_click(
-                            cx.listener(|page: &mut GamePage, _, _, cx| {
+                        outline("options-reset-playtime", tr("game_details.danger_reset"))
+                            .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
                                 page.open_playtime(super::playtime::Kind::Reset, cx)
-                            }),
-                        ),
+                            })),
                     ),
                 ];
+                let mut rows = Vec::new();
                 if ONLINE_SERVICES && !custom {
                     rows.push(danger_row(
                         tr("game_details.danger_achievements_label"),
@@ -1411,36 +1253,12 @@ impl GamePage {
                             page.remove_from_library(cx)
                         })),
                 ));
+                let rows = if o.category == "hours" { hours } else { rows };
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    // the title 16px bold; the description 13px at 65%
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(hex(theme::BODY))
-                                    .child(tr("game_details.danger_zone_section_title")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(theme::with_alpha(hex(theme::BODY), 0.65))
-                                    .child(tr("game_details.danger_zone_section_description")),
-                            ),
-                    )
-                    // the table: 8px under the header, rows split by a line
-                    .child(div().mt(px(8.)).flex().flex_col().children(
-                        rows.into_iter().enumerate().map(|(i, row)| {
-                            row.when(i > 0, |r| r.border_t_1().border_color(white(0.06)))
-                        }),
-                    ))
+                    .gap(px(16.))
+                    .child(panel::rows(rows))
                     // my screenshots (the SCREENSHOTS flag)
                     .when(my_screenshots, |d| {
                         d.child(super::my_screenshots::section(
@@ -1462,15 +1280,16 @@ impl GamePage {
             .read(cx)
             .clone();
         let body = div()
-            .h(px(520.))
+            .h(px(500.))
             .flex()
-            .child(sidebar)
+            .flex_col()
+            .child(tabs.px(px(20.)).pt(px(8.)))
             .child(
                 div()
                     .id("options-panel")
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
+                    .min_h_0()
+                    .w_full()
                     .overflow_y_scroll()
                     .map(|d| crate::components::focus::scrolls_to_focus(d, &scroll))
                     .p(px(20.))
@@ -1497,137 +1316,16 @@ impl GamePage {
     }
 }
 
-/// The General tab's sections, 20px apart, each after the first under a
-/// thin line with 20px above its content.
-fn general_panel(sections: Vec<AnyElement>) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(20.))
-        .children(sections.into_iter().enumerate().map(|(i, section)| {
-            if i == 0 {
-                section
-            } else {
-                div()
-                    .border_t_1()
-                    .border_color(white(0.06))
-                    .pt(px(20.))
-                    .child(section)
-                    .into_any_element()
-            }
-        }))
-        .into_any_element()
-}
-
-/// A General tab row's button (a row's buttons, the disc actions): the
-/// buttons share the row's line (flex 1 1 auto) with 12px sides and at
-/// least 6.5rem, long labels give up space first and end in "…"
-/// (`label_truncated`); the title shows the whole label on hover. `icon`
-/// is the leading glyph's size, if any.
-///
-/// A button's flex base size is its content (the label, the icon and the
-/// 8px gap, the 12px sides and the border), with min-width only clamping
-/// the hypothetical size, so short labels grow from their own width
-/// ("Desktop" 261px, "Start Menu" 279px in a 548px row). Taffy clamps
-/// a content flex basis by the min width, which would give every short
-/// label the same 104px start: the basis is measured here instead.
-pub(super) fn row_button(
-    el: gpui::Stateful<gpui::Div>,
-    label: SharedString,
-    icon: Option<f32>,
-    window: &mut Window,
-) -> AnyElement {
-    let run = window.text_style().to_run(label.len());
-    let text_w = f32::from(
-        window
-            .text_system()
-            .shape_line(label.clone(), px(theme::BUTTON_SIZE), &[run])
-            .width,
-    );
-    let basis = text_w + icon.map_or(0.0, |size| size + 8.0) + 2.0 * 12.0 + 2.0;
-    crate::components::title_tip::title(
-        el.flex_auto()
-            .flex_basis(px(basis))
-            .min_w(px(104.))
-            .px(px(12.))
-            .overflow_hidden()
-            .whitespace_nowrap(),
-        label,
-    )
-    .into_any_element()
-}
-
-/// A danger zone row: the label (160px, bold 14px), what it does (13px at
-/// 65%) and its action (104px wide); a disabled row dims its texts to .55.
+/// A row that changes or removes something; one that can't act is dimmed.
 fn danger_row(
     label: SharedString,
     description: SharedString,
     disabled: bool,
     action: gpui::Stateful<gpui::Div>,
-) -> gpui::Div {
-    let dim = |d: gpui::Div| d.when(disabled, |d| d.opacity(0.55));
-    div()
-        .py(px(14.))
-        .flex()
-        .items_center()
-        .gap(px(16.))
-        .child(dim(div()
-            .w(px(160.))
-            .flex_none()
-            .text_size(px(14.))
-            .font_weight(FontWeight::BOLD)
-            .child(label)))
-        .child(dim(div()
-            .flex_1()
-            .min_w_0()
-            .text_size(px(13.))
-            .text_color(theme::with_alpha(hex(theme::BODY), 0.65))
-            .child(description)))
-        .child(div().flex_none().child(action.w(px(104.)).justify_center()))
-}
-
-/// The danger zone's Change playtime (the warning button): the outline
-/// button's box (40px, 8px 16px, radius 8, 1px border, 0.2s, .7 while
-/// pressed) in the warning colors of the change playtime modal it opens:
-/// the warning color at .1 on a .3 border, .18 under the pointer.
-fn warning_button(
-    id: &'static str,
-    label: SharedString,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> gpui::Stateful<gpui::Div> {
-    let warning = hex(theme::WARNING);
-    crate::components::focus::keyboard_button(
-        div()
-            .id(id)
-            .min_h(px(40.))
-            .px(px(16.))
-            .py(px(8.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme::with_alpha(warning, 0.3))
-            .bg(theme::with_alpha(warning, 0.1))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .gap(px(8.))
-            .cursor_pointer()
-            .transitions(|t| {
-                t.bg(millis(200).with_easing(ease))
-                    .border_color(millis(200).with_easing(ease))
-                    .opacity(millis(200).with_easing(ease))
-            })
-            .hover(move |s| s.bg(theme::with_alpha(warning, 0.18)))
-            .active(|s| s.opacity(theme::ACTIVE_OPACITY))
-            .child(
-                div()
-                    .text_size(px(theme::BUTTON_SIZE))
-                    .whitespace_nowrap()
-                    .text_color(warning)
-                    .child(label),
-            )
-            .on_click(on_click),
-    )
+) -> AnyElement {
+    panel::row(label, Some(description), action.w(px(120.)))
+        .when(disabled, |d| d.opacity(0.7))
+        .into_any_element()
 }
 
 /// Shows a file in its folder, or opens a folder, in the file manager.

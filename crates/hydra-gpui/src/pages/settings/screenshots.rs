@@ -457,13 +457,11 @@ impl SettingsPage {
                      checked: bool,
                      disabled: bool,
                      cx: &mut Context<Self>| {
-            checkbox(id, checked, label, disabled)
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    if !disabled {
-                        page.shots_toggle(key, cx);
-                    }
-                }))
-                .map(super::group_checkbox)
+            checkbox(id, checked, label, disabled).on_click(cx.listener(move |page, _, _, cx| {
+                if !disabled {
+                    page.shots_toggle(key, cx);
+                }
+            }))
         };
         let muted_label = |text: SharedString| {
             div()
