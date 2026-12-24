@@ -410,7 +410,11 @@ impl LibraryPage {
         let most = if height < 380.0 { 44.0 } else { 55.0 };
         let letters = [55.0, 44.0, 33.0]
             .into_iter()
-            .find(|size| *size <= fits.min(most))
+            .find(|size| {
+                // and all its lines, above the hours and the button
+                let lines = lines_of(&title, (words - 72.0) / (size * 0.62));
+                *size <= fits.min(most) && lines * size * 1.05 <= height - BESIDE_NAME
+            })
             .unwrap_or(22.0);
         let name = div()
             .font_family(theme::PIXEL)
@@ -678,6 +682,25 @@ pub(super) fn play_button(
         )
 }
 
+/// What the banner holds beside the game's name: its padding, the line above,
+/// two lines of hours, the button and the air between them.
+const BESIDE_NAME: f32 = 262.0;
+
+/// The lines a title takes, `room` letters each; no more than the three drawn.
+fn lines_of(title: &str, room: f32) -> f32 {
+    let (mut lines, mut used) = (1.0_f32, 0.0_f32);
+    for word in title.split_whitespace() {
+        let long = word.chars().count() as f32;
+        if used > 0.0 && used + 1.0 + long > room {
+            lines += 1.0;
+            used = long;
+        } else {
+            used += long + if used > 0.0 { 1.0 } else { 0.0 };
+        }
+    }
+    lines.min(3.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,6 +719,13 @@ mod tests {
         // one game played: neither covers nor a level
         let at = home(1330.0, 800.0, 0, false);
         assert_eq!((at.recent, at.level, at.count), (None, None, 0));
+    }
+
+    #[test]
+    fn a_long_name_takes_smaller_letters() {
+        assert_eq!(lines_of("Stardew Valley", 11.0), 2.0);
+        assert_eq!(lines_of("Celeste", 11.0), 1.0);
+        assert_eq!(lines_of("Dead Cells v35.9 + 5 DLCs [Repack]", 11.0), 3.0);
     }
 
     #[test]
