@@ -85,6 +85,8 @@ async function route(request, env) {
     case "POST /sign-out":
       await hub.close(who.row.id, who.session);
       return accounts.signOut(env, who);
+    case "PUT /recovery":
+      return accounts.newCode(request, env, who);
     case "DELETE /me": {
       const friends = await people.friendIds(env, who.row.id);
       const response = await accounts.erase(request, env, who);

@@ -165,6 +165,9 @@ fn apply(patch: Map<String, Value>, removed: &[&str], cx: &mut App) -> Map<Strin
             });
         }
     }
+    if changed.contains_key("pauseDownloadsWhilePlaying") {
+        cx.defer(super::downloads::follow_games);
+    }
     // the screenshot capture settings
     crate::screenshots::on_preferences_updated(&changed);
     cx.refresh_windows();

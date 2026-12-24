@@ -171,6 +171,23 @@ export async function signOut(env, { session }) {
   return answer({});
 }
 
+/** A new recovery code in place of one that was lost. The password is asked
+ * for: whoever sits at an open app can't take the account with it. */
+export async function newCode(request, env, { row }) {
+  const body = await read(request, 2000);
+  await limit(env, `code:${row.id}`, 8, HOUR);
+  if (!isKey(body.new_recovery)) throw new Refused(400, "bad_key");
+  if (!isKey(body.key) || !same(await sealed(row.salt, body.key), row.password)) {
+    throw new Refused(403, "wrong");
+  }
+  // a password changed in the meantime has another salt
+  const set = await env.DB.prepare("UPDATE users SET recovery = ? WHERE id = ? AND salt = ?")
+    .bind(await sealed(row.salt, body.new_recovery), row.id, row.salt)
+    .run();
+  if (!set.meta.changes) throw new Refused(403, "wrong");
+  return answer({});
+}
+
 /** Everything about them goes. The password is asked for once more. */
 export async function erase(request, env, { row }) {
   const body = await read(request, 2000);

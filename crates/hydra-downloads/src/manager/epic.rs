@@ -301,7 +301,7 @@ impl Manager {
                 return;
             }
             let downloads = layout::all(&this.db);
-            if this.has_active_transfer(&downloads) {
+            if this.has_active_transfer(&downloads) || this.held_for_game() {
                 return;
             }
             if this.activate_download(current).is_some() {

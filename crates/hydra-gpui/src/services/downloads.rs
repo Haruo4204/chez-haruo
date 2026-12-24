@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use gpui::{App, AppContext, Context, Entity, Global, SharedString};
@@ -661,6 +662,26 @@ pub fn extract(id: &str) {
         move |m| m.extract_game_download(&id),
         |_, _| {},
     );
+}
+
+/// Downloads wait while a game runs, unless that is off in Settings.
+static WAIT_FOR_GAME: AtomicBool = AtomicBool::new(false);
+
+/// The running games, or the setting, changed.
+pub fn follow_games(cx: &mut App) {
+    let playing = super::games::entity(cx).is_some_and(|games| !games.read(cx).running.is_empty());
+    let wanted = super::prefs::get()
+        .get("pauseDownloadsWhilePlaying")
+        .and_then(Value::as_bool)
+        != Some(false);
+    let wait = playing && wanted;
+    if WAIT_FOR_GAME.swap(wait, Ordering::SeqCst) != wait {
+        run(
+            "downloads-game",
+            |m| m.hold_for_game(|| WAIT_FOR_GAME.load(Ordering::SeqCst)),
+            |_, cx| touch(cx),
+        );
+    }
 }
 
 /// The downloads list changed outside the manager (files deleted).

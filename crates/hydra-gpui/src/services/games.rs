@@ -177,6 +177,7 @@ fn on_running(running: Vec<Running>, cx: &mut App) {
         super::main_window::mark_in_tray();
     }
     if changed {
+        super::downloads::follow_games(cx);
         super::downloads::touch(cx);
         shell::reload_library(cx);
     }

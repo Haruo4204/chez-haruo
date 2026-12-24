@@ -1243,6 +1243,18 @@ impl SettingsPage {
             .child(
                 group(tr("settings.download_behavior"))
                     .child(self.downloads_folder(&p, cx))
+                    .child(
+                        self.hinted_check(
+                            "pauseDownloadsWhilePlaying",
+                            tr("settings.pause_while_playing"),
+                            Some(tr("settings.pause_while_playing_hint")),
+                            p.get("pauseDownloadsWhilePlaying")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(true),
+                            true,
+                            cx,
+                        ),
+                    )
                     .child(hinted_field(
                         tr_with(
                             "settings.max_download_speed",

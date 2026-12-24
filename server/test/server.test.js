@@ -184,6 +184,33 @@ test("the recovery code sets a new password and signs out every place", async ()
   assert.equal((await call("POST", "/sign-in", { body: { name: "Rita", key: key("new") } })).status, 200);
 });
 
+test("a new recovery code needs the password, and the old one stops working", async () => {
+  const vera = await join_("Vera");
+  const change = (secret, code) =>
+    call("PUT", "/recovery", { body: { key: key(secret), new_recovery: code }, session: vera.session });
+  assert.equal((await change("wrong", key("fresh"))).status, 403);
+  assert.equal((await change("Vera", "short")).status, 400);
+  assert.equal((await call("PUT", "/recovery", { body: { key: key("Vera"), new_recovery: key("fresh") } })).status, 401);
+  assert.equal((await change("Vera", key("fresh"))).status, 200);
+  // nobody is signed out by it
+  assert.equal((await call("GET", "/friends", { session: vera.session })).status, 200);
+  const recover = (code) =>
+    call("POST", "/recover", {
+      body: { name: "Vera", key: key(code), new_key: key("new"), new_recovery: key("newer") },
+    });
+  assert.equal((await recover("Vera again")).status, 401);
+  assert.equal((await recover("fresh")).status, 200);
+  const more = await call("POST", "/sign-in", { body: { name: "Vera", key: key("new") } });
+  let last;
+  for (let i = 0; i < 9; i++) {
+    last = await call("PUT", "/recovery", {
+      body: { key: key("no"), new_recovery: key("x") },
+      session: more.body.session,
+    });
+  }
+  assert.equal(last.status, 429);
+});
+
 test("asking, accepting, declining, taking back and removing", async () => {
   const [bo, cy] = [await join_("Bo-b"), await join_("Cyan")];
   const found = await call("GET", `/find?who=${encodeURIComponent(cy.code.toLowerCase())}`, { session: bo.session });

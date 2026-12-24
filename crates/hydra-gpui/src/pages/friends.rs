@@ -1,5 +1,5 @@
-//! The Friends page: the list on the left, and on the right a friend, or
-//! adding one. Signed out, signing in.
+//! The Friends page: everyone, then a friend's own page, or adding one.
+//! Signed out, signing in.
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -19,14 +19,12 @@ use crate::services::friends::{self as service, Phase};
 use crate::theme::{self, hex};
 
 const PADDING: f32 = 32.0;
-const LIST: f32 = 340.0;
-/// The widest a friend's page gets.
+/// The widest the page gets.
 const WIDEST: f32 = 1100.0;
-/// Narrower than this, the list and the page take turns.
-const BESIDE: f32 = 900.0;
+/// The narrowest a friend's card gets.
+const CARD: f32 = 300.0;
 
 pub struct FriendsPage {
-    list_scroll: ScrollArea,
     scroll: ScrollArea,
     search: Entity<EditableTextState>,
     enter: Entity<Enter>,
@@ -39,8 +37,9 @@ pub struct FriendsPage {
 
 impl EventEmitter<NavEvent> for FriendsPage {}
 
-/// What is right of the list.
-enum Side {
+/// What is open.
+enum Open {
+    All,
     Add,
     Friend(String),
 }
@@ -50,7 +49,7 @@ impl FriendsPage {
         let search = text_state(cx);
         let mut subs = vec![
             cx.subscribe(&search, |page: &mut Self, _, _: &TextChanged, cx| {
-                page.list_scroll.reset();
+                page.scroll.reset();
                 cx.notify();
             }),
         ];
@@ -61,7 +60,6 @@ impl FriendsPage {
             })
         }));
         FriendsPage {
-            list_scroll: ScrollArea::new(),
             scroll: ScrollArea::new().with_end_space(),
             search,
             enter: cx.new(Enter::new),
@@ -82,36 +80,33 @@ impl FriendsPage {
         cx.notify();
     }
 
-    fn beside() -> bool {
-        crate::shell::container_width() >= BESIDE
-    }
-
-    /// None: only the list, in a narrow window.
-    fn side(&self, cx: &Context<Self>) -> Option<Side> {
-        let service = service::entity(cx)?;
-        let all = &service.read(cx).list.friends;
-        if self.adding || (all.is_empty() && Self::beside()) {
-            return Some(Side::Add);
+    fn what(&self, cx: &Context<Self>) -> Open {
+        if self.adding {
+            return Open::Add;
         }
         // one that is no friend any more isn't shown
-        let chosen = self
-            .chosen
+        self.chosen
             .clone()
-            .filter(|id| all.iter().any(|friend| friend.id == *id));
-        if chosen.is_some() || !Self::beside() {
-            return chosen.map(Side::Friend);
-        }
-        let first = hydra_core::friends::grouped(all, "")
-            .into_iter()
-            .next()
-            .and_then(|(_, some)| some.first().map(|friend| friend.id.clone()));
-        first.map(Side::Friend)
+            .filter(|id| {
+                service::entity(cx).is_some_and(|friends| {
+                    let all = &friends.read(cx).list.friends;
+                    all.iter().any(|friend| friend.id == *id)
+                })
+            })
+            .map_or(Open::All, Open::Friend)
+    }
+
+    /// The width of what is on the page.
+    fn width() -> f32 {
+        (crate::shell::container_width() - 9.0 - 2.0 * PADDING)
+            .clamp(280.0, WIDEST)
+            .floor()
     }
 
     /// Has the shown friend's page read.
     fn read(&mut self, cx: &mut Context<Self>) {
-        let shown = match self.side(cx) {
-            Some(Side::Friend(id)) => Some(id),
+        let shown = match self.what(cx) {
+            Open::Friend(id) => Some(id),
             _ => None,
         };
         if let Some(friends) = service::entity(cx)
@@ -123,24 +118,25 @@ impl FriendsPage {
         }
     }
 
-    fn list(
-        &mut self,
-        shown: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// Everyone, with what they are doing.
+    fn all(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(service) = service::entity(cx) else {
             return div().into_any_element();
         };
         let friends = service.read(cx);
         let search = self.search.read(cx).as_str().to_string();
         let some = !friends.list.friends.is_empty();
+        let width = Self::width();
+        let columns = ((width + list::CARD_GAP) / (CARD + list::CARD_GAP))
+            .floor()
+            .max(1.0);
+        let card = ((width + list::CARD_GAP) / columns - list::CARD_GAP).floor();
         let weak = cx.entity().downgrade();
-        let mut rows = list::list(
+        let mut groups = list::list(
             &friends.list.friends,
             &search,
-            shown,
-            hex(theme::BACKGROUND),
+            Some(card),
+            hex(theme::DARK_BACKGROUND),
             Rc::new(move |id, _, cx| {
                 let _ = weak.update(cx, |_, cx| {
                     cx.emit(NavEvent::Navigate(format!("/friends?who={id}")));
@@ -149,12 +145,12 @@ impl FriendsPage {
             cx,
         );
         if !some {
-            rows.push(
+            groups.push(
                 notice(tr("friends.nobody"), tr("friends.nobody_hint"), div()).into_any_element(),
             );
-        } else if rows.is_empty() {
+        } else if groups.is_empty() {
             let name = search.trim().to_string().into();
-            rows.push(quiet(tr_with("friends.no_match", &[("name", name)])).into_any_element());
+            groups.push(quiet(tr_with("friends.no_match", &[("name", name)])).into_any_element());
         }
         let old = !friends.connected;
         let waiting = add::waiting(friends.list.incoming.len());
@@ -163,108 +159,83 @@ impl FriendsPage {
                 cx.emit(NavEvent::Navigate("/friends?add=1".into()));
             }))
         };
-        let content =
-            div()
-                .pl(px(PADDING))
-                .pr(px(20.))
-                .py(px(28.))
-                .flex()
-                .flex_col()
-                .gap(px(24.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(pixel(33.).child(tr("friends.title")))
-                        .child(to_add(
-                            button("friends-add-friend", ButtonTheme::Primary)
-                                .small(true)
-                                .label(tr("friends.add_friend")),
-                        )),
-                )
-                .child(self.me.clone())
-                .when(old, |d| d.child(quiet(tr("friends.old_list"))))
-                .children(waiting.map(|says| {
-                    to_add(button("friends-requests", ButtonTheme::Outline).label(says))
-                }))
-                .when(some, |d| {
-                    d.child(text_field(
-                        "friends-find",
-                        &self.search,
-                        tr("friends.find"),
-                        FieldTheme::Dark,
-                    ))
-                })
-                .children(rows);
-        let scrolled = self.list_scroll.render(Instant::now(), window, content);
         div()
-            .id("friends-list")
-            .h_full()
-            .map(|d| {
-                if Self::beside() {
-                    d.w(px(LIST)).flex_none()
-                } else {
-                    d.flex_1().min_w_0()
-                }
-            })
-            .on_scroll_wheel(cx.listener(|page: &mut FriendsPage, ev, _, cx| {
-                if page.list_scroll.wheel(ev) {
-                    cx.notify();
-                }
-            }))
-            .child(scrolled)
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .gap(px(28.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(pixel(44.).flex_1().child(tr("friends.title")))
+                    .children(waiting.map(|says| {
+                        to_add(button("friends-requests", ButtonTheme::Outline).label(says))
+                    }))
+                    .child(to_add(
+                        button("friends-add-friend", ButtonTheme::Primary)
+                            .label(tr("friends.add_friend")),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .justify_between()
+                    .gap(px(24.))
+                    .child(
+                        div()
+                            .w(px(card.min(360.)))
+                            .pl(px(10.))
+                            .child(self.me.clone()),
+                    )
+                    .when(some, |d| {
+                        d.child(div().w(px(card.min(360.))).pt(px(10.)).child(text_field(
+                            "friends-find",
+                            &self.search,
+                            tr("friends.find"),
+                            FieldTheme::Dark,
+                        )))
+                    }),
+            )
+            .when(old, |d| d.child(quiet(tr("friends.old_list"))))
+            .children(groups)
             .into_any_element()
     }
 
-    fn beside_list(
-        &mut self,
-        side: Side,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let page = crate::shell::container_width() - 9.0;
-        let room = if Self::beside() { page - LIST } else { page };
-        let width = (room - 2.0 * PADDING).clamp(280.0, WIDEST).floor();
-        let inside = match side {
-            Side::Add => self.add.clone().into_any_element(),
-            Side::Friend(id) => {
-                let Some(service) = service::entity(cx) else {
-                    return div().into_any_element();
-                };
-                let friends = service.read(cx);
-                let Some(friend) = friends.list.friends.iter().find(|f| f.id == id) else {
-                    return div().into_any_element();
-                };
-                let read = friends
-                    .open
-                    .as_ref()
-                    .filter(|(open, _)| *open == id)
-                    .and_then(|(_, read)| read.as_ref());
-                profile::page(friend, read, width, cx)
-            }
-        };
-        let back = (!Self::beside()).then(|| {
-            div().flex().child(
-                button("friends-back", ButtonTheme::Outline)
-                    .small(true)
-                    .glyph("arrow-left", 16.)
-                    .label(tr("friends.see_all"))
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(NavEvent::Navigate("/friends".into()));
-                    })),
-            )
-        });
-        let content = div()
-            .w_full()
-            .px(px(PADDING))
-            .py(px(28.))
+    /// A friend, or adding one, with the way back to everyone.
+    fn one(&mut self, inside: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .w(px(Self::width()))
             .flex()
             .flex_col()
             .gap(px(20.))
-            .children(back)
-            .child(inside);
-        self.scrolled(content, window, cx)
+            .child(
+                div().flex().child(
+                    button("friends-back", ButtonTheme::Outline)
+                        .small(true)
+                        .glyph("arrow-left", 16.)
+                        .label(tr("friends.see_all"))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(NavEvent::Navigate("/friends".into()));
+                        })),
+                ),
+            )
+            .child(inside)
+            .into_any_element()
+    }
+
+    fn friend(&self, id: &str, cx: &Context<Self>) -> Option<AnyElement> {
+        let service = service::entity(cx)?;
+        let friends = service.read(cx);
+        let friend = friends.list.friends.iter().find(|f| f.id == id)?;
+        let read = friends
+            .open
+            .as_ref()
+            .filter(|(open, _)| open == id)
+            .and_then(|(_, read)| read.as_ref());
+        Some(profile::page(friend, read, Self::width(), cx))
     }
 
     /// The page's main part.
@@ -290,10 +261,10 @@ impl FriendsPage {
             .into_any_element()
     }
 
-    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let phase = service::entity(cx).map(|friends| friends.read(cx).phase);
         let alone = match phase {
-            None => return Vec::new(),
+            None => return None,
             Some(Phase::Ready) => None,
             Some(Phase::SignedOut) => Some(self.enter.clone().into_any_element()),
             Some(Phase::Loading) => Some(quiet(tr("friends.loading")).into_any_element()),
@@ -319,25 +290,24 @@ impl FriendsPage {
                 .justify_center()
                 .p(px(PADDING))
                 .child(div().w_full().max_w(px(560.)).child(alone));
-            return vec![self.scrolled(column, window, cx)];
+            return Some(self.scrolled(column, window, cx));
         }
-        let side = self.side(cx);
-        if !Self::beside() {
-            return vec![match side {
-                Some(side) => self.beside_list(side, window, cx),
-                None => self.list(None, window, cx),
-            }];
-        }
-        let shown = match &side {
-            Some(Side::Friend(id)) => Some(id.clone()),
-            _ => None,
+        let inside = match self.what(cx) {
+            Open::All => self.all(cx),
+            Open::Add => self.one(self.add.clone().into_any_element(), cx),
+            Open::Friend(id) => {
+                let page = self.friend(&id, cx)?;
+                self.one(page, cx)
+            }
         };
-        let list = self.list(shown.as_deref(), window, cx);
-        let mut parts = vec![list];
-        if let Some(side) = side {
-            parts.push(self.beside_list(side, window, cx));
-        }
-        parts
+        let content = div()
+            .w_full()
+            .px(px(PADDING))
+            .py(px(28.))
+            .flex()
+            .justify_center()
+            .child(inside);
+        Some(self.scrolled(content, window, cx))
     }
 }
 

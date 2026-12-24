@@ -583,6 +583,21 @@ impl Server {
         Ok(bytes.to_vec())
     }
 
+    /// A new recovery code, for one that was lost; the old one stops
+    /// working.
+    pub fn new_code(&self, session: &str, name: &str, password: &str) -> Result<String, Error> {
+        let code = new_recovery();
+        self.put(
+            "/recovery",
+            session,
+            Some(&json!({
+                "key": key(name, password),
+                "new_recovery": key(name, &plain_code(&code)),
+            })),
+        )?;
+        Ok(code)
+    }
+
     /// Erases the account and everything of it.
     pub fn erase(&self, session: &str, name: &str, password: &str) -> Result<(), Error> {
         self.delete("/me", session, Some(&json!({ "key": key(name, password) })))

@@ -223,7 +223,11 @@ impl Manager {
                 log::info!(
                     "[DownloadOrchestrator] Connection available; resuming {shop}:{object_id}"
                 );
-                this.resume(&shop, &object_id, "queueIfActive", None);
+                if this.held_for_game() {
+                    this.resume(&shop, &object_id, "queue", Some(0));
+                } else {
+                    this.resume(&shop, &object_id, "queueIfActive", None);
+                }
                 this.emit(super::Event::Updated);
             });
     }

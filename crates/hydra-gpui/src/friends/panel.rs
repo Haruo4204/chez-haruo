@@ -310,8 +310,8 @@ impl Render for Panel {
 
 // ---- the button in the top bar
 
-/// What the button takes of the bar.
-pub const ROOM: f32 = 150.0;
+/// What the button and the menu's "Friends" take of the bar.
+pub const ROOM: f32 = 265.0;
 
 /// How many are here, and the first of their pictures. `compact`: the number
 /// alone.

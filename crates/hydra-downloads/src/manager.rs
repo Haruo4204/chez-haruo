@@ -26,7 +26,7 @@ pub use torrent::status::SEEDING as TORRENT_SEEDING;
 pub use torrent::{SeedStatus, TorrentBridge};
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -209,6 +209,8 @@ pub struct Manager {
     network: Mutex<network::NetworkState>,
     /// The active download's recent progress.
     eta: Mutex<crate::eta::Meter>,
+    /// A game runs: the queue waits until it is closed.
+    game_runs: AtomicBool,
 }
 
 fn now_ms() -> f64 {
@@ -265,6 +267,7 @@ impl Manager {
             network_binding: Mutex::new(String::new()),
             network: Mutex::new(network::NetworkState::default()),
             eta: Mutex::default(),
+            game_runs: AtomicBool::new(false),
         })
     }
 
@@ -612,6 +615,11 @@ impl Manager {
                 if self.has_active_download() {
                     self.core().advance_pending = false;
                 }
+                return Ok(());
+            }
+            if self.held_for_game() {
+                self.core().advance_pending = false;
+                self.emit(Event::Updated);
                 return Ok(());
             }
             let state = layout::normalized(&self.db, &downloads);
@@ -1123,6 +1131,47 @@ impl Manager {
         }
     }
 
+    /// Whether the queue waits for a game to be closed.
+    pub fn held_for_game(&self) -> bool {
+        self.game_runs.load(Ordering::SeqCst)
+    }
+
+    /// While a game runs nothing downloads by itself: the running download
+    /// goes to the front of the queue, and goes on once `playing` is over.
+    /// One the user resumes meanwhile runs. `playing` is asked again when
+    /// it is this call's turn, so the last answer counts.
+    pub fn hold_for_game(self: &Arc<Self>, playing: impl Fn() -> bool) {
+        if playing()
+            && !self.held_for_game()
+            && let Some(id) = self.active_download_id()
+            && !self.requires_pause_confirmation(&id)
+        {
+            self.interrupt_preparation(&id);
+        }
+        let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
+        let playing = playing();
+        if self.game_runs.swap(playing, Ordering::SeqCst) == playing {
+            return;
+        }
+        if !playing {
+            log::info!("[Downloads] No game runs any more: the queue goes on");
+            self.activate_next_queued();
+            return;
+        }
+        let Some(id) = self.active_download_id() else {
+            return;
+        };
+        // one that would start over from nothing isn't stopped
+        if self.requires_pause_confirmation(&id) {
+            log::info!("[Downloads] {id} can't be paused, it goes on during the game");
+            return;
+        }
+        if let Some(download) = layout::get(&self.db, &id) {
+            log::info!("[Downloads] A game runs: {id} waits until it is closed");
+            self.pause_and_requeue(download);
+        }
+    }
+
     /// Before quitting: stops the running transfer and saves its progress,
     /// leaving it active so the next start resumes it.
     pub fn pause_active_for_quit(&self) {
@@ -1249,6 +1298,10 @@ impl Manager {
     /// resume. An Epic start keeps the error code its record carries.
     pub(crate) fn resume_at_startup(self: &Arc<Self>, download: Download, state: &Layout) {
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
+        // it is in the queue, and goes on once the game is closed
+        if self.held_for_game() {
+            return;
+        }
         match self.activate_download_checked(download.clone()) {
             Ok(Some(_)) => {
                 layout::remove(&self.db, &layout::id(&download), &layout::all(&self.db));

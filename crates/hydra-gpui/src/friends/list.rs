@@ -13,14 +13,17 @@ use crate::app::tr;
 use crate::components::{focus, key};
 use crate::theme::{self, hex, white};
 
+/// Between two cards.
+pub const CARD_GAP: f32 = 12.0;
+
 pub type Pick = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
-/// `chosen`: the one whose page is open. Nothing at all when `search` finds
-/// nobody.
+/// `card`: each on a card this wide, side by side; None: rows. Nothing at
+/// all when `search` finds nobody.
 pub fn list(
     friends: &[Friend],
     search: &str,
-    chosen: Option<&str>,
+    card: Option<f32>,
     ground: gpui::Rgba,
     pick: Pick,
     cx: &App,
@@ -41,7 +44,10 @@ pub fn list(
                     pixel(22.)
                         .pb(px(4.))
                         .flex()
-                        .justify_between()
+                        .map(|d| match card {
+                            Some(_) => d.gap(px(12.)),
+                            None => d.justify_between(),
+                        })
                         .child(tr(name))
                         .child(
                             div()
@@ -49,34 +55,43 @@ pub fn list(
                                 .child(some.len().to_string()),
                         ),
                 )
-                .children(some.into_iter().map(|friend| {
-                    row(
-                        friend,
-                        chosen == Some(friend.id.as_str()),
-                        ground,
-                        &pick,
-                        cx,
-                    )
-                }))
+                .child(
+                    div()
+                        .flex()
+                        .map(|d| match card {
+                            Some(_) => d.flex_wrap().gap(px(CARD_GAP)),
+                            None => d.flex_col().gap(px(4.)),
+                        })
+                        .children(
+                            some.into_iter()
+                                .map(|friend| row(friend, card, ground, &pick, cx)),
+                        ),
+                )
                 .into_any_element()
         })
         .collect()
 }
 
-fn row(friend: &Friend, chosen: bool, ground: gpui::Rgba, pick: &Pick, cx: &App) -> AnyElement {
+fn row(
+    friend: &Friend,
+    card: Option<f32>,
+    ground: gpui::Rgba,
+    pick: &Pick,
+    cx: &App,
+) -> AnyElement {
     let (id, pick) = (friend.id.clone(), pick.clone());
     let state = friend.presence.state;
     div()
         .id(SharedString::from(format!("friend-{}", friend.id)))
-        .mx(px(-10.))
-        .px(px(10.))
-        .py(px(8.))
+        .map(|d| match card {
+            Some(width) => d.flex_none().w(px(width)).p(px(16.)).bg(ground),
+            None => d.mx(px(-10.)).px(px(10.)).py(px(8.)),
+        })
         .rounded(px(key::CORNER))
         .flex()
         .items_center()
         .gap(px(14.))
         .cursor_pointer()
-        .when(chosen, |d| d.bg(white(0.1)))
         .hover(|s| s.bg(white(0.07)))
         .map(focus::keyboard_button)
         .on_click(move |_, window, cx| pick(&id, window, cx))

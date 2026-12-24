@@ -15,10 +15,19 @@ use crate::components::{ButtonTheme, button, panel, toast};
 use crate::services::friends::{self as service, Phase};
 use crate::theme::{self, hex};
 
+/// What the password is asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Code,
+    Erase,
+}
+
 pub struct Account {
     password: Entity<EditableTextState>,
     visible: bool,
-    erasing: bool,
+    asking: Option<Ask>,
+    /// A new recovery code, until it is written down.
+    code: Option<String>,
     busy: bool,
     _seen: Option<Subscription>,
 }
@@ -41,13 +50,14 @@ impl Account {
         Account {
             password: text_state(cx),
             visible: false,
-            erasing: false,
+            asking: None,
+            code: None,
             busy: false,
             _seen: seen,
         }
     }
 
-    fn who(&self, me: &Me, cx: &mut Context<Self>) -> AnyElement {
+    fn who(&mut self, me: &Me, cx: &mut Context<Self>) -> AnyElement {
         let own = me.picture.starts_with("photo:");
         let who = Face {
             id: &me.id,
@@ -122,6 +132,7 @@ impl Account {
                 ))
                 .child(add::own_code(&me.code))
                 .into_any_element(),
+            self.recovery(cx),
         ])
         .into_any_element()
     }
@@ -183,7 +194,16 @@ impl Account {
         Some(panel::rows(rows.collect()).into_any_element())
     }
 
-    fn erase(&mut self, cx: &mut Context<Self>) {
+    /// Opens or closes the password field.
+    fn ask(&mut self, what: Option<Ask>, cx: &mut Context<Self>) {
+        self.asking = what;
+        self.visible = false;
+        self.password.update(cx, |field, cx| field.emplace("", cx));
+        cx.notify();
+    }
+
+    /// Sends what was asked for, with the password.
+    fn confirm(&mut self, what: Ask, cx: &mut Context<Self>) {
         let password = self.password.read(cx).as_str().to_string();
         let Some(friends) = service::entity(cx).filter(|_| !self.busy) else {
             return;
@@ -193,44 +213,48 @@ impl Account {
         let name = friends.read(cx).list.me.name.clone();
         let weak = cx.entity().downgrade();
         friends.read(cx).with_server(
-            move |server, session| server.erase(session, &name, &password),
+            move |server, session| match what {
+                Ask::Code => server.new_code(session, &name, &password).map(Some),
+                Ask::Erase => server.erase(session, &name, &password).map(|()| None),
+            },
             move |answer, cx| {
                 let _ = weak.update(cx, |account, cx| {
                     account.busy = false;
-                    account
-                        .password
-                        .update(cx, |field, cx| field.emplace("", cx));
-                    account.erasing = answer.is_err();
-                    cx.notify();
+                    let next = answer.is_err().then_some(what);
+                    account.code = answer.as_ref().ok().cloned().flatten();
+                    account.ask(next, cx);
                 });
                 match answer {
-                    Ok(()) => {
+                    Ok(_) if what == Ask::Erase => {
                         toast::success(tr("friends.erased"), cx);
                         if let Some(friends) = service::entity(cx) {
                             friends.update(cx, |friends, cx| friends.erased(cx));
                         }
                     }
+                    Ok(_) => {}
                     Err(error) => toast::error(super::why(&error), cx),
                 }
             },
         );
     }
 
-    fn eraser(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if !self.erasing {
-            let start = button("account-erase", ButtonTheme::Danger)
-                .label(tr("friends.erase"))
-                .on_click(cx.listener(|account, _, _, cx| {
-                    account.erasing = true;
-                    cx.notify();
-                }));
-            let row = panel::row(
-                tr("friends.erase_title"),
-                Some(tr("friends.erase_hint")),
-                start,
-            );
-            return panel::rows(vec![row.into_any_element()]).into_any_element();
-        }
+    /// The password field, and what happens with it.
+    fn with_password(&mut self, what: Ask, cx: &mut Context<Self>) -> AnyElement {
+        let (title, hint, send, theme) = match what {
+            Ask::Code => (
+                "code_sure",
+                "code_sure_hint",
+                "code_get",
+                ButtonTheme::Primary,
+            ),
+            Ask::Erase => (
+                "erase_sure",
+                "erase_sure_hint",
+                "erase_now",
+                ButtonTheme::Danger,
+            ),
+        };
+        let text = |name: &str| tr(&format!("friends.{name}"));
         let weak = cx.entity().downgrade();
         let length = self.password.read(cx).as_str().chars().count();
         let field = password_field(
@@ -247,38 +271,104 @@ impl Account {
                 });
             },
         );
-        let form = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(panel::words(
-                tr("friends.erase_sure"),
-                Some(tr("friends.erase_sure_hint")),
-            ))
+            .child(panel::words(text(title), Some(text(hint))))
             .child(field)
             .child(
                 div()
                     .flex()
                     .gap(px(10.))
                     .child(
-                        button("account-erase-now", ButtonTheme::Danger)
-                            .label(tr("friends.erase_now"))
+                        button("account-confirm", theme)
+                            .label(text(send))
                             .disabled(self.busy || length == 0)
-                            .on_click(cx.listener(|account, _, _, cx| account.erase(cx))),
+                            .on_click(
+                                cx.listener(move |account, _, _, cx| account.confirm(what, cx)),
+                            ),
                     )
                     .child(
-                        button("account-erase-not", ButtonTheme::Outline)
+                        button("account-cancel", ButtonTheme::Outline)
                             .label(tr("settings.cancel"))
-                            .on_click(cx.listener(|account, _, _, cx| {
-                                account.erasing = false;
-                                account
-                                    .password
-                                    .update(cx, |field, cx| field.emplace("", cx));
-                                cx.notify();
-                            })),
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|account, _, _, cx| account.ask(None, cx))),
                     ),
-            );
-        panel::rows(vec![form.into_any_element()]).into_any_element()
+            )
+            .into_any_element()
+    }
+
+    /// A new recovery code in place of a lost one.
+    fn recovery(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(code) = self.code.clone() {
+            let copied = code.clone();
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(panel::words(
+                    tr("friends.keep_title"),
+                    Some(tr("friends.keep_hint")),
+                ))
+                .child(super::letters(&code))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .child(
+                            button("account-code-kept", ButtonTheme::Primary)
+                                .label(tr("friends.kept"))
+                                .on_click(cx.listener(|account, _, _, cx| {
+                                    account.code = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            button("account-code-copy", ButtonTheme::Outline)
+                                .label(tr("friends.copy"))
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        copied.clone(),
+                                    ));
+                                    toast::success(tr("friends.copied"), cx);
+                                }),
+                        ),
+                )
+                .into_any_element();
+        }
+        if self.asking == Some(Ask::Code) {
+            return self.with_password(Ask::Code, cx);
+        }
+        let start = button("account-code", ButtonTheme::Outline)
+            .small(true)
+            .label(tr("friends.code_get"))
+            .disabled(self.busy)
+            .on_click(cx.listener(|account, _, _, cx| account.ask(Some(Ask::Code), cx)));
+        panel::row(
+            tr("friends.recovery_code"),
+            Some(tr("friends.code_hint")),
+            start,
+        )
+        .into_any_element()
+    }
+
+    fn eraser(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let inside = if self.asking == Some(Ask::Erase) {
+            self.with_password(Ask::Erase, cx)
+        } else {
+            let start = button("account-erase", ButtonTheme::Danger)
+                .label(tr("friends.erase"))
+                .disabled(self.busy)
+                .on_click(cx.listener(|account, _, _, cx| account.ask(Some(Ask::Erase), cx)));
+            panel::row(
+                tr("friends.erase_title"),
+                Some(tr("friends.erase_hint")),
+                start,
+            )
+            .into_any_element()
+        };
+        panel::rows(vec![inside]).into_any_element()
     }
 }
 

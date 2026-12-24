@@ -453,6 +453,7 @@ impl Manager {
         }
         let state = layout::normalized(&self.db, &downloads);
         if self.has_active_transfer(&downloads)
+            || self.held_for_game()
             || !layout::queued_in_order(&downloads, &state).is_empty()
         {
             let position = ready
@@ -848,7 +849,7 @@ impl Manager {
     }
 
     /// The interrupted download goes to the front of the queue.
-    fn pause_and_requeue(self: &Arc<Self>, download: Download) {
+    pub(super) fn pause_and_requeue(self: &Arc<Self>, download: Download) {
         let id = layout::id(&download);
         self.invalidate_background_start(&id);
         if layout::is_active_like(&download) {
@@ -889,7 +890,7 @@ impl Manager {
             .into_iter()
             .filter(|d| layout::id(d) != id)
             .collect();
-        if self.has_active_transfer(&downloads) {
+        if self.has_active_transfer(&downloads) || self.held_for_game() {
             return;
         }
         let state = layout::normalize(&downloads, &layout::record(&self.db));

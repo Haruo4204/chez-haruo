@@ -2062,7 +2062,16 @@ impl Render for DownloadsPage {
         for (title, entries, waiting, first) in [
             ("downloads.needs_you", failed, true, 0),
             ("downloads.ready", ready, false, 1000),
-            ("downloads.queued_downloads", queued, true, 2000),
+            (
+                if downloads::manager().is_some_and(|m| m.held_for_game()) {
+                    "downloads.after_game"
+                } else {
+                    "downloads.queued_downloads"
+                },
+                queued,
+                true,
+                2000,
+            ),
             ("downloads.downloads_completed", completed, false, 3000),
         ] {
             if entries.is_empty() {

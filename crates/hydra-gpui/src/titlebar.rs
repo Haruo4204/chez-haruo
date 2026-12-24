@@ -135,6 +135,8 @@ const UPDATE_ROOM_NARROW: f32 = 32.0;
 const UPDATE_WORDS_FROM: f32 = 1100.0;
 /// The room under which the menu's entries stand closer together.
 const TIGHT_BELOW: f32 = 960.0;
+/// Narrower still, Downloads is its icon alone.
+const TIGHTEST_BELOW: f32 = 800.0;
 
 pub struct TitleBar {
     shared: Rc<Shared>,
@@ -291,6 +293,7 @@ impl TitleBar {
         &mut self,
         compact: bool,
         tight: bool,
+        tightest: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -311,7 +314,8 @@ impl TitleBar {
             window.request_animation_frame();
             crate::shell::animating();
         }
-        let entries: [(&'static str, &'static str, &'static str, bool); 5] = [
+        let friends = crate::services::friends::entity(cx).is_some();
+        let entries: [(&'static str, &'static str, &'static str, bool); 6] = [
             (
                 crate::library::lead::HOME_PATH,
                 "home",
@@ -333,6 +337,12 @@ impl TitleBar {
                 route == RouteName::Discover || (route == RouteName::Game && !owned),
             ),
             (
+                "/friends",
+                "people",
+                "friends.title",
+                route == RouteName::Friends,
+            ),
+            (
                 "/downloads",
                 "download",
                 "sidebar.downloads",
@@ -345,6 +355,9 @@ impl TitleBar {
                 matches!(route, RouteName::Settings | RouteName::Storage),
             ),
         ];
+        let entries = entries
+            .into_iter()
+            .filter(|(path, ..)| *path != "/friends" || friends);
         let entries = entries.map(|(path, glyph, label, active)| {
             let color = if active {
                 crate::palette::on_accent()
@@ -353,7 +366,8 @@ impl TitleBar {
             };
             let tint = color;
             // only Downloads has an icon: it shows how far a download is
-            let bare = path != "/downloads" || (compact && self.download_icon.idle());
+            let alone = tightest && path == "/downloads";
+            let bare = path != "/downloads" || (compact && !alone && self.download_icon.idle());
             let glyph = if path == "/downloads" {
                 self.download_icon
                     .element(tint, now, landed_at)
@@ -393,15 +407,20 @@ impl TitleBar {
                 .map(crate::components::focus::keyboard_button)
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Navigate(path.into()))))
                 .when(!bare, |d| d.child(glyph))
-                .child(
-                    div()
-                        .whitespace_nowrap()
-                        .font_family(theme::PIXEL)
-                        .font_features(theme::pixel_features())
-                        .text_size(px(22.))
-                        .text_color(color)
-                        .child(crate::app::tr(label)),
-                )
+                .when(alone, |d| {
+                    crate::components::title_tip::title(d.px(px(12.)), crate::app::tr(label))
+                })
+                .when(!alone, |d| {
+                    d.child(
+                        div()
+                            .whitespace_nowrap()
+                            .font_family(theme::PIXEL)
+                            .font_features(theme::pixel_features())
+                            .text_size(px(22.))
+                            .text_color(color)
+                            .child(crate::app::tr(label)),
+                    )
+                })
         });
         div()
             .flex()
@@ -734,7 +753,7 @@ impl Render for TitleBar {
         let friends = (has_friends && !on_friends)
             .then(|| crate::friends::panel::opener(!wide, cx))
             .flatten();
-        let menu = self.menu(!wide, tight, window, cx);
+        let menu = self.menu(!wide, tight, free < TIGHTEST_BELOW, window, cx);
         let install = self.install_button(!wide);
 
         let nav = div()

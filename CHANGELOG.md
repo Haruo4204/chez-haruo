@@ -3,6 +3,12 @@
 The newest version is on top. `tools/release/publish.ps1` shows a version's
 lines in the update window, so write them for the people who use the app.
 
+## 1.3.1
+
+- Friends has its own page, in the menu at the top
+- Downloads pause while you play and go on when you close the game
+- Lost your recovery code? Get a new one in Settings > Friends
+
 ## 1.3.0
 
 - Friends: make a free account with a name and a password, no email
