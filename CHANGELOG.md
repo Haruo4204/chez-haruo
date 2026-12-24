@@ -3,6 +3,16 @@
 The newest version is on top. `tools/release/publish.ps1` shows a version's
 lines in the update window, so write them for the people who use the app.
 
+## 1.3.0
+
+- Friends: make a free account with a name and a password, no email
+- See who is online and what they play, from every page
+- Be online, idle, busy or offline, or hide what you play
+- Choose your own picture
+- Remove or block people, and decide what friends can see
+- Choose a download folder and press "Always save downloads here"
+- The top bar fits small windows better
+
 ## 1.2.1
 
 - Get it on Steam opens the game's store page, so you can buy it

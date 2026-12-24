@@ -144,9 +144,22 @@ app connects to:
 | Epic's store | details of your Epic games | the game's Epic name |
 | GitHub | looking for a new version of this app | an ordinary web request |
 | the sources you add, and the hosts they link to | lists and downloads | an ordinary web request |
+| the Chez Haruo friends server, only with an account | friends | your name, friend code, picture, status, friends, and what you chose to share |
 | other people and public trackers, for torrents | downloading | your IP address, as with any torrent |
 
 An IGDB key is stored encrypted for your Windows account.
+
+**Friends are optional.** Without an account, nothing goes to the friends server.
+With one:
+
+- There is no email. Your password is scrambled on your PC, and the server never
+  gets the password itself. The recovery code is the only way back in, so keep it.
+- Friends see when you are online and which store game you play. Hours and games
+  you both have are off until you turn them on. **Settings > Friends** has all
+  the switches.
+- Games from outside a store are never named.
+- **Delete account** erases your name, picture, friends and activity from the
+  server.
 
 ## Known limits
 

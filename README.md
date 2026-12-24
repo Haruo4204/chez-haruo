@@ -8,7 +8,7 @@
 
 ### [Download for Windows](../../releases/latest)
 
-Windows 10 or 11, 64-bit · free · no account
+Windows 10 or 11, 64-bit · free · no account needed
 
 </div>
 
@@ -42,7 +42,8 @@ When a new version is out, the app asks before it updates.
 
 ## Good to know
 
-- **Private:** no account and no tracking. Your library stays on your PC. See
+- **Private:** no tracking, and an account only if you want friends. Your
+  library stays on your PC. See
   [what the app connects to](docs/guide.md#privacy).
 - **Leaves your games alone:** nothing is injected into them or drawn over them.
 - **No downloads included:** you choose which lists to add. Only add ones you
