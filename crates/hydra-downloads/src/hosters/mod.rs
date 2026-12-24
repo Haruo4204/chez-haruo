@@ -37,6 +37,7 @@ pub(crate) fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .user_agent(crate::user_agent::browser())
+            .redirect(crate::http::protected_redirects())
             .connect_timeout(Duration::from_secs(20))
             .build()
             .expect("hoster HTTP client")

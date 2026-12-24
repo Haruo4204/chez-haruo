@@ -283,7 +283,7 @@ fn relaunch(report: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     let program = current_program().ok_or_else(|| std::io::Error::other("no program path"))?;
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = super::deeplink::startup_args(std::env::args().skip(1));
     let mut command = hydra_core::process::command(&program);
     command.args(forwarded_args(&args)).arg(ARG).arg(report);
     if let Some(dir) = program.parent() {

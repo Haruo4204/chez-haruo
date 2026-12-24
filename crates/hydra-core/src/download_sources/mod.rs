@@ -28,7 +28,7 @@ use crate::config::ONLINE_SERVICES;
 use crate::library_actions::now_iso;
 
 mod catalogue;
-mod feed;
+pub mod feed;
 mod fetch;
 mod index_file;
 mod local;

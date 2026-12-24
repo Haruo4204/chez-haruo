@@ -88,8 +88,8 @@ fn load_shortcut(path: &HSTRING, mode: STGM) -> windows::core::Result<IShellLink
 }
 
 /// Gives the pinned shortcut to `exe` Hydra's AppUserModel ID. Every pin is
-/// read with `STGM_READ`; only Hydra's own pin, when it lacks the ID, is
-/// opened again to write it. With every pin opened read-write, Kaspersky's
+/// read with `STGM_READ`; only Hydra's own pin, when it lacks the ID or shows
+/// an earlier logo, is opened again to write it. With every pin opened read-write, Kaspersky's
 /// rollback listed the Chrome and Explorer pins as changed by Hydra
 /// (LBX-1723).
 fn update_pin(path: &Path, exe: &[u16]) -> windows::core::Result<()> {
@@ -111,11 +111,25 @@ fn update_pin(path: &Path, exe: &[u16]) -> windows::core::Result<()> {
         }
 
         let store: IPropertyStore = shortcut.cast()?;
-        if !store.GetValue(&PKEY_AppUserModel_ID)?.is_empty() {
+        let named = !store.GetValue(&PKEY_AppUserModel_ID)?.is_empty();
+        // A pin made from the open window keeps the icon's number, which the
+        // next logo takes away. An icon from another file is the person's own.
+        let mut icon = vec![0u16; LONG_PATH_CAPACITY];
+        let mut index = 0;
+        shortcut.GetIconLocation(&mut icon, &mut index)?;
+        let icon = icon.split(|&unit| unit == 0).next().unwrap_or_default();
+        let ours = icon.is_empty() || CompareStringOrdinal(icon, exe, true) == CSTR_EQUAL;
+        let current = !ours || (!icon.is_empty() && index == icon_index());
+        if named && current {
             return Ok(());
         }
         let shortcut = load_shortcut(&path, STGM_READWRITE)?;
-        write_string(&shortcut.cast()?, &PKEY_AppUserModel_ID, APP_ID)?;
+        if !named {
+            write_string(&shortcut.cast()?, &PKEY_AppUserModel_ID, APP_ID)?;
+        }
+        if !current {
+            shortcut.SetIconLocation(&HSTRING::from_wide(exe), icon_index())?;
+        }
         shortcut.cast::<IPersistFile>()?.Save(&path, true)?;
         SHChangeNotify(
             SHCNE_UPDATEITEM,
@@ -166,7 +180,12 @@ fn set_icon(hwnd: HWND) {
 /// Where the taskbar finds the icon: its number changes with the logo
 /// (build.rs), or Windows would go on showing the one it remembers.
 fn icon_location(exe: &str) -> String {
-    format!("{exe},-{}", env!("TASKBAR_ICON"))
+    format!("{exe},{}", icon_index())
+}
+
+/// Negative: a resource's number, not its place in the file.
+fn icon_index() -> i32 {
+    -env!("TASKBAR_ICON").parse::<i32>().unwrap_or(1)
 }
 
 fn set_relaunch_properties(hwnd: HWND) -> anyhow::Result<()> {
@@ -248,6 +267,61 @@ mod tests {
         let shortcut = load_shortcut(&HSTRING::from(path.as_os_str()), STGM_READ).unwrap();
         let store: IPropertyStore = shortcut.cast().unwrap();
         unsafe { store.GetValue(&PKEY_AppUserModel_ID).unwrap().to_string() }
+    }
+
+    fn icon(path: &Path) -> (String, i32) {
+        let shortcut = load_shortcut(&HSTRING::from(path.as_os_str()), STGM_READ).unwrap();
+        let (mut file, mut index) = (vec![0u16; LONG_PATH_CAPACITY], 0);
+        unsafe { shortcut.GetIconLocation(&mut file, &mut index).unwrap() };
+        let end = file.iter().position(|&unit| unit == 0).unwrap();
+        (String::from_utf16_lossy(&file[..end]), index)
+    }
+
+    fn set_icon_of(path: &Path, file: &Path, index: i32) {
+        let name = HSTRING::from(path.as_os_str());
+        let shortcut = load_shortcut(&name, STGM_READWRITE).unwrap();
+        unsafe {
+            shortcut
+                .SetIconLocation(&HSTRING::from(file.as_os_str()), index)
+                .unwrap();
+            let file: IPersistFile = shortcut.cast().unwrap();
+            file.Save(&name, true).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_pin_gets_the_new_logo_but_keeps_a_chosen_icon() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let dir = std::env::temp_dir().join(format!("hydra-pins-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let target: Vec<u16> = exe.as_os_str().encode_wide().collect();
+        let (old, chosen) = (dir.join("Old.lnk"), dir.join("Chosen.lnk"));
+        shortcut(&old, &exe);
+        shortcut(&chosen, &exe);
+        update_pin(&old, &target).unwrap();
+        // an earlier logo's number, on a pin that already has the ID
+        set_icon_of(&old, &exe, -1);
+        let own = Path::new(r"C:\Windows\explorer.exe");
+        set_icon_of(&chosen, own, 0);
+
+        update_pin(&old, &target).unwrap();
+        update_pin(&chosen, &target).unwrap();
+
+        let (file, index) = icon(&old);
+        assert!(file.eq_ignore_ascii_case(&exe.to_string_lossy()));
+        assert_eq!(index, icon_index());
+        assert_eq!(app_id(&old), APP_ID);
+        let (file, index) = icon(&chosen);
+        assert!(file.eq_ignore_ascii_case(&own.to_string_lossy()));
+        assert_eq!(index, 0);
+        assert_eq!(app_id(&chosen), APP_ID);
+        let before = std::fs::read(&old).unwrap();
+        update_pin(&old, &target).unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

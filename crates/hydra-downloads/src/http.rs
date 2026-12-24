@@ -648,6 +648,37 @@ pub struct HttpDownloader {
     inner: Arc<Inner>,
 }
 
+/// Follows redirects, but never from a protected address to one where
+/// somebody on the way could swap the file.
+pub(crate) fn protected_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > 10 {
+            attempt.error("too many redirects")
+        } else if unprotects(attempt.previous().last(), attempt.url()) {
+            attempt.error("the address leads to an unprotected one")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+fn unprotects(from: Option<&reqwest::Url>, to: &reqwest::Url) -> bool {
+    from.is_some_and(|url| url.scheme() == "https") && to.scheme() != "https"
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    #[test]
+    fn a_protected_download_stays_protected() {
+        let url = |text: &str| reqwest::Url::parse(text).unwrap();
+        let (safe, open) = (url("https://a.example/f"), url("http://b.example/f"));
+        assert!(super::unprotects(Some(&safe), &open));
+        assert!(!super::unprotects(Some(&safe), &safe));
+        assert!(!super::unprotects(Some(&open), &open));
+        assert!(!super::unprotects(Some(&open), &safe));
+    }
+}
+
 impl Default for HttpDownloader {
     fn default() -> Self {
         Self::new()
@@ -658,6 +689,7 @@ impl HttpDownloader {
     pub fn new() -> HttpDownloader {
         let client = Client::builder()
             .http1_only()
+            .redirect(protected_redirects())
             .connect_timeout(Duration::from_secs(30))
             .build()
             .expect("HTTP client");

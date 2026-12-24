@@ -610,6 +610,7 @@ fn preflight_client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(PREFLIGHT_TIMEOUT)
+            .redirect(crate::http::protected_redirects())
             .build()
             .expect("preflight client")
     })

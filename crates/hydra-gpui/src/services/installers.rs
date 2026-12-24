@@ -163,8 +163,11 @@ pub fn ask_to_run(
     run: impl FnOnce(&mut App) + 'static,
 ) {
     let name = |part: Option<&std::ffi::OsStr>| {
-        part.map(|part| part.to_string_lossy().into_owned())
-            .unwrap_or_default()
+        part.map(|part| {
+            // no characters that turn the name around on screen
+            hydra_core::download_sources::feed::readable(&part.to_string_lossy())
+        })
+        .unwrap_or_default()
     };
     let file = name(path.file_name());
     let folder = name(path.parent().map(Path::as_os_str));

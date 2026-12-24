@@ -93,6 +93,10 @@ async fn request(
             .and_then(|base| base.join(&location))
             .map_err(|e| DlError::msg(e.to_string()))?
             .to_string();
+        // as in http::protected_redirects: these are followed by hand
+        if !url.starts_with("https://") {
+            return Err(DlError::msg("the address leads to an unprotected one"));
+        }
         if origin_of(&url).as_deref() != Some(ORIGIN) {
             return Ok(Page {
                 status,

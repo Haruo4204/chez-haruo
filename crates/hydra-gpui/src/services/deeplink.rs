@@ -49,6 +49,28 @@ fn is_own(url: &reqwest::Url, db: &hydra_db::Db) -> bool {
     })
 }
 
+/// What the app was started with. Behind a link nothing else counts but the
+/// app's own error report: a quote in the link could have ended it early and
+/// added options.
+pub fn startup_args(args: impl Iterator<Item = String>) -> Vec<String> {
+    let mut args: Vec<String> = args.collect();
+    if args.first().is_some_and(|arg| is_link(arg)) {
+        let report = args
+            .iter()
+            .position(|arg| arg == "--error-report")
+            .and_then(|at| args.get(at..at + 2))
+            .map(<[String]>::to_vec);
+        args.truncate(1);
+        args.extend(report.unwrap_or_default());
+    }
+    args
+}
+
+fn is_link(arg: &str) -> bool {
+    arg.to_ascii_lowercase()
+        .starts_with(&format!("{PROTOCOL}:"))
+}
+
 pub fn find(args: &[String]) -> Option<String> {
     args.iter()
         .find(|a| a.starts_with(&format!("{PROTOCOL}://")))
@@ -390,6 +412,21 @@ pub fn register_protocol() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_brings_no_options() {
+        let args = |text: &str| startup_args(text.split(' ').map(str::to_string));
+        assert_eq!(
+            args("chezharuo://run --quit --frames x"),
+            ["chezharuo://run"]
+        );
+        assert_eq!(args("CHEZHARUO:run --quit"), ["CHEZHARUO:run"]);
+        assert_eq!(
+            args("chezharuo://run --error-report f --quit"),
+            ["chezharuo://run", "--error-report", "f"]
+        );
+        assert_eq!(args("--hidden --quit"), ["--hidden", "--quit"]);
+    }
 
     #[test]
     fn only_our_own_shortcuts_are_trusted() {

@@ -157,13 +157,14 @@ pub fn detect_target() -> Target {
             .and_then(|e| e.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "hydra.exe".into());
-        let (dir, overridden) = match std::env::var_os("HYDRA_UPDATE_INSTALL_DIR") {
-            Some(dir) => (PathBuf::from(dir), true),
-            None => match exe.as_ref().and_then(|e| e.parent()) {
-                Some(dir) => (dir.to_path_buf(), false),
-                None => return manual("no executable path"),
-            },
-        };
+        let (dir, overridden) =
+            match std::env::var_os("HYDRA_UPDATE_INSTALL_DIR").filter(|_| cfg!(debug_assertions)) {
+                Some(dir) => (PathBuf::from(dir), true),
+                None => match exe.as_ref().and_then(|e| e.parent()) {
+                    Some(dir) => (dir.to_path_buf(), false),
+                    None => return manual("no executable path"),
+                },
+            };
         if !overridden && is_cargo_output(&dir) {
             return manual("development build");
         }

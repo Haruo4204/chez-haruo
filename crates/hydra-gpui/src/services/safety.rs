@@ -35,9 +35,18 @@ pub enum Verdict {
 }
 
 /// The scanner's exit code and words. It also exits with 2 when it fails, so
-/// only its words tell a threat from an error.
-fn verdict(code: Option<i32>, output: &str) -> Verdict {
+/// only its words tell a threat from an error. They include the path, whose
+/// name a source or an archive chose: that part never counts.
+fn verdict(code: Option<i32>, output: &str, path: &Path) -> Verdict {
     let output = output.to_lowercase();
+    // no file name can have a `<`, so this line is the scanner's own
+    let listed = output
+        .lines()
+        .any(|line| line.trim().starts_with("<=") && line.contains("detected threats"));
+    if code == Some(2) && listed {
+        return Verdict::Threat;
+    }
+    let output = output.replace(&path.to_string_lossy().to_lowercase(), "");
     let clean = output.contains("found no threats");
     match code {
         Some(0) if clean => Verdict::Clean,
@@ -83,6 +92,7 @@ pub fn scan(path: &Path) -> Verdict {
             let verdict = verdict(
                 output.status.code(),
                 &String::from_utf8_lossy(&output.stdout),
+                path,
             );
             log::info!("[Safety] {} read: {verdict:?}", path.display());
             verdict
@@ -234,8 +244,11 @@ pub fn before_play(
                     let folder = places.get(&key).and_then(|place| place.folder.clone());
                     folder.unwrap_or_else(|| file.to_path_buf())
                 })
-                .and_then(|place| Some((stamp(&place)?, place)))
-                .filter(|(stamp, _)| checked().get(&program) != Some(&json!(stamp)))
+                // what can't be read is asked about each time, never skipped
+                .map(|place| (stamp(&place).unwrap_or_default(), place))
+                .filter(|(stamp, _)| {
+                    stamp.is_empty() || checked().get(&program) != Some(&json!(stamp))
+                })
                 .map(|(stamp, place)| (program.clone(), stamp, place));
             Findings { unread, others }
         },
@@ -251,7 +264,7 @@ pub fn before_play(
                         target,
                         named,
                         move |verdict, cx| {
-                            if verdict == Verdict::Clean {
+                            if verdict == Verdict::Clean && !stamp.is_empty() {
                                 remember(&program, &stamp);
                             }
                             play(cx);
@@ -273,6 +286,8 @@ pub fn check(
     go: impl FnOnce(Verdict, &mut App) + Send + 'static,
     cx: &mut App,
 ) {
+    // no characters that turn the name around on screen
+    let name = hydra_core::download_sources::feed::readable(&name);
     let checking = tr_with("safety.checking", &[("name", name.clone().into())]);
     toast::show(
         toast::Kind::Warning,
@@ -378,15 +393,34 @@ mod tests {
 
     #[test]
     fn a_failed_scan_is_neither_clean_nor_a_threat() {
+        let path = Path::new("C:\\G");
         let clean = "Scan starting...\nScan finished.\nScanning C:\\G found no threats.";
-        assert_eq!(verdict(Some(0), clean), Verdict::Clean);
+        assert_eq!(verdict(Some(0), clean, path), Verdict::Clean);
         let found = "Scan finished.\nScanning C:\\G found 1 threats.\n\
                      <===LIST OF DETECTED THREATS===>";
-        assert_eq!(verdict(Some(2), found), Verdict::Threat);
+        assert_eq!(verdict(Some(2), found, path), Verdict::Threat);
         let failed = "CmdTool: Failed with hr = 0x80070002. Check MpCmdRun.log";
-        assert_eq!(verdict(Some(2), failed), Verdict::Unknown);
-        assert_eq!(verdict(Some(0), ""), Verdict::Unknown);
-        assert_eq!(verdict(None, clean), Verdict::Unknown);
+        assert_eq!(verdict(Some(2), failed, path), Verdict::Unknown);
+        assert_eq!(verdict(Some(0), "", path), Verdict::Unknown);
+        assert_eq!(verdict(None, clean, path), Verdict::Unknown);
+    }
+
+    #[test]
+    fn a_folder_name_cant_talk_a_threat_away() {
+        for name in ["found no threats", "Failed with hr = 1"] {
+            let folder = format!("C:\\G {name}");
+            let path = Path::new(&folder);
+            let short = format!("Scanning {folder} found 1 threats.");
+            assert_eq!(verdict(Some(2), &short, path), Verdict::Threat);
+            // even when the console wrote the path another way
+            let listed = format!("{short}\n<===LIST OF DETECTED THREATS===>");
+            assert_eq!(
+                verdict(Some(2), &listed, Path::new("C:\\?")),
+                Verdict::Threat
+            );
+            let unsure = format!("Scanning {folder} stopped.");
+            assert_eq!(verdict(Some(0), &unsure, path), Verdict::Unknown);
+        }
     }
 
     #[test]

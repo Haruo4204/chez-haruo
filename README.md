@@ -157,7 +157,7 @@ right to: a source decides what ends up on your PC.
 When a new version is out, a window says what is new. **Update now** downloads
 it; nothing is downloaded before that. **Later** leaves you alone until the
 next start or a newer version. It never appears while a game is running.
-**Settings > About** can look for an update at any time.
+**Settings > General**, under About, can look for an update at any time.
 
 An update is only accepted when it is signed with this project's key and
 arrives unchanged. If the new version keeps crashing, the old one comes back.
@@ -167,11 +167,13 @@ Your library and settings are not part of an update.
 
 What the app does to protect you:
 
-- Before a downloaded game first runs, Windows' antivirus checks its folder.
-  It is checked again when one of its program files changes.
-- Installers start only after you say yes, through Windows' normal check, and
+- Before a downloaded game first runs, Microsoft Defender checks its folder.
+  It is checked again when one of its program files changes. If Defender can't
+  check it, the app asks you.
+- Downloaded installers start only after you say yes, through Windows' normal check, and
   the question names the verified publisher or says that it is unknown.
-- Downloaded programs keep Windows' "from the internet" mark.
+- Directly downloaded files, and the installers in torrents and archives, get
+  Windows' "from the internet" mark.
 - An archive can't write outside the folder it is unpacked into.
 - A link on a web page can't start a game without asking you.
 - Games from stores and games from elsewhere don't run at the same time.
@@ -187,14 +189,13 @@ app connects to:
 
 | To | For | Sent |
 |---|---|---|
-| Steam | search, pictures, details, lists of achievements | the game's number, or what you search |
+| Steam | search, pictures, details, lists of achievements | the game's number, what you search, or the name of a game that isn't from a store |
 | SteamSpy, IGDB | how long games take (can be turned off) | the game's number or name |
 | Twitch, only with an IGDB key | signing in to IGDB, which Twitch runs | the key you typed |
 | Epic's store | details of your Epic games | the game's Epic name |
-| Steam250 | **Surprise me** | an ordinary web request |
 | GitHub | looking for a new version of this app | an ordinary web request |
 | the sources you add, and the hosts they link to | lists and downloads | an ordinary web request |
-| other people, for torrents | downloading | your IP address, as with any torrent |
+| other people and public trackers, for torrents | downloading | your IP address, as with any torrent |
 
 An IGDB key is stored encrypted for your Windows account.
 
@@ -235,7 +236,8 @@ and how the code is laid out.
 ## How it is put together
 
 Rust throughout, with the window drawn by
-[GPUI CE](https://crates.io/crates/gpui-ce). There is no browser inside.
+[GPUI CE](https://crates.io/crates/gpui-ce). The window isn't a web
+page; only one file host needs a hidden Windows web view.
 
 ```mermaid
 flowchart TD

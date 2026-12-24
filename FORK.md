@@ -33,7 +33,7 @@ Based on Hydra commit b6210dc.
   (the in-game overlay, the achievement hook), and the step
   that uninstalled the older Hydra app.
 - **Off:** Hydra's support chat and release notes.
-- **Unchanged and unused:** `web/`, the Linux and macOS packaging and the Hydra
+- **Unused:** `web/`, the Linux and macOS packaging and the Hydra
   Cloud artwork.
 
 ## Changed files
@@ -294,6 +294,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-downloads/src/debrid/mod.rs`
 - `crates/hydra-downloads/src/extraction.rs`
 - `crates/hydra-downloads/src/filename.rs`
+- `crates/hydra-downloads/src/hosters/filekeeper.rs`
 - `crates/hydra-downloads/src/hosters/gofile.rs`
 - `crates/hydra-downloads/src/hosters/mod.rs`
 - `crates/hydra-downloads/src/http.rs`
@@ -1264,6 +1265,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-store/src/html.rs`
 - `crates/hydra-store/src/lib.rs`
 - `crates/hydra-store/src/times.rs` (added)
+- `crates/hydra-torrent/src/torrent/validation.rs`
 - `crates/hydra-update/Cargo.toml`
 - `crates/hydra-update/build.rs` (removed)
 - `crates/hydra-update/src/apply.rs`
@@ -1284,6 +1286,18 @@ Based on Hydra commit b6210dc.
 - `docs/library.png` (added)
 - `docs/screenshot.png` (removed)
 - `packaging/aur/PKGBUILD` (removed)
+- `packaging/windows/art/side-202x386.png` (added)
+- `packaging/windows/art/side-269x515.png` (added)
+- `packaging/windows/art/side-336x643.png` (added)
+- `packaging/windows/art/side-403x772.png` (added)
+- `packaging/windows/art/side-430x824.png` (added)
+- `packaging/windows/art/side-534x1022.png` (added)
+- `packaging/windows/art/small-116x116.png` (added)
+- `packaging/windows/art/small-124x124.png` (added)
+- `packaging/windows/art/small-159x159.png` (added)
+- `packaging/windows/art/small-58x58.png` (added)
+- `packaging/windows/art/small-77x77.png` (added)
+- `packaging/windows/art/small-97x97.png` (added)
 - `packaging/windows/setup.iss` (added)
 - `resources/achievement.wav`
 - `resources/icon.png`
@@ -1327,4 +1341,5 @@ Based on Hydra commit b6210dc.
 - `tools/release/manifest.py` (removed)
 - `tools/release/publish.ps1` (added)
 - `tools/run-hidden.ps1`
+- `tools/setup-art.py` (added)
 - `tools/test.ps1` (added)

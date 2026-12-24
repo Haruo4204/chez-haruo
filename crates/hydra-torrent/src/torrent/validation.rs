@@ -23,9 +23,17 @@ pub fn usable_port(preferred: u16) -> u16 {
         UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).ok()?;
         Some(port)
     };
+    // Windows reserves blocks of ports for TCP or UDP alone, and hands out
+    // free ones in a row: a choice made for UDP skips the UDP blocks.
+    let free_for_udp = || {
+        let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+        let port = udp.local_addr().ok()?.port();
+        TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).ok()?;
+        Some(port)
+    };
     (preferred..=preferred.saturating_add(PORTS_TO_TRY))
-        .chain(std::iter::repeat_n(0, usize::from(PORTS_TO_TRY)))
         .find_map(usable)
+        .or_else(|| (0..PORTS_TO_TRY).find_map(|_| free_for_udp().or_else(|| usable(0))))
         .unwrap_or(preferred)
 }
 
@@ -218,6 +226,12 @@ mod tests {
         let usable = usable_port(port);
         assert_ne!(usable, port);
         assert_ne!(usable, 0);
+        // more often than a reserved block (100 ports) is long
+        for _ in 0..150 {
+            let taken = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+            let port = taken.local_addr().unwrap().port();
+            assert_ne!(usable_port(port), port);
+        }
     }
 
     #[test]

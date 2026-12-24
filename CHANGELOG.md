@@ -6,6 +6,9 @@ lines in the update window, so write them for the people who use the app.
 ## 1.1.1
 
 - The taskbar shows the new logo
+- The setup program has the app's own look
+- Torrents find a free port even when Windows has reserved the usual ones
+- Safer: a folder's name can't hide a virus warning, links can't bring options, and downloads never leave a protected connection
 
 ## 1.1.0
 

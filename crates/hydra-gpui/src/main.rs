@@ -124,7 +124,7 @@ fn parse_args() -> Args {
         hidden: false,
         link: None,
     };
-    let mut it = std::env::args().skip(1);
+    let mut it = services::deeplink::startup_args(std::env::args().skip(1)).into_iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--size" => {
@@ -233,7 +233,7 @@ fn main() {
     };
     // the single-instance lock: a second launch on this data folder hands
     // its arguments (a link, --hidden) to the running app and exits
-    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args = services::deeplink::startup_args(std::env::args().skip(1));
     if raw_args.iter().any(|arg| arg == services::instance::QUIT) {
         let patience = std::time::Duration::from_secs(30);
         let closed = services::instance::quit_running(&user_data, patience);

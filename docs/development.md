@@ -18,7 +18,7 @@ parts are Hydra's, unchanged and unused.
 
 ## Requirements
 
-- Rust 1.85+ (edition 2024).
+- Rust 1.95+ (edition 2024).
 - CMake on Windows, to build the bundled SDL gamepad backend.
 - FFmpeg 7 or 8 and dav1d, found through `pkg-config`.
   - Windows: vcpkg `ffmpeg[core,avcodec,avformat,avfilter,avdevice,swscale,swresample,dav1d,network]` +
@@ -73,7 +73,7 @@ Without Legendary the app runs; Epic says what is missing.
 ```sh
 cargo run -p hydra-gpui                                   # target/debug/hydra
 cargo run -p hydra-gpui -- --path /game/steam/1091500     # open a route
-cargo run -p hydra-gpui -- --locale pt-BR --size 1440x900
+cargo run -p hydra-gpui -- --locale en --size 1440x900
 tools/bundle.sh                                           # macOS .app (dev build)
 tools/package/package-linux.sh                            # release AppImage
 ```
@@ -105,12 +105,13 @@ Optional environment:
 | `HYDRA_CLOUD_SAVE_MOCK=<state>` | Sample cloud save data, no network (see `src/cloud_save/ui.rs`). |
 | `HYDRA_DEV_*` | Screens and states opened for checks (each is read where it applies; search `crates/` for the name). |
 | `HYDRA_ANALYTICS_DEBUG=1` | Prints every analytics event instead of sending it, in any build. Nothing is stored. |
-| `HYDRA_UPDATE_FEED_URL`, `HYDRA_UPDATE_PUBLIC_KEY`, `HYDRA_UPDATE_INSTALL_DIR` | Debug builds only (the last in any build): the folder with `latest.yml`, the key it is signed with, and the folder an update goes into. They drive a whole update against a local server. |
+| `HYDRA_UPDATE_FEED_URL`, `HYDRA_UPDATE_PUBLIC_KEY`, `HYDRA_UPDATE_INSTALL_DIR` | Debug builds only: the folder with `latest.yml`, the key it is signed with, and the folder an update goes into. They drive a whole update against a local server. |
 
 ## Releasing
 
 Building and signing happen on the owner's PC, so the signing key never goes
-to GitHub.
+to GitHub. That PC needs `gh` (signed in), OpenSSL 3, Python 3, Inno Setup 7 and
+cargo-about 0.9.3.
 
 1. Raise the number in `VERSION`.
 2. Add a `## <version>` section to `CHANGELOG.md`: its lines are what people
