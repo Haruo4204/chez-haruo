@@ -611,7 +611,7 @@ impl Shell {
                     if path == "/discover"
                         && let Some(page) = &self.discover
                     {
-                        page.update(cx, |p, cx| p.on_enter(cx));
+                        page.update(cx, |p, cx| p.to_top(cx));
                     }
                     return;
                 }

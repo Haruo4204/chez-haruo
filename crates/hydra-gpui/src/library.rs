@@ -802,6 +802,7 @@ impl LibraryPage {
             count.div_ceil(columns)
         };
         let total = lead + rows as f32 * row_step + 8.0;
+        let total = total + crate::components::scroll_area::end_space(total, viewport);
         let overflows = total > viewport;
         Grid {
             columns,

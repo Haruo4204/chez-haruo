@@ -425,6 +425,7 @@ fn main() {
             cx.bind_keys(components::prompt::key_bindings());
             game::cards::bind_keys(cx);
             cx.bind_keys(search::key_bindings());
+            cx.bind_keys(pages::discover::key_bindings());
             cx.bind_keys(components::content_report::key_bindings());
             cx.bind_keys(whats_new::key_bindings());
             cx.bind_keys(components::feedback_modal::key_bindings());
@@ -447,7 +448,13 @@ fn main() {
                     cx,
                 )),
                 // the saved bounds, kept on the display
-                None => services::main_window::restored(display_bounds).unwrap_or_else(|| {
+                // the taskbar's part of it left out
+                None => services::main_window::restored(
+                    display
+                        .as_ref()
+                        .map_or(display_bounds, |d| d.visible_bounds()),
+                )
+                .unwrap_or_else(|| {
                     WindowBounds::Maximized(Bounds::centered(
                         display.as_ref().map(|d| d.id()),
                         size(

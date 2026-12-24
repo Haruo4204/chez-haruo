@@ -29,6 +29,8 @@ pub struct Similar {
 }
 
 pub enum Msg {
+    /// The game in Steam's list.
+    Store(Box<hydra_core::store_catalogue::StoreGame>),
     Details(Option<steam::AppDetails>, u128),
     Assets(steam::Assets),
     Stats(Stats),
@@ -328,6 +330,43 @@ pub fn fetch_protondb(api: Arc<HydraApi>, shop: String, object_id: String, tx: T
             });
         PROTONDB_CACHE.lock().unwrap().insert(key, data.clone());
         let _ = tx.unbounded_send(Msg::ProtonDb(data));
+    });
+}
+
+/// What Steam says of a game (its rating and price), then games like it.
+pub fn fetch_store(object_id: String, tx: Tx) {
+    let Ok(id) = object_id.parse::<u64>() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        use hydra_core::store_catalogue as store;
+        let country = crate::search::country();
+        let game = match store::by_ids(&[id], country) {
+            Ok(mut games) => games.pop(),
+            Err(error) => {
+                log::warn!("[game] store: {error}");
+                None
+            }
+        };
+        let Some(game) = game else { return };
+        let _ = tx.unbounded_send(Msg::Store(Box::new(game.clone())));
+        let like = store::like(&game, 40, country).unwrap_or_else(|error| {
+            log::warn!("[game] games like it: {error}");
+            Vec::new()
+        });
+        let similar = like
+            .into_iter()
+            .filter(|game| !crate::search::is_extra(&game.title))
+            .take(12)
+            .map(|game| Similar {
+                shop: "steam".into(),
+                object_id: game.id.to_string(),
+                title: game.title,
+                covers: game.cover.into_iter().chain(game.picture).collect(),
+                download_sources: 0,
+            })
+            .collect();
+        let _ = tx.unbounded_send(Msg::Similar(similar));
     });
 }
 

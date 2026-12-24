@@ -50,8 +50,17 @@ pub(crate) fn was_shown() -> bool {
     SHOWN.with(Cell::get)
 }
 
-/// The saved bounds kept on `area` (the display's bounds), or None without
-/// a saved state.
+/// The part of a window's frame that reaches under its content's edge.
+const FRAME: f32 = 8.0;
+
+/// Whether a window this large fills `area`: it opens maximized, or its end
+/// would lie behind the taskbar.
+fn fills(area: (f32, f32), size: (f32, f32)) -> bool {
+    size.0 >= area.0 - FRAME && size.1 >= area.1 - FRAME
+}
+
+/// The saved bounds kept on `area` (the display's part beside the taskbar),
+/// or None without a saved state.
 pub fn restored(area: Bounds<Pixels>) -> Option<WindowBounds> {
     let state: Value = app::db().get(keys::SCREEN_STATE)?;
     let number = |key: &str| state.get(key).and_then(Value::as_f64).map(|v| v as f32);
@@ -65,6 +74,15 @@ pub fn restored(area: Bounds<Pixels>) -> Option<WindowBounds> {
         .unwrap_or(DEFAULT_HEIGHT)
         .max(MIN_HEIGHT)
         .min(area_h.max(MIN_HEIGHT));
+    let full = fills((area_w, area_h), (width, height));
+    let (width, height) = if full {
+        (
+            DEFAULT_WIDTH.min(area_w),
+            DEFAULT_HEIGHT.min(area_h - FRAME),
+        )
+    } else {
+        (width, height.min(area_h - FRAME))
+    };
     INITIAL.with(|i| i.set((width, height)));
     // inside the display, else centered on it
     let (ax, ay) = (f32::from(area.origin.x), f32::from(area.origin.y));
@@ -79,7 +97,7 @@ pub fn restored(area: Bounds<Pixels>) -> Option<WindowBounds> {
         ),
     };
     let bounds = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
-    let maximized = state.get("isMaximized").and_then(Value::as_bool) == Some(true);
+    let maximized = full || state.get("isMaximized").and_then(Value::as_bool) == Some(true);
     Some(if maximized {
         WindowBounds::Maximized(bounds)
     } else {
@@ -177,4 +195,19 @@ pub fn raise(window: &gpui::Window) {
 #[cfg(not(windows))]
 pub fn raise(window: &gpui::Window) {
     window.activate();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fills;
+
+    #[test]
+    fn a_window_as_large_as_the_screen_opens_maximized() {
+        let beside_the_taskbar = (1920.0, 1032.0);
+        assert!(fills(beside_the_taskbar, (1920.0, 1080.0)));
+        assert!(fills(beside_the_taskbar, (1920.0, 1032.0)));
+        // as high as the screen, half as wide: the user's own choice
+        assert!(!fills(beside_the_taskbar, (960.0, 1032.0)));
+        assert!(!fills(beside_the_taskbar, (1200.0, 860.0)));
+    }
 }

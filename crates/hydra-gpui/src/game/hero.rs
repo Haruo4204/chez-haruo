@@ -176,6 +176,7 @@ impl GamePage {
             .items_center()
             .gap(px(20.))
             .child(self.render_actions(cx))
+            .children(self.render_want(cx))
             .children(cloud)
             .child(self.render_status(cx))
             .into_any_element();
@@ -284,6 +285,7 @@ impl GamePage {
             }
         }
         let mut rows = Vec::new();
+        let store = self.render_store();
         if !credits.is_empty() {
             rows.push(
                 div()
@@ -308,7 +310,80 @@ impl GamePage {
                     .into_any_element(),
             );
         }
+        rows.extend(store);
         rows
+    }
+
+    /// How many players like it and, for a game the user doesn't have, its
+    /// price on Steam.
+    fn render_store(&self) -> Option<AnyElement> {
+        use crate::app::{i18n, tr_with};
+        let game = self.store.as_ref()?;
+        let mut facts: Vec<SharedString> = Vec::new();
+        if let Some(rating) = game.rating {
+            facts.push(tr_with(
+                "discover.liked_by",
+                &[
+                    ("percent", i64::from(rating).into()),
+                    ("count", i18n().format_number(game.reviews as f64).into()),
+                ],
+            ));
+        }
+        if self.entry.is_none() {
+            if let Some(price) = &game.price {
+                facts.push(match &price.before {
+                    Some((before, percent)) => tr_with(
+                        "discover.price_off",
+                        &[
+                            ("price", price.now.clone().into()),
+                            ("percent", (*percent as i64).into()),
+                            ("before", before.clone().into()),
+                        ],
+                    ),
+                    None => tr_with("discover.price", &[("price", price.now.clone().into())]),
+                });
+            } else if game.free {
+                facts.push(self.tr("discover.free"));
+            }
+        }
+        (!facts.is_empty()).then(|| {
+            div()
+                .text_size(px(theme::BODY_SIZE))
+                .text_color(hex(theme::MUTED))
+                .child(facts.join("  \u{b7}  "))
+                .into_any_element()
+        })
+    }
+
+    /// Saves a game the user doesn't have to play later.
+    fn render_want(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use hydra_core::store_catalogue as store;
+        if !self.loaded || self.entry.is_some() {
+            return None;
+        }
+        let game = self.store.clone()?;
+        let wanted = self.wanted;
+        let (glyph, label) = if wanted {
+            ("check", "discover.saved")
+        } else {
+            ("plus", "discover.want_to_play")
+        };
+        Some(
+            outline_button_in(
+                crate::custom_theme::slot::HERO_PANEL_ACTION,
+                "hero-want",
+                Some(glyph),
+                Some(self.tr(label)),
+                white(0.18),
+                true,
+            )
+            .on_click(cx.listener(move |page: &mut GamePage, _, _, cx| {
+                store::save(&crate::app::db(), &game, !wanted);
+                page.wanted = !wanted;
+                cx.notify();
+            }))
+            .into_any_element(),
+        )
     }
 
     /// The game's state on this PC: a dot and a word, or the download's
@@ -407,6 +482,17 @@ impl GamePage {
                         .into(),
                     _ if missing => self.tr("game_simple.not_installed"),
                     _ => self.tr("game_simple.not_in_library"),
+                };
+                // the user has sources, and they were looked through
+                let nowhere = self
+                    .download
+                    .repacks_state
+                    .as_ref()
+                    .is_some_and(|r| r.loaded && !r.sources.is_empty() && r.list.is_empty());
+                let text: SharedString = if nowhere && !ONLINE_SERVICES {
+                    format!("{text}  \u{b7}  {}", self.tr("sources.none_have_it")).into()
+                } else {
+                    text
                 };
                 (text, hex(theme::SUBTLE))
             }

@@ -95,14 +95,37 @@ fn other_games_of_a_series_stay_apart() {
 }
 
 #[test]
-fn a_search_needs_every_word() {
-    let index = index(&["The Battle for Wesnoth (v1.18)", "Battle Chess"]);
-    assert_eq!(
-        local::search(&index, "battle wes", 9),
-        ["title:The Battle for Wesnoth (v1.18)"]
-    );
-    assert_eq!(local::search(&index, "battle", 9).len(), 2);
-    assert!(local::search(&index, " ", 9).is_empty());
+fn a_sources_own_words_dont_hide_a_game() {
+    let titles = [
+        "Project Zomboid 42.21.0",
+        "Baldur\u{2019}s Gate 3 Free Download (v4.1.1.6995620)",
+        "Baldur\u{2019}s Gate 3: Digital Deluxe Edition (v4.1.1.3622274 - Full Release + DLC)",
+        "Mortal Shell 2: Devout Edition (v92086 + All DLCs + MULTi15) [DODI Repack]",
+        "Sid Meier\u{2019}s Civilization VII: Settler\u{2019}s Edition \u{2013} v1.3.2 (1217315) + 34 DLCs",
+        "Black Myth: Wukong DenuvOwO Crack only",
+        "Mass Effect: Legendary Edition (v2.0 + MULTi9)",
+        "Metro Exodus \u{2013} Enhanced Edition Free Download",
+        "Baldur's Gate: Dark Alliance II (MULTi5) - [DODI Repack]",
+    ];
+    let index = index(&titles);
+    let count = |title| found(&index, title).len();
+    assert_eq!(count("Project Zomboid"), 1);
+    assert_eq!(count("Baldur's Gate 3"), 2);
+    assert_eq!(count("Mortal Shell II"), 1);
+    assert_eq!(count("Sid Meier's Civilization VII"), 1);
+    // other games, and no game at all
+    let others = [
+        "Baldur's Gate",
+        "Mortal Shell",
+        "Sid Meier's Civilization VI",
+        "Black Myth: Wukong",
+        "Mass Effect",
+        "Metro Exodus",
+        "Project Zomboid 2",
+    ];
+    for title in others {
+        assert_eq!(count(title), 0, "{title}");
+    }
 }
 
 #[test]

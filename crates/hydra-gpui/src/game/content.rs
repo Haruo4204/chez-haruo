@@ -920,7 +920,7 @@ impl GamePage {
         if !self.loaded {
             return None;
         }
-        let per_page = 3usize;
+        let per_page = ((width / 220.0) as usize).clamp(3, 6);
         let slide = (width + 16.0) / per_page as f32;
         let card_w = slide - 16.0;
         let card_h = card_w * 1.5;

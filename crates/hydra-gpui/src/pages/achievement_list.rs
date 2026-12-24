@@ -85,7 +85,7 @@ impl AchievementListPage {
             }));
         }
         AchievementListPage {
-            scroll: ScrollArea::new(),
+            scroll: ScrollArea::new().with_end_space(),
             game: Default::default(),
             title: Default::default(),
             load: Load::Waiting,

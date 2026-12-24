@@ -1,6 +1,6 @@
 //! The title bar's search, in a dropdown under its field: recent searches
 //! (LevelDB `searchHistory`) until two characters are typed, then the games
-//! of the library, the user's own installers and sources, and Steam's store.
+//! of the library, the user's own installers, and Steam's store.
 //! Enter runs the active row, else filters the library.
 
 use std::collections::HashMap;
@@ -59,7 +59,6 @@ const MIN_QUERY_LENGTH: usize = 2;
 const LIBRARY_LIMIT: usize = 5;
 const INSTALLERS_LIMIT: usize = 3;
 const STEAM_LIMIT: usize = 5;
-const SOURCES_LIMIT: usize = 4;
 const STEAM_SEARCH: &str = "https://store.steampowered.com/api/storesearch/";
 const STEAM_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_HEIGHT: f32 = 520.;
@@ -151,7 +150,6 @@ pub(crate) fn country() -> &'static str {
 struct Results {
     library: Vec<Suggestion>,
     installers: Vec<Installer>,
-    sources: Vec<Suggestion>,
     steam: Vec<Suggestion>,
 }
 
@@ -168,12 +166,7 @@ impl Results {
         let library = self.library.iter().cloned().map(Row::Game);
         let installers = self.installers.iter().cloned().map(Row::Installer);
         let steam = self.steam.iter().cloned().map(Row::Game);
-        let sources = self.sources.iter().cloned().map(Row::Game);
-        library
-            .chain(installers)
-            .chain(sources)
-            .chain(steam)
-            .collect()
+        library.chain(installers).chain(steam).collect()
     }
 }
 
@@ -598,31 +591,6 @@ fn rank(title: &str, text: &str) -> u8 {
     }
 }
 
-/// The downloads of the user's sources that match, a title once. Reads the
-/// disk: call it from a worker.
-pub(crate) fn from_sources(query: &str, limit: usize) -> Vec<Suggestion> {
-    let mut found: Vec<Suggestion> = Vec::new();
-    for download in hydra_core::download_sources::search(&app::db(), query, limit * 3) {
-        let title = download
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if title.is_empty() || found.iter().any(|game| game.title == title) {
-            continue;
-        }
-        let route = crate::nav::GameRoute::from_source(title);
-        found.push(Suggestion {
-            title: route.title,
-            object_id: route.object_id,
-            shop: route.shop,
-            icon_url: None,
-            price: None,
-        });
-    }
-    found.truncate(limit);
-    found
-}
-
 fn steam_key(query: &str) -> String {
     query.to_lowercase()
 }
@@ -875,15 +843,12 @@ impl Search {
         self.results = Results {
             library: library_suggestions(&query, LIBRARY_LIMIT),
             installers: installers::search(&query, INSTALLERS_LIMIT),
-            // the last text's stay until this one's are read
-            sources: std::mem::take(&mut self.results.sources),
             steam: known
                 .map(|found| steam_results(found, in_library))
                 .unwrap_or_default(),
         };
         let known = known.is_some();
         self.results_query = query.clone();
-        self.search_sources(query.clone(), cx);
         if self.steam_pending.as_ref() == Some(&key) {
             return;
         }
@@ -898,23 +863,6 @@ impl Search {
         self.generation += 1;
         self.debounce = None;
         self.steam_pending = None;
-    }
-
-    fn search_sources(&self, query: String, cx: &mut Context<Self>) {
-        let weak = cx.entity().downgrade();
-        ui_thread::spawn(
-            "sources-search",
-            move || (from_sources(&query, SOURCES_LIMIT), query),
-            move |(mut found, query), cx| {
-                let _ = weak.update(cx, |s, cx| {
-                    found.retain(|game| !in_library(game));
-                    if s.results_query == query && s.results.sources != found {
-                        s.results.sources = found;
-                        cx.notify();
-                    }
-                });
-            },
-        );
     }
 
     /// Asks Steam once typing stops.
@@ -1370,7 +1318,6 @@ impl Render for Search {
         } else {
             let library = self.results.library.clone();
             let installers = self.results.installers.clone();
-            let sources = self.results.sources.clone();
             let steam = self.results.steam.clone();
             if !library.is_empty() {
                 group_header(&mut children, tr("search.in_library"));
@@ -1388,15 +1335,6 @@ impl Render for Search {
                 let active = active == Some(places.len());
                 places.push(children.len());
                 children.push(self.installer_row(i, installer, active));
-            }
-            if !sources.is_empty() {
-                group_header(&mut children, tr("sources.in_sources"));
-            }
-            for (i, item) in sources.iter().enumerate() {
-                let active = active == Some(places.len());
-                places.push(children.len());
-                let id = format!("search-source-{i}").into();
-                children.push(self.game_row(id, item, ICON_WIDTH, "link", active, cx));
             }
             if !steam.is_empty() {
                 group_header(&mut children, tr("search.steam_store"));
@@ -1538,7 +1476,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_go_library_installers_sources_steam() {
+    fn rows_go_library_installers_steam() {
         let installer = Installer {
             title: "hades".into(),
             path: "setup_hades.exe".into(),
@@ -1546,13 +1484,11 @@ mod tests {
         let results = Results {
             library: vec![game("Hades", "1")],
             installers: vec![installer.clone()],
-            sources: vec![game("Hades v1", "3")],
             steam: vec![game("Hades II", "2")],
         };
         let expected = [
             Row::Game(game("Hades", "1")),
             Row::Installer(installer),
-            Row::Game(game("Hades v1", "3")),
             Row::Game(game("Hades II", "2")),
         ];
         assert_eq!(results.rows(), expected);

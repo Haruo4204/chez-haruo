@@ -31,6 +31,10 @@ pub struct ScrollArea {
     pin_bottom: bool,
     /// The scrollbar track's right corners (`with_track_radius`).
     track_radius: f32,
+    /// Empty space after the content (`with_end_space`), and how much of it
+    /// the last frame had.
+    end_space: bool,
+    ended_with: Cell<f32>,
     scroll: SmoothScroll,
     viewport: Rc<Cell<Option<Bounds<Pixels>>>>,
     content_height: Rc<Cell<f32>>,
@@ -51,6 +55,16 @@ pub struct Thumb {
     view: Rc<Cell<Option<gpui::EntityId>>>,
 }
 
+/// The empty space after `content` in a page `viewport` tall: a page that
+/// fits, with some room left, has none.
+pub fn end_space(content: f32, viewport: f32) -> f32 {
+    if viewport > 0.0 && content > viewport * 0.9 {
+        (viewport * 0.35).round()
+    } else {
+        0.0
+    }
+}
+
 impl ScrollArea {
     pub fn new() -> Self {
         Self::default()
@@ -69,6 +83,13 @@ impl ScrollArea {
     /// would cover the box's corners.
     pub fn with_track_radius(mut self, radius: f32) -> Self {
         self.track_radius = radius;
+        self
+    }
+
+    /// A page that scrolls goes on past its end, so its last options can be
+    /// brought up to where they are easy to read.
+    pub fn with_end_space(mut self) -> Self {
+        self.end_space = true;
         self
     }
 
@@ -225,6 +246,12 @@ impl ScrollArea {
         let content_h = content_height.get();
         let thumb = self.thumb.clone();
         let track_radius = self.track_radius;
+        let end = if self.end_space {
+            end_space(content_h - self.ended_with.get(), viewport_h)
+        } else {
+            0.0
+        };
+        self.ended_with.set(end);
         let scrollbar = (!self.overlay && content_h > viewport_h + 0.5 && viewport_h > 0.0)
             .then(|| scrollbar_track(viewport_h, content_h, offset, max, thumb, track_radius));
         let pin_bottom = self.pin_bottom;
@@ -281,7 +308,8 @@ impl ScrollArea {
                                 .absolute()
                                 .inset_0(),
                             )
-                            .child(content),
+                            .child(content)
+                            .when(end > 0.0, |d| d.child(div().h(px(end)).flex_none())),
                     ),
             )
             .children(scrollbar)

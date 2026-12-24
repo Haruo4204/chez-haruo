@@ -223,7 +223,7 @@ impl DownloadsPage {
             })
         });
         DownloadsPage {
-            scroll: ScrollArea::new(),
+            scroll: ScrollArea::new().with_end_space(),
             speeds: HashMap::new(),
             peaks: HashMap::new(),
             colors: HashMap::new(),

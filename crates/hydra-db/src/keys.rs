@@ -15,6 +15,10 @@ pub const PLAY_TIMES_CACHE: &str = "playTimesCache";
 pub const ACHIEVEMENT_LISTS: &str = "achievementLists";
 /// What the user unlocked, by the game's number on Steam. Nothing else has it.
 pub const ACHIEVEMENT_PROGRESS: &str = "achievementProgress";
+/// The names of Steam's genres, as last asked for.
+pub const STORE_TAG_NAMES: &str = "storeTagNames";
+/// The games the user saved to play later, by their number on Steam.
+pub const WANT_TO_PLAY: &str = "wantToPlay";
 pub const DOWNLOADS: &str = "downloads";
 pub const DOWNLOAD_LAYOUT_STATE: &str = "downloadLayoutState";
 pub const USER_PREFERENCES: &str = "userPreferences";

@@ -13,9 +13,9 @@
 //! The source records (name, URL, status) are in the database. No URL, name or
 //! link of a source is sent to the API.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::{Duration, SystemTime};
 
 use hydra_db::{Db, keys};
@@ -739,25 +739,65 @@ pub fn downloads(db: &Db, shop: &str, object_id: &str, title: &str) -> Vec<Value
     downloads
 }
 
-/// The downloads whose title has every word of `query`, for the games no
-/// store has. Reads the disk.
-pub fn search(db: &Db, query: &str, limit: usize) -> Vec<Value> {
+/// Which of `games` (an id and Steam's title each) a source that is on has
+/// downloads of. Remembered until the sources change. Slow the first time:
+/// call it from a worker.
+pub fn available(db: &Db, games: &[(String, String)]) -> HashSet<String> {
+    /// The indexes the answers are from, and the answers by game.
+    type Known = (Vec<Arc<IndexFile>>, HashMap<String, bool>);
+    static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Mutex::default);
     let store = Store::of(db);
-    let mut found = Vec::new();
-    for source in stored(db).iter().filter(|source| is_enabled(source)) {
-        let id = id_of(source);
-        let Some(index) = store.index(&id) else {
-            continue;
-        };
-        for key in local::search(&index, query, limit) {
-            for download in index.downloads(&key) {
-                found.push(listed((id.clone(), name_of(source).to_string(), download)));
-            }
-        }
+    let indexes: Vec<Arc<IndexFile>> = stored(db)
+        .iter()
+        .filter(|source| is_enabled(source))
+        .filter_map(|source| store.index(&id_of(source)))
+        .collect();
+    if indexes.is_empty() {
+        return HashSet::new();
     }
-    found.sort_by(|a, b| text(a, "title").cmp(text(b, "title")));
-    found.truncate(limit);
-    found
+    let key = |(id, title): &(String, String)| format!("{id}:{title}");
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let unknown: Vec<&(String, String)> = {
+        let mut known = known();
+        let same = known.0.len() == indexes.len()
+            && known.0.iter().zip(&indexes).all(|(a, b)| Arc::ptr_eq(a, b));
+        if !same {
+            *known = (indexes.clone(), HashMap::new());
+        }
+        games
+            .iter()
+            .filter(|game| !known.1.contains_key(&key(game)))
+            .collect()
+    };
+    // not under the lock
+    let files: Vec<&IndexFile> = indexes.iter().map(|index| &**index).collect();
+    let answers: Vec<(String, bool)> = std::thread::scope(|scope| {
+        let parts: Vec<_> = unknown
+            .chunks(unknown.len().div_ceil(4).max(1))
+            .map(|part| {
+                let files = &files;
+                scope.spawn(move || {
+                    part.iter()
+                        .map(|game| {
+                            let found = local::keys_of(files, "steam", &game.0, &game.1);
+                            (key(game), found.iter().any(|keys| !keys.is_empty()))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|part| part.join().unwrap_or_default())
+            .collect()
+    });
+    let mut known = known();
+    known.1.extend(answers);
+    games
+        .iter()
+        .filter(|game| known.1.get(&key(game)) == Some(&true))
+        .map(|game| game.0.clone())
+        .collect()
 }
 
 /// Whether a source that is on has something to install.

@@ -207,7 +207,9 @@ impl SettingsPage {
         }
         let mut page = SettingsPage {
             category: "general",
-            scroll: ScrollArea::new().with_track_radius(SETTINGS_INNER_RADIUS),
+            scroll: ScrollArea::new()
+                .with_track_radius(SETTINGS_INNER_RADIUS)
+                .with_end_space(),
             reveal_souvenirs: false,
             souvenirs_toggle: Default::default(),
             network: Select::default(),

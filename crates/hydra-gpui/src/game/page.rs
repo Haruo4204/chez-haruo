@@ -241,6 +241,15 @@ impl GamePage {
         {
             below.push(self.entering(next(), now, about));
         }
+        if !ONLINE_SERVICES
+            && self.similar.as_ref().is_some_and(|list| !list.is_empty())
+            && let Some(similar) = self.lazy_part("similar", |p| {
+                p.render_similar(main, now, scale, cx)
+                    .map(IntoElement::into_any_element)
+            })
+        {
+            below.push(similar);
+        }
         self.push_online_parts(&mut below, &mut narrow, columns, now, window, cx);
 
         let column = |children: Vec<AnyElement>, width: f32| {
@@ -258,7 +267,10 @@ impl GamePage {
             .flex()
             .px(px(columns.inset))
             .pt(px(8.))
-            .pb(px(48.))
+            // the page goes on past its end, as every page
+            .pb(px(self.viewport.get().map_or(48.0, |b| {
+                (f32::from(b.size.height) * 0.35).round()
+            })))
             .gap(px(GAP));
         // the last of the cards: at the right, beside the page's text
         let requirements = self

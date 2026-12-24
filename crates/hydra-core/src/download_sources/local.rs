@@ -3,6 +3,10 @@
 //! or a search asks. The rules are the catalogue matcher's, with a catalogue
 //! of the one game.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 use super::catalogue::{Catalogue, GameId, SteamGame};
 use super::feed::Download;
 use super::index_file::IndexFile;
@@ -93,12 +97,59 @@ fn catalogue_of(title: &str) -> Catalogue {
 
 const WANTED: &str = "wanted";
 
+/// A download's name as written, and without what sources add that the title
+/// rules don't know: "Free Download", a version such as 42.21.0 and an
+/// edition's own name ("Settler's Edition").
+fn written(download: &str) -> Vec<String> {
+    static FREE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s+free download\b.*$").unwrap());
+    static DIGITAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:digital|premium) (deluxe|premium)\b").unwrap());
+    static VERSION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\s+[vV]?\d+\.\d+\.\d.*$").unwrap());
+    static EDITION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(.+?)\s*(?::|\s[-\u{2013}\u{2014}])\s+((?:[\w'\u{2019}]+ ){1,4})(?:edition|bundle)\b")
+            .unwrap()
+    });
+    /// Editions that are games of their own.
+    const OWN_GAMES: [&str; 12] = [
+        "legendary",
+        "enhanced",
+        "classic",
+        "remastered",
+        "remake",
+        "redux",
+        "vr",
+        "hd",
+        "trilogy",
+        "anniversary",
+        "special",
+        "reloaded",
+    ];
+    let mut names = vec![download.to_string()];
+    let plain = FREE.replace(download, "");
+    let plain = DIGITAL.replace(&plain, "$1");
+    let plain = VERSION.replace(&plain, "").trim().to_string();
+    if let Some(edition) = EDITION.captures(&plain) {
+        let own = edition[2]
+            .split(' ')
+            .any(|word| OWN_GAMES.contains(&word.to_lowercase().as_str()));
+        if !own {
+            names.push(edition[1].to_string());
+        }
+    }
+    if plain != download && !plain.is_empty() {
+        names.push(plain);
+    }
+    names
+}
+
 /// Whether a download's name, or a part of a collection's, is the game's title
 /// with nothing but an edition or release details after it: the matcher alone
 /// takes "Portal Stories: Mel" for the only "Portal" it knows.
 fn is_named(download: &str, titles: &[String]) -> bool {
-    let whole = std::iter::once(download.to_string());
-    whole
+    written(download)
+        .into_iter()
         .chain(title_segments(download, SegmentOptions::default()))
         .any(|part| {
             pc_download_variants(&part, false).iter().any(|variant| {
@@ -156,21 +207,4 @@ pub fn titles<'a>(keys: impl Iterator<Item = &'a String>) -> Vec<(String, String
         .collect();
     titles.sort_by(|a, b| a.1.cmp(&b.1));
     titles
-}
-
-/// The keys whose title has every word of `query`, at most `limit`.
-pub fn search(index: &IndexFile, query: &str, limit: usize) -> Vec<String> {
-    let query = normalize(query, false);
-    let words: Vec<&str> = query.split(' ').filter(|word| !word.is_empty()).collect();
-    if words.is_empty() {
-        return Vec::new();
-    }
-    let has_all = |title: &str| words.iter().all(|word| title.contains(word));
-    index
-        .titles()
-        .iter()
-        .filter(|(compact, _)| has_all(compact))
-        .take(limit)
-        .map(|(_, key)| key.clone())
-        .collect()
 }

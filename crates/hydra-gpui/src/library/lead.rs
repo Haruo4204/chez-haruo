@@ -1,10 +1,10 @@
 //! The Library's main page: the last game played with its Play button, the
-//! ones before it, and the painted line of the hours, all large and apart.
+//! ones before it, and the level, all large and apart.
 //! The covers have their own page, All games.
 
 use super::*;
 use crate::components::key;
-use crate::components::painted_line::{OnClick, Piece, painted_line};
+use crate::components::painted_line::OnClick;
 
 /// Where the row with the page's name stands on the page of all games.
 pub(super) const TOOLBAR_TOP: f32 = 24.0;
@@ -24,14 +24,9 @@ const APART: f32 = 52.0;
 /// Under a cover: its name, when it was played, its Play button.
 const RECENT_PLAY: f32 = 44.0;
 const RECENT_WORDS: f32 = 60.0;
-const LINE_HEIGHT: f32 = 44.0;
 /// The bar and the words under it.
 const LEVEL_HEIGHT: f32 = 58.0;
 const ALL_BUTTON: f32 = 56.0;
-/// The line names this many games; the others are one piece.
-const NAMED_PIECES: usize = 8;
-/// A game with less than this part of the hours joins the others.
-const LEAST_SHARE: f64 = 0.015;
 pub(crate) const HOME_PATH: &str = "/library";
 pub(crate) const ALL_PATH: &str = "/library?view=all";
 /// The image cache's keys for this row, apart from the covers' own.
@@ -51,13 +46,12 @@ pub(super) struct Home {
     pub cover_h: f32,
     /// The level and the points.
     pub level: Option<f32>,
-    pub line: Option<f32>,
     pub all: f32,
     pub end: f32,
 }
 
 /// `others`: the games played before the last one.
-pub(super) fn home(width: f32, viewport: f32, others: usize, level: bool, line: bool) -> Home {
+pub(super) fn home(width: f32, viewport: f32, others: usize, level: bool) -> Home {
     let hero = HOME_TOP;
     let hero_h = (viewport * 0.52).clamp(320.0, 560.0).round();
     let fit = (((width + RECENT_GAP) / (RECENT_LEAST + RECENT_GAP)).floor() as usize)
@@ -82,10 +76,6 @@ pub(super) fn home(width: f32, viewport: f32, others: usize, level: bool, line: 
         out.level = Some(y);
         y += HEADING + UNDER_HEADING + LEVEL_HEIGHT + APART;
     }
-    if line {
-        out.line = Some(y);
-        y += HEADING + UNDER_HEADING + LINE_HEIGHT + APART;
-    }
     out.all = y;
     out.end = y + ALL_BUTTON + 40.0;
     out
@@ -100,13 +90,8 @@ pub(super) const LISTS_TOP: f32 = TOOLBAR_TOP + TOOLBAR_HEIGHT + 12.0;
 pub(super) struct Lead {
     /// The games that can be played, last played first.
     pub played: Vec<Rc<Presentation>>,
-    /// The games with hours, most first, and the hours together (ms).
-    pub hours: Vec<Rc<Presentation>>,
-    pub total: f64,
     /// The points and trophies so far.
     pub rewards: hydra_core::achievement_rewards::Summary,
-    /// Each cover's colour, by its address (`None`: being read, or unreadable).
-    pub colors: HashMap<String, Option<gpui::Rgba>>,
     /// The `missing_programs` answers `played` was read with.
     programs: u64,
 }
@@ -139,36 +124,12 @@ impl Lead {
             .map(|(_, g)| g)
             .take(RECENT_MOST + 1)
             .collect();
-        let mut hours: Vec<Rc<Presentation>> = groups
-            .iter()
-            .filter(|g| play_time(g) >= 60_000.0)
-            .cloned()
-            .collect();
-        hours.sort_by(|a, b| play_time(b).total_cmp(&play_time(a)));
-        self.total = hours.iter().map(|g| play_time(g)).sum();
-        self.hours = hours;
     }
 }
 
 /// The time shown under a game's cover.
 fn play_time(group: &Presentation) -> f64 {
     group.game.displayed_play_time()
-}
-
-/// How many of `hours` (most first) get a piece of their own.
-fn named(hours: &[f64]) -> usize {
-    let total: f64 = hours.iter().sum();
-    let big = hours
-        .iter()
-        .take(NAMED_PIECES)
-        .take_while(|h| **h >= total * LEAST_SHARE)
-        .count();
-    // a single game left over keeps its name
-    if hours.len() == big + 1 {
-        hours.len()
-    } else {
-        big
-    }
 }
 
 /// A cover's colour, calmed to sit on the near-black: its hue, with the
@@ -236,7 +197,6 @@ impl LibraryPage {
                 viewport,
                 self.lead.played.len() - 1,
                 self.lead.rewards.unlocked > 0,
-                self.lead.hours.len() > 1,
             )
         })
     }
@@ -311,9 +271,6 @@ impl LibraryPage {
         }
         if let Some(y) = at.level {
             parts.push((y, self.level(at.width)));
-        }
-        if let Some(y) = at.line {
-            parts.push((y, self.hours_line(at.width, cx)));
         }
         let label = crate::app::tr_with(
             "library.see_all",
@@ -639,86 +596,6 @@ impl LibraryPage {
             )
             .into_any_element()
     }
-
-    /// The hours together, over the line that divides them by game.
-    pub(super) fn hours_line(&mut self, width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let hours: Vec<f64> = self.lead.hours.iter().map(|g| play_time(g)).collect();
-        let own = named(&hours);
-        let i18n = crate::app::i18n();
-        let share = |ms: f64| format!("{:.0}%", ms / self.lead.total.max(1.0) * 100.0);
-        let shown: Vec<Rc<Presentation>> = self.lead.hours.iter().take(own).cloned().collect();
-        let mut pieces = Vec::new();
-        let mut unread = Vec::new();
-        for (i, group) in shown.iter().enumerate() {
-            let url = data::cover_url(group);
-            let color = match url.as_ref().and_then(|u| self.lead.colors.get(u)) {
-                Some(color) => *color,
-                None => {
-                    unread.extend(url);
-                    None
-                }
-            };
-            let title = group.game.title().to_string();
-            pieces.push(Piece {
-                label: format!("{title}  {}", share(hours[i])).into(),
-                amount: hours[i],
-                color: color.unwrap_or_else(|| hex(0x444444)),
-                tip: format!(
-                    "{title}: {}",
-                    data::format_play_time(&i18n, hours[i], false)
-                )
-                .into(),
-                on_click: Some(open_page(group)),
-            });
-        }
-        if own < hours.len() {
-            let rest: f64 = hours[own..].iter().sum();
-            let label = crate::app::tr_with(
-                "library.other_games",
-                &[("count", (hours.len() - own).to_string().into())],
-            );
-            pieces.push(Piece {
-                tip: format!("{label}: {}", data::format_play_time(&i18n, rest, false)).into(),
-                label,
-                amount: rest,
-                color: hex(0x2a2a2a),
-                on_click: None,
-            });
-        }
-        for url in unread {
-            self.read_color(url, cx);
-        }
-        div()
-            .w(px(width))
-            .child(heading(crate::app::tr_with(
-                "library.total_played",
-                &[(
-                    "time",
-                    data::format_play_time(&i18n, self.lead.total, false).into(),
-                )],
-            )))
-            .child(painted_line("hours-line", &pieces, width, LINE_HEIGHT))
-            .into_any_element()
-    }
-
-    fn read_color(&mut self, url: String, cx: &mut Context<Self>) {
-        if self.lead.colors.contains_key(&url) {
-            return;
-        }
-        self.lead.colors.insert(url.clone(), None);
-        let page = cx.entity().downgrade();
-        let from = url.clone();
-        crate::ui_thread::spawn(
-            "cover-colour",
-            move || cover_color(&from),
-            move |color, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    page.lead.colors.insert(url, color);
-                    cx.notify();
-                });
-            },
-        );
-    }
 }
 
 fn heading(text: SharedString) -> gpui::Div {
@@ -810,29 +687,17 @@ mod tests {
     #[test]
     fn the_main_pages_parts_dont_touch() {
         for (width, viewport) in [(960.0, 640.0), (1330.0, 800.0), (1850.0, 1020.0)] {
-            let at = home(width, viewport, 7, true, true);
+            let at = home(width, viewport, 7, true);
             let recent = at.recent.unwrap();
             assert!(at.hero + at.hero_h < recent);
             assert!(recent + HEADING + at.cover_h + RECENT_WORDS + RECENT_PLAY < at.level.unwrap());
-            assert!(at.level.unwrap() + HEADING + LEVEL_HEIGHT < at.line.unwrap());
-            assert!(at.line.unwrap() + HEADING + LINE_HEIGHT < at.all);
+            assert!(at.level.unwrap() + HEADING + LEVEL_HEIGHT < at.all);
             let covers = at.count as f32 * (at.cover_w + RECENT_GAP) - RECENT_GAP;
             assert!(at.cover_w >= RECENT_LEAST && covers <= width);
         }
-        // one game played: neither covers nor the line
-        let at = home(1330.0, 800.0, 0, false, false);
-        assert_eq!(
-            (at.recent, at.level, at.line, at.count),
-            (None, None, None, 0)
-        );
-    }
-
-    #[test]
-    fn small_games_share_a_piece() {
-        assert_eq!(named(&[1000.0, 600.0, 250.0, 5.0, 4.0, 1.0]), 3);
-        // one left over keeps its own
-        assert_eq!(named(&[1000.0, 600.0, 5.0]), 3);
-        assert_eq!(named(&[10.0; 20]), NAMED_PIECES);
+        // one game played: neither covers nor a level
+        let at = home(1330.0, 800.0, 0, false);
+        assert_eq!((at.recent, at.level, at.count), (None, None, 0));
     }
 
     #[test]

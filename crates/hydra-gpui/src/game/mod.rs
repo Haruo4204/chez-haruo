@@ -510,6 +510,10 @@ pub struct GamePage {
     video_left: bool,
     /// Asked to install from Discover: done once the page knows the game.
     install_asked: bool,
+    /// The game in Steam's list, once it is read.
+    store: Option<hydra_core::store_catalogue::StoreGame>,
+    /// It is saved to play later.
+    wanted: bool,
     /// The game's files on this PC, and the member and program they were
     /// looked up for.
     install: Option<facts::Install>,
@@ -860,6 +864,8 @@ impl GamePage {
             reveal_times: 0,
             video_left: false,
             install_asked: false,
+            store: None,
+            wanted: false,
             bar: Tween::new(0.0, 220.0, |t| theme::cubic_bezier(0.33, 1.0, 0.68, 1.0, t)),
             desc_expanded: false,
             requirements_open: false,
@@ -1260,6 +1266,9 @@ impl GamePage {
         );
         // the rest feeds the sidebar, similar games and reviews
         if !ONLINE_SERVICES {
+            if shop == "steam" {
+                data::fetch_store(id.clone(), self.tx.clone());
+            }
             return;
         }
         data::fetch_stats(
@@ -1364,7 +1373,16 @@ impl GamePage {
                 }
             }
             data::Msg::ProtonDb(answer) => self.protondb = Some(answer),
-            data::Msg::Similar(list) => self.similar = Some(list),
+            data::Msg::Similar(list) => {
+                self.similar = Some(list);
+                self.lazy.invalidate();
+            }
+            data::Msg::Store(game) => {
+                self.wanted = hydra_core::store_catalogue::saved(&crate::app::db())
+                    .iter()
+                    .any(|saved| saved.id == game.id);
+                self.store = Some(*game);
+            }
             data::Msg::Achievements {
                 shop,
                 object_id,

@@ -627,7 +627,7 @@ fn short_path(path: &Path) -> String {
 impl StoragePage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         StoragePage {
-            scroll: ScrollArea::new(),
+            scroll: ScrollArea::new().with_end_space(),
             drives: Vec::new(),
             rows: Vec::new(),
             lit: None,
