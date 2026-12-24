@@ -103,6 +103,8 @@ pub struct StartPayload {
     pub parts: Option<Vec<String>>,
     pub automatically_extract: bool,
     pub automatically_delete_archive_files: bool,
+    /// Run its setup without a window once it is done.
+    pub install_after: bool,
     pub file_size: Option<String>,
     pub file_indices: Option<Vec<i64>>,
     pub selected_files_size: Option<u64>,
@@ -135,6 +137,8 @@ pub enum Event {
     Updated,
     /// The download finished.
     Completed { title: String, game_id: String },
+    /// Its files are as they stay: nothing (more) to unpack.
+    Ready { game_id: String },
     /// Extraction progress (0..1)
     ExtractionProgress { game_id: String, progress: f64 },
     /// The extraction finished; `notify` publishes the OS and local
@@ -420,6 +424,7 @@ impl Manager {
             }),
             automatically_extract: flag("automaticallyExtract"),
             automatically_delete_archive_files: flag("automaticallyDeleteArchiveFiles"),
+            install_after: flag(crate::quiet_install::WANTED),
             file_size: None,
             file_indices: list("fileIndices")
                 .map(|indices| indices.iter().filter_map(Value::as_i64).collect()),
@@ -488,6 +493,7 @@ impl Manager {
             "extracting": false,
             "automaticallyExtract": payload.automatically_extract,
             "automaticallyDeleteArchiveFiles": payload.automatically_delete_archive_files,
+            (crate::quiet_install::WANTED): payload.install_after,
             "selectedFilesSize": payload.selected_files_size,
             "fileSize": payload.selected_files_size.or(parsed_size),
             "customTrackers": self.global_trackers(),
@@ -1502,6 +1508,7 @@ impl Manager {
             let id = id.clone();
             std::thread::spawn(move || {
                 this.bind_executable(&id);
+                this.emit(Event::Ready { game_id: id });
             });
         }
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());

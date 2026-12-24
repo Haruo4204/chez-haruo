@@ -223,8 +223,16 @@ impl I18n {
     }
 
     /// `t(key, { name: value, … })`.
+    /// "1 hour" when the text has a form for one (`<key>_one`).
     pub fn t_with(&self, key: &str, args: &[(&str, Arg)]) -> String {
-        self.translate(key, None, args)
+        let one = args.iter().any(|(name, value)| {
+            matches!(*name, "count" | "amount" | "total" | "added")
+                && match value {
+                    Arg::Number(number) => *number == 1.0,
+                    Arg::Text(text) => text == "1",
+                }
+        });
+        self.translate(key, one.then_some(1.0), args)
     }
 
     /// `t(key, { defaultValue })`: `default` when no language has the key.

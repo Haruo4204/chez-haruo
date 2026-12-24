@@ -628,19 +628,47 @@ impl Status {
     }
 }
 
-/// How a library game is told to friends: only one that came from its store.
-/// Others, such as one from a download, are never named.
-pub fn shown_game(game: &crate::library::Obj) -> Option<(String, String)> {
+/// How a library game is told to friends. One that came from its store is
+/// named; the `others`, such as one from a download, only when the player
+/// wants that, and by their Steam game: the server takes no other.
+pub fn shown_game(game: &crate::library::Obj, others: bool) -> Option<(String, String)> {
     let text = |name: &str| game.get(name).and_then(Value::as_str).unwrap_or_default();
     let (shop, id, title) = (text("shop"), text("objectId"), text("title").trim());
-    let path = text("executablePath").replace('\\', "/").to_lowercase();
-    let from_store = match shop {
-        "steam" => path.contains("/steamapps/common/"),
+    let named = |shop: &str, id: &str| {
+        (!id.is_empty() && !title.is_empty()).then(|| (format!("{shop}:{id}"), title.to_string()))
+    };
+    if from_store(game) {
+        return named(shop, id);
+    }
+    if !others {
+        return None;
+    }
+    if shop == "steam" {
+        return named(shop, id);
+    }
+    let linked = |name: &str| game.get("catalogueGame")?.get(name)?.as_str();
+    match linked("shop") {
+        Some("steam") => named("steam", linked("objectId")?),
+        _ => None,
+    }
+}
+
+fn from_store(game: &crate::library::Obj) -> bool {
+    let text = |name: &str| game.get(name).and_then(Value::as_str).unwrap_or_default();
+    let is = |name: &str| game.get(name).and_then(Value::as_bool) == Some(true);
+    // downloaded here, wherever it was put
+    let progress = game
+        .get("download")
+        .and_then(|d| d.get("progress")?.as_f64());
+    match text("shop") {
+        "steam" if is("downloadedHere") || progress == Some(1.0) => is("hasActiveSteamImport"),
+        "steam" => {
+            let path = text("executablePath").replace('\\', "/").to_lowercase();
+            path.contains("/steamapps/common/")
+        }
         "epic" => true,
         _ => false,
-    };
-    (from_store && !id.is_empty() && !title.is_empty())
-        .then(|| (format!("{shop}:{id}"), title.to_string()))
+    }
 }
 
 /// What the live connection says.
@@ -897,7 +925,7 @@ mod tests {
             let game = json!({
                 "shop": shop, "objectId": "620", "title": "Portal 2", "executablePath": path,
             });
-            shown_game(game.as_object().unwrap())
+            shown_game(game.as_object().unwrap(), false)
         };
         let shown = Some(("steam:620".to_string(), "Portal 2".to_string()));
         assert_eq!(
@@ -907,6 +935,27 @@ mod tests {
         assert_eq!(game("steam", r"D:\Downloads\Portal 2\p.exe"), None);
         assert_eq!(game("steam", ""), None);
         assert_eq!(game("custom", r"D:\Steam\steamapps\common\x.exe"), None);
+        // a download that was put in Steam's folder
+        let inside = json!({
+            "shop": "steam", "objectId": "620", "title": "Portal 2", "downloadedHere": true,
+            "executablePath": r"D:\Steam\steamapps\common\Portal 2 (2)\p.exe",
+        });
+        assert_eq!(shown_game(inside.as_object().unwrap(), false), None);
+        // its download is still in the list
+        let mut listed = inside.as_object().unwrap().clone();
+        listed.remove("downloadedHere");
+        listed.insert("download".into(), json!({"progress": 1}));
+        assert_eq!(shown_game(&listed, false), None);
+        // the player lets friends see them
+        assert_eq!(shown_game(&listed, true), shown);
+        let own = |linked: Value| {
+            let game = json!({
+                "shop": "custom", "objectId": "a", "title": "Portal 2", "catalogueGame": linked,
+            });
+            shown_game(game.as_object().unwrap(), true)
+        };
+        assert_eq!(own(json!({"shop": "steam", "objectId": "620"})), shown);
+        assert_eq!(own(Value::Null), None);
     }
 
     #[test]

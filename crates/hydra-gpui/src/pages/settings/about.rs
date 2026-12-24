@@ -38,6 +38,7 @@ const PUT_BACK: &[&str] = &[
     "showDownloadSpeedInMegabytes",
     "extractFilesByDefault",
     "deleteArchiveFilesAfterExtractionByDefault",
+    "installAfterDownloadByDefault",
     "createStartMenuShortcut",
     "seedAfterDownloadComplete",
     "downloadNotificationsEnabled",

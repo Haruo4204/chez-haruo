@@ -497,6 +497,9 @@ impl Extraction {
             game_id: self.id.clone(),
             notify,
         });
+        self.manager.emit_event(Event::Ready {
+            game_id: self.id.clone(),
+        });
         self.last_update.set(None);
         self.last_value.set(0.0);
     }
@@ -574,6 +577,9 @@ impl Extraction {
                 path.display()
             );
             self.reset_extracting_state();
+            self.manager.emit_event(Event::Ready {
+                game_id: self.id.clone(),
+            });
         }
     }
 

@@ -119,7 +119,7 @@ What the app does to protect you:
 - Before a downloaded game first runs, Microsoft Defender checks its folder.
   It is checked again when one of its program files changes. If Defender can't
   check it, the app asks you.
-- Downloaded installers start only after you say yes, through Windows' normal check, and
+- Downloaded installers start only after you say yes (or tick **Install it for me when it's done** for that download), through Windows' normal check, and
   the question names the verified publisher or says that it is unknown.
 - Directly downloaded files, and the installers in torrents and archives, get
   Windows' "from the internet" mark.
@@ -157,7 +157,8 @@ With one:
 - Friends see when you are online and which store game you play. Hours and games
   you both have are off until you turn them on. **Settings > Friends** has all
   the switches.
-- Games from outside a store are never named.
+- Games from outside Steam and Epic are named only if you turn that on, and only
+  the ones that are on Steam too.
 - **Delete account** erases your name, picture, friends and activity from the
   server.
 

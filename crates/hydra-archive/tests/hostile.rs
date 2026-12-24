@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use hydra_archive::{Request, extract_archive, seven_zip};
+use hydra_archive::{extract_archive, seven_zip, Request};
 use zip::write::SimpleFileOptions;
 
 struct Folder(PathBuf);

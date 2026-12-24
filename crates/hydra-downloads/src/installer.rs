@@ -439,7 +439,8 @@ pub fn search_and_bind_installed_executable(
         return false;
     };
     let known = executables::for_game(shop, object_id);
-    if known.is_none() && api.is_online() {
+    let told = text(&download, crate::quiet_install::FOLDER).is_some();
+    if known.is_none() && !told && api.is_online() {
         return false;
     }
     let game = db.get_in::<Value>(keys::GAMES, &key).unwrap_or_default();
@@ -448,6 +449,12 @@ pub fn search_and_bind_installed_executable(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let download_path = text(&download, "downloadPath").unwrap_or_default();
+    // the folder a setup was told to use
+    if let Some(folder) = text(&download, crate::quiet_install::FOLDER)
+        && let Some(found) = hydra_core::local_games::main_executable(Path::new(folder), title)
+    {
+        return executables::bind(db, &key, &found.to_string_lossy()).is_some();
+    }
     let folders = folders_changed_since(
         &installer_target_directories(download_path, wine_prefix),
         installer_started_at,

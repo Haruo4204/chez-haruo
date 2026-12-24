@@ -510,9 +510,13 @@ fn confirm_uninstall(game: Game, page: WeakEntity<StoragePage>, cx: &mut App) {
     let from_steam = matches!(uninstall, Uninstall::Steam(_));
     let has_archive =
         !from_steam && hydra_downloads::removal::has_source_archive(&app::db(), &game.key);
+    // the files a setup came with: the game itself stays
+    let leftovers = game.kind != Kind::Installed;
     let description = tr_with(
         if from_steam {
             "storage.uninstall_steam_description"
+        } else if leftovers {
+            "storage.delete_files_description"
         } else {
             "storage.uninstall_description"
         },
@@ -524,11 +528,19 @@ fn confirm_uninstall(game: Game, page: WeakEntity<StoragePage>, cx: &mut App) {
     modal::confirm(
         Confirm {
             title: tr_with(
-                "storage.uninstall_title",
+                if leftovers {
+                    "storage.delete_files_title"
+                } else {
+                    "storage.uninstall_title"
+                },
                 &[("game", game.title.clone().into())],
             ),
             description,
-            confirm_label: tr("storage.uninstall"),
+            confirm_label: tr(if leftovers {
+                "storage.delete_files"
+            } else {
+                "storage.uninstall"
+            }),
             cancel_label: tr("storage.cancel"),
             danger: true,
             delete_layout: true,
@@ -1146,7 +1158,11 @@ impl StoragePage {
             button(("storage-uninstall", position), ButtonTheme::Outline)
                 .small(true)
                 .disabled(locked)
-                .label(tr("storage.uninstall"))
+                .label(tr(if game.kind == Kind::Installed {
+                    "storage.uninstall"
+                } else {
+                    "storage.delete_files"
+                }))
                 .on_click(cx.listener(move |_: &mut StoragePage, _, _, cx| {
                     let page = cx.entity().downgrade();
                     confirm_uninstall(game.clone(), page, cx);

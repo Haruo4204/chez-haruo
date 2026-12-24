@@ -164,7 +164,9 @@ fn open_page(group: &Presentation) -> OnClick {
 
 /// "2 days ago"
 pub(crate) fn time_ago(at: i64) -> String {
-    hydra_i18n::date::format_distance(at, crate::app::now_ms(), true)
+    // another PC's clock, or this one, can be off: nothing is still to come
+    let now = crate::app::now_ms();
+    hydra_i18n::date::format_distance(at.min(now), now, true)
 }
 
 fn ago(group: &Presentation) -> Option<String> {

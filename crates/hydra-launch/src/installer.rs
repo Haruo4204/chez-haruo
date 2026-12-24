@@ -46,20 +46,26 @@ impl Drop for Process {
 /// Starts `path` in its own folder and waits until Windows has asked what it
 /// asks (blocking).
 pub fn start(path: &Path) -> Started {
+    start_with(path, "")
+}
+
+/// [`start`] with arguments, as one line.
+pub fn start_with(path: &Path, arguments: &str) -> Started {
     // Windows would say so in a box of its own
     if !path.is_file() {
         return Started::Failed(windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND);
     }
     let path = path.to_path_buf();
+    let arguments = arguments.to_string();
     std::thread::Builder::new()
         .name("start-installer".into())
-        .spawn(move || open(&path))
+        .spawn(move || open(&path, &arguments))
         .ok()
         .and_then(|thread| thread.join().ok())
         .unwrap_or(Started::Failed(0))
 }
 
-fn open(path: &Path) -> Started {
+fn open(path: &Path, arguments: &str) -> Started {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{ERROR_CANCELLED, GetLastError};
     use windows_sys::Win32::System::Com::{
@@ -74,6 +80,7 @@ fn open(path: &Path) -> Started {
     };
     let target = crate::shell_path(&path.to_string_lossy());
     let file = wide(target.as_ref());
+    let parameters = wide(arguments.as_ref());
     let folder = wide(Path::new(&target).parent().unwrap_or(path).as_os_str());
     // SAFETY: the texts outlive the call; COM is closed when it was opened.
     unsafe {
@@ -85,6 +92,9 @@ fn open(path: &Path) -> Started {
         info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
         info.fMask = SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS;
         info.lpFile = file.as_ptr();
+        if !arguments.is_empty() {
+            info.lpParameters = parameters.as_ptr();
+        }
         info.lpDirectory = folder.as_ptr();
         info.nShow = SW_SHOWNORMAL;
         let opened = ShellExecuteExW(&mut info) != 0;

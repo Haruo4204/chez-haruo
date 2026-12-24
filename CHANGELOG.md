@@ -9,6 +9,11 @@ lines in the update window, so write them for the people who use the app.
 - The same game shows once in the library, not twice
 - Pictures of newer games are no longer missing
 - A new game shows its achievements before you unlock the first one
+- Friends can see the games you play from outside Steam and Epic, if you turn that on in **Settings > Friends**
+- Friends' pages show the pictures of newer games, and the right time
+- Storage says **Delete files** for the files a setup came with, instead of **Uninstall**
+- No more "1 hours" or "1 new games"
+- New choice for downloads: the setup runs hidden by itself once the download is done. Off unless you tick it
 
 ## 1.3.1
 

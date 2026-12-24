@@ -101,6 +101,8 @@ pub struct Settings {
     pub missing: bool,
     pub generation: u64,
     pub extract: bool,
+    /// Install it without the setup's window once it is done.
+    pub install_after: bool,
     pub delete_archives: bool,
     pub starting: bool,
     pub has_active_download: bool,
@@ -387,6 +389,10 @@ impl GamePage {
             missing: false,
             generation: 0,
             extract: flag("extractFilesByDefault"),
+            install_after: prefs
+                .get("installAfterDownloadByDefault")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             delete_archives: flag("deleteArchiveFilesAfterExtractionByDefault"),
             starting: false,
             has_active_download: downloads::has_active_download(cx),
@@ -546,6 +552,7 @@ impl GamePage {
             parts,
             automatically_extract: s.extract,
             automatically_delete_archive_files: s.delete_archives,
+            install_after: s.install_after,
             file_size: map
                 .get("fileSize")
                 .and_then(Value::as_str)
@@ -1523,8 +1530,9 @@ impl GamePage {
             app::trans_part(&hint, 1),
             app::trans_part(&hint, 2),
         );
-        let (extract, delete_archives, starting, active, path) = (
+        let (extract, install_after, delete_archives, starting, active, path) = (
             s.extract,
+            s.install_after,
             s.delete_archives,
             s.starting,
             s.has_active_download,
@@ -1770,6 +1778,30 @@ impl GamePage {
                     cx.notify();
                 })),
             )
+            .when(cfg!(windows), |d| {
+                d.child(
+                    checkbox(
+                        "download-install-after",
+                        install_after,
+                        tr("game_details.install_after_download"),
+                        false,
+                    )
+                    .on_click(cx.listener(|page: &mut GamePage, _, _, cx| {
+                        if let Some(s) = page.download.settings.as_mut() {
+                            s.install_after = !s.install_after;
+                        }
+                        cx.notify();
+                    })),
+                )
+                .when(install_after, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(theme::SMALL_SIZE))
+                            .text_color(hex(theme::BODY))
+                            .child(tr("game_details.install_after_download_hint")),
+                    )
+                })
+            })
             .child(track_bounds(
                 super::torrent_step::download_button("download-start", starting, active, now)
                     .disabled(!can_start)

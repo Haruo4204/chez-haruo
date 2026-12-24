@@ -22,7 +22,7 @@ use hydra_core::api::HydraApi;
 use hydra_core::library_actions;
 use hydra_db::{Db, keys};
 use hydra_downloads::installer;
-use hydra_downloads::layout;
+use hydra_downloads::{layout, quiet_install};
 use serde_json::{Map, Value, json};
 
 use crate::app::{self, tr, tr_with};
@@ -37,6 +37,8 @@ const QUICK_INSTALLER_EXIT_MS: i64 = 15_000;
 /// How long a tracked installer counts as running before it can be
 /// launched again.
 const MAX_INSTALLER_TRACKING: Duration = Duration::from_secs(2 * 60 * 60);
+/// How often a setup that waits for a game to close looks again.
+const GAME_WAIT: Duration = Duration::from_secs(10);
 /// How often and how long the installed executable is polled for.
 const POLL_INTERVAL: Duration = Duration::from_secs(30);
 const POLL_DURATION_MS: i64 = 10 * 60_000;
@@ -163,6 +165,8 @@ struct Run {
     key: String,
     started_at: i64,
     wine_prefix: Option<PathBuf>,
+    /// Runs without its window: what it is started with.
+    quiet: Option<String>,
     /// The run has ended (its first end wins).
     finished: AtomicBool,
     /// The launch state is in the record.
@@ -231,8 +235,12 @@ fn handle_installer_exit(run: &Run, code: Option<i32>) {
             &[
                 ("installerRunning", json!(false)),
                 ("installerLaunched", json!(false)),
+                (quiet_install::FOLDER, Value::Null),
             ],
         );
+        if run.quiet.is_some() {
+            ui_thread::invoke(|cx| quiet_failed("downloads.quiet_stopped", cx));
+        }
         return;
     }
     let found = installer::search_and_bind_installed_executable(
@@ -262,7 +270,7 @@ fn handle_installer_exit(run: &Run, code: Option<i32>) {
         );
     }
     ui_thread::invoke(shell::reload_library);
-    if !found && exited_quickly {
+    if !found && exited_quickly && run.quiet.is_none() {
         return;
     }
     ui_thread::invoke(move |cx| installer_closed(found, cx));
@@ -447,13 +455,19 @@ fn spawn_tracked(
 /// Windows checks it first, and asking for administrator rights itself.
 #[cfg(windows)]
 fn execute_installer(path: &Path, run: &Arc<Run>) -> LaunchResult {
-    if hydra_core::test_mode::block("installer run") {
+    // a test of its own setup sets HYDRA_TEST_INSTALLER=1 to really run it
+    if std::env::var_os("HYDRA_TEST_INSTALLER").is_none()
+        && hydra_core::test_mode::block("installer run")
+    {
         let _ = (path, run);
         return (false, false);
     }
-    use hydra_launch::installer::{Started, start};
-    hydra_downloads::installer::mark_from_internet(path);
-    match start(path) {
+    use hydra_launch::installer::{Started, start_with};
+    // the test's own setup has nobody to answer Windows' question
+    if !hydra_core::test_mode::account_writes_blocked() {
+        hydra_downloads::installer::mark_from_internet(path);
+    }
+    match start_with(path, run.quiet.as_deref().unwrap_or_default()) {
         Started::Running(process) => {
             let run = run.clone();
             std::thread::spawn(move || run.on_exit(process.wait()));
@@ -480,7 +494,10 @@ fn execute_installer(path: &Path, run: &Arc<Run>) -> LaunchResult {
 
 #[cfg(target_os = "linux")]
 fn execute_installer(path: &Path, run: &Arc<Run>, proton_path: Option<PathBuf>) -> LaunchResult {
-    if hydra_core::test_mode::block("installer run") {
+    // a test of its own setup sets HYDRA_TEST_INSTALLER=1 to really run it
+    if std::env::var_os("HYDRA_TEST_INSTALLER").is_none()
+        && hydra_core::test_mode::block("installer run")
+    {
         let _ = (path, run);
         return (false, false);
     }
@@ -539,6 +556,7 @@ fn open_game_installer(
     shop: &str,
     object_id: &str,
     approved: Option<&Path>,
+    quiet: Option<Quiet>,
 ) -> bool {
     let key = keys::game(shop, object_id);
     let db = handles.db.clone();
@@ -580,6 +598,21 @@ fn open_game_installer(
         open_path(&game_path);
         return true;
     };
+    if let Some(quiet) = &quiet {
+        // "Installing" from now on: Windows may ask first, and wait
+        update_installer_state(
+            &db,
+            &key,
+            &[
+                (quiet_install::FOLDER, json!(quiet.folder)),
+                ("installerLaunched", json!(true)),
+                ("installerRunning", json!(true)),
+                ("installerStartedAt", json!(started_at)),
+                ("installerPath", json!(installer_path.to_string_lossy())),
+            ],
+        );
+        ui_thread::invoke(shell::reload_library);
+    }
     let run = Arc::new(Run {
         handles,
         shop: shop.to_string(),
@@ -587,6 +620,7 @@ fn open_game_installer(
         key: key.clone(),
         started_at,
         wine_prefix: prefix,
+        quiet: quiet.map(|quiet| quiet.arguments),
         finished: AtomicBool::new(false),
         recorded: Mutex::new(false),
         recorded_changed: Condvar::new(),
@@ -636,6 +670,17 @@ fn open_game_installer(
             );
         });
     }
+    if !launched && run.quiet.is_some() {
+        update_installer_state(
+            &db,
+            &key,
+            &[
+                ("installerLaunched", json!(false)),
+                ("installerRunning", json!(false)),
+                (quiet_install::FOLDER, Value::Null),
+            ],
+        );
+    }
     if launched {
         let running = tracked && !run.finished.load(Ordering::SeqCst);
         update_installer_state(
@@ -684,7 +729,7 @@ fn open_then(shop: &str, object_id: &str, binary_not_found: bool, _cx: &mut App)
         },
         move |(shop, object_id, path, whole, signer), cx| {
             let Some(path) = path else {
-                return launch_then(&shop, &object_id, None, binary_not_found);
+                return launch_then(&shop, &object_id, None, None, binary_not_found);
             };
             let installer = path.clone();
             super::installers::ask_to_run(
@@ -700,7 +745,9 @@ fn open_then(shop: &str, object_id: &str, binary_not_found: bool, _cx: &mut App)
                     super::safety::check(
                         whole.unwrap_or_else(|| path.clone()),
                         name,
-                        move |_, _| launch_then(&shop, &object_id, Some(path), binary_not_found),
+                        move |_, _| {
+                            launch_then(&shop, &object_id, Some(path), None, binary_not_found)
+                        },
                         cx,
                     );
                 },
@@ -709,12 +756,18 @@ fn open_then(shop: &str, object_id: &str, binary_not_found: bool, _cx: &mut App)
     );
 }
 
-fn launch_then(shop: &str, object_id: &str, approved: Option<PathBuf>, binary_not_found: bool) {
+fn launch_then(
+    shop: &str,
+    object_id: &str,
+    approved: Option<PathBuf>,
+    quiet: Option<Quiet>,
+    binary_not_found: bool,
+) {
     let handles = Handles::current();
     let (shop, object_id) = (shop.to_string(), object_id.to_string());
     ui_thread::spawn(
         "open-game-installer",
-        move || open_game_installer(handles, &shop, &object_id, approved.as_deref()),
+        move || open_game_installer(handles, &shop, &object_id, approved.as_deref(), quiet),
         move |launched, cx| {
             if !launched && binary_not_found && cfg!(target_os = "linux") {
                 crate::components::binary_not_found::show(cx);
@@ -725,6 +778,130 @@ fn launch_then(shop: &str, object_id: &str, approved: Option<PathBuf>, binary_no
             super::downloads::touch(cx);
         },
     );
+}
+
+/// A run without the setup's window.
+#[derive(Clone)]
+struct Quiet {
+    arguments: String,
+    folder: PathBuf,
+}
+
+/// What a finished download that wants to be installed needs.
+struct Prepared {
+    setup: PathBuf,
+    /// The download's own folder, whose files the setup unpacks.
+    whole: PathBuf,
+    /// None: this setup needs its window.
+    quiet: Option<Quiet>,
+}
+
+/// Once the download is done: installs it without the setup's window, if the
+/// user chose that when it started. Waits for running games to close; the
+/// antivirus reads the files first and Windows asks what it asks. When it
+/// can't, the Install button stays.
+pub fn install_when_wanted(game_id: &str) {
+    let handles = Handles::current();
+    let id = game_id.to_string();
+    ui_thread::spawn(
+        "quiet-install",
+        move || prepare_quiet(&handles, &id).map(|prepared| (id, prepared)),
+        |found, cx| {
+            let Some((id, prepared)) = found else { return };
+            let Some(quiet) = prepared.quiet else {
+                return quiet_failed("downloads.quiet_not_possible", cx);
+            };
+            let name = prepared
+                .setup
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            super::safety::check(
+                prepared.whole,
+                name,
+                move |_, cx| {
+                    toast::show(
+                        toast::Kind::Success,
+                        tr("downloads.quiet_started_title"),
+                        Some(tr("downloads.quiet_started")),
+                        10_000,
+                        cx,
+                    );
+                    if let Some((shop, object_id)) = id.split_once(':') {
+                        launch_then(shop, object_id, Some(prepared.setup), Some(quiet), false);
+                    }
+                },
+                cx,
+            );
+        },
+    );
+}
+
+/// The ones that still waited when the app closed.
+pub fn install_waiting() {
+    let downloads: Vec<(String, Map<String, Value>)> =
+        app::db().entries(keys::DOWNLOADS).unwrap_or_default();
+    for (id, download) in downloads {
+        if is_waiting(&download) {
+            install_when_wanted(&id);
+        }
+    }
+}
+
+/// Done and unpacked, and to be installed by itself.
+fn is_waiting(download: &Map<String, Value>) -> bool {
+    let is = |key: &str| download.get(key).and_then(Value::as_bool) == Some(true);
+    is(quiet_install::WANTED)
+        && !is("extracting")
+        && download.get("progress").and_then(Value::as_f64) == Some(1.0)
+        && download.get("status").and_then(Value::as_str) != Some("removed")
+}
+
+fn prepare_quiet(handles: &Handles, id: &str) -> Option<Prepared> {
+    let wanted = || layout::get(&handles.db, id).filter(is_waiting);
+    wanted()?;
+    // a setup slows a game down, and one from elsewhere stays away from it
+    while !super::games::running_keys().is_empty() {
+        std::thread::sleep(GAME_WAIT);
+    }
+    // it may have been removed meanwhile
+    let download = wanted()?;
+    update_installer_state(&handles.db, id, &[(quiet_install::WANTED, json!(false))]);
+    let setup = installer::find_download_installer(Some(&download))?;
+    let game: Option<Map<String, Value>> = handles.db.get_in(keys::GAMES, id);
+    if has_executable(game.as_ref()) {
+        return None;
+    }
+    let title = game
+        .as_ref()
+        .and_then(|game| game.get("title")?.as_str())
+        .unwrap_or_default();
+    let quiet = quiet_install::maker(&setup)
+        .filter(|_| cfg!(windows))
+        .and_then(|maker| {
+            let folder = quiet_install::folder(&download, title)?;
+            Some(Quiet {
+                arguments: quiet_install::arguments(maker, &folder),
+                folder,
+            })
+        });
+    Some(Prepared {
+        whole: installer::download_folder_path(&download)?,
+        setup,
+        quiet,
+    })
+}
+
+/// It didn't install by itself: the Install button is still there.
+fn quiet_failed(why: &str, cx: &mut App) {
+    toast::show(
+        toast::Kind::Warning,
+        tr("downloads.quiet_failed_title"),
+        Some(tr(why)),
+        toast::DEFAULT_MS,
+        cx,
+    );
+    shell::reload_library(cx);
 }
 
 /// Whether the download has an installer (blocking).
@@ -1143,7 +1320,7 @@ pub fn dev_seed(cx: &mut App) {
     let db = app::db();
     let key = keys::game("custom", "dev-installer");
     let game = json!({
-        "title": "Installer test",
+        "title": std::env::var("HYDRA_DEV_INSTALLER_TITLE").unwrap_or("Installer test".into()),
         "shop": "custom",
         "objectId": "dev-installer",
         "remoteId": null,
@@ -1175,6 +1352,7 @@ pub fn dev_seed(cx: &mut App) {
         "extracting": false,
         "shouldSeed": false,
         "automaticallyExtract": false,
+        (quiet_install::WANTED): std::env::var_os("HYDRA_DEV_INSTALLER_QUIET").is_some(),
     });
     if layout::get(&db, &key).is_none()
         && let Some(download) = download.as_object()
@@ -1196,6 +1374,7 @@ pub fn dev_seed(cx: &mut App) {
         layout::put(&db, &download);
     }
     shell::reload_library(cx);
+    // HYDRA_DEV_INSTALLER_QUIET=1: it still waits to be installed by itself
     if std::env::var_os("HYDRA_DEV_INSTALLER_OPEN").is_none() {
         return;
     }

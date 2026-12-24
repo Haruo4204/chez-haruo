@@ -1439,6 +1439,16 @@ impl SettingsPage {
                         true,
                         cx,
                     ))
+                    .when(cfg!(windows), |d| {
+                        d.child(self.hinted_check(
+                            "installAfterDownloadByDefault",
+                            tr("settings.install_after_download"),
+                            Some(tr("settings.install_after_download_hint")),
+                            pref_bool(&p, "installAfterDownloadByDefault"),
+                            true,
+                            cx,
+                        ))
+                    })
                     .when(cfg!(any(windows, target_os = "linux")), |d| {
                         d.child(self.check(
                             "createStartMenuShortcut",

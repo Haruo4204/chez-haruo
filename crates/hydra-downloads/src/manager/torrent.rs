@@ -575,6 +575,7 @@ impl Manager {
             let id = id.clone();
             std::thread::spawn(move || {
                 this.bind_executable(&id);
+                this.emit(Event::Ready { game_id: id });
             });
         }
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
@@ -853,6 +854,7 @@ mod own_folder_tests {
             parts: None,
             automatically_extract: true,
             automatically_delete_archive_files: true,
+            install_after: false,
             file_size: None,
             file_indices: None,
             selected_files_size: None,

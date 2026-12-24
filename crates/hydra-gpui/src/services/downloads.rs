@@ -83,6 +83,7 @@ pub fn init(cx: &mut App) {
     super::prefs::dev_seed();
     // the installers a quit interrupted, before the downloads start
     super::installer::recover_interrupted(super::installer::Handles::current());
+    super::installer::install_waiting();
     std::thread::Builder::new()
         .name("downloads-bootstrap".into())
         .spawn(move || {
@@ -349,6 +350,7 @@ fn on_event(event: Event, cx: &mut App) {
             log::info!("[Downloads] {game_id} complete: {title}");
             crate::services::notify::download_complete(&game_id);
         }
+        Event::Ready { game_id } => super::installer::install_when_wanted(&game_id),
         Event::ArchiveDeletionPrompt(paths) => archive_deletion_prompt(paths, cx),
     }
 }

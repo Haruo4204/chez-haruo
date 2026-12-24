@@ -73,7 +73,10 @@ pub fn init(cx: &mut App) {
     // a test run never starts the process watcher: a game the user plays
     // meanwhile would write lastTimePlayed / playtime (into the data copy
     // and, through track_playtime_in, the account)
-    if hydra_core::test_mode::block("process watcher") {
+    // (HYDRA_TEST_GAMES=1 starts it for a run on made-up data)
+    if std::env::var_os("HYDRA_TEST_GAMES").is_none()
+        && hydra_core::test_mode::block("process watcher")
+    {
         return;
     }
     let core = app::core();

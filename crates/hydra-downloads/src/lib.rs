@@ -22,6 +22,7 @@ pub mod http;
 pub mod installer;
 pub mod layout;
 pub mod manager;
+pub mod quiet_install;
 pub mod range_state;
 pub mod removal;
 pub mod throttle;

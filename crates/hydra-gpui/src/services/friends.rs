@@ -17,6 +17,7 @@ use crate::{app, ui_thread};
 
 const KEPT: &str = "friendsAccount";
 /// The play times friends were last told, so passing 100 hours is news once.
+const OTHERS: &str = "friendsSeeOtherGames";
 const TOLD: &str = "friendsHours";
 /// The play times go out at most so often.
 const GAMES_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -164,6 +165,25 @@ fn look(cx: &mut App) {
     });
 }
 
+/// Whether friends may see games from outside a store. Kept on this PC.
+pub fn shows_others() -> bool {
+    app::db().get(OTHERS) == Some(true)
+}
+
+pub fn show_others(on: bool, cx: &mut App) {
+    if let Err(error) = app::db().put(OTHERS, &on) {
+        log::warn!("[Friends] the choice isn't kept: {error}");
+    }
+    if let Some(friends) = entity(cx) {
+        friends.update(cx, |friends, cx| {
+            // the games are told again, with or without them
+            friends.games = None;
+            cx.notify();
+        });
+    }
+    look(cx);
+}
+
 fn playing(cx: &App) -> Option<(String, String)> {
     let games = super::games::entity(cx)?;
     let games = games.read(cx);
@@ -171,7 +191,7 @@ fn playing(cx: &App) -> Option<(String, String)> {
     shown
         .filter_map(|id| id.split_once(':'))
         .filter_map(|(shop, id)| app::find_library_game(shop, id))
-        .find_map(|group| friends::shown_game(&group.game.0))
+        .find_map(|group| friends::shown_game(&group.game.0, shows_others()))
 }
 
 /// A game started: news for friends, if it came from a store.
@@ -179,7 +199,7 @@ pub fn on_game_opened(id: &str, cx: &mut App) {
     let game = id
         .split_once(':')
         .and_then(|(shop, id)| app::find_library_game(shop, id))
-        .and_then(|group| friends::shown_game(&group.game.0));
+        .and_then(|group| friends::shown_game(&group.game.0, shows_others()));
     if let Some(game) = game {
         tell("started", game, String::new(), cx);
     }
@@ -187,7 +207,8 @@ pub fn on_game_opened(id: &str, cx: &mut App) {
 
 pub fn on_unlocked(notice: &hydra_core::achievement_watcher::UnlockNotice, cx: &mut App) {
     let (shop, id) = &notice.game;
-    let game = app::find_library_game(shop, id).and_then(|g| friends::shown_game(&g.game.0));
+    let game = app::find_library_game(shop, id)
+        .and_then(|g| friends::shown_game(&g.game.0, shows_others()));
     let Some(game) = game else { return };
     if notice.total_count > 0 && notice.unlocked_count == notice.total_count {
         tell("finished", game, String::new(), cx);
@@ -238,7 +259,7 @@ fn tell_games(cx: &mut App) {
     let mut games: Games = library
         .iter()
         .filter_map(|group| {
-            let (game, title) = friends::shown_game(&group.game.0)?;
+            let (game, title) = friends::shown_game(&group.game.0, shows_others())?;
             let minutes = (group.game.displayed_play_time() / 60_000.0) as i64;
             Some((game, title, if shows.hours { minutes } else { 0 }))
         })

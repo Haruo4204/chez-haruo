@@ -163,7 +163,20 @@ impl Account {
             })
             .into_any_element()
         });
-        panel::rows(rows.into()).into_any_element()
+        let seen = shows.online && (shows.game || shows.hours || shows.shared);
+        let on = service::shows_others();
+        let others = panel::switch_row(
+            "show_others",
+            on && seen,
+            tr("friends.show_others"),
+            Some(tr("friends.show_others_hint")),
+            !seen,
+        )
+        .when(seen, |d| {
+            d.on_click(move |_, _, cx| service::show_others(!on, cx))
+        })
+        .into_any_element();
+        panel::rows(rows.into_iter().chain([others]).collect()).into_any_element()
     }
 
     fn blocked(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
