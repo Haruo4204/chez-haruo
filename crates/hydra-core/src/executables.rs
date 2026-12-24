@@ -647,7 +647,10 @@ pub fn search_and_bind(db: &Db, api: &HydraApi, shop: &str, object_id: &str) -> 
         .unwrap_or_default();
     let folder = Path::new(download_path).join(folder_name);
     if !api.is_online() {
-        let title = game.get("title").and_then(Value::as_str).unwrap_or_default();
+        let title = game
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let found = crate::local_games::ready_program(&folder, title)?;
         return bind(db, &key, &found.to_string_lossy());
     }

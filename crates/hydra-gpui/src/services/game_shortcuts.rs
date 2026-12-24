@@ -10,8 +10,11 @@
 //!
 //! `HYDRA_SHORTCUTS_PATH=<folder>` puts every shortcut under
 //! `<folder>/Desktop` and `<folder>/Start Menu/Programs` instead of the real
-//! ones. Test runs (`HYDRA_LIBRARY_SYNC_DRY_RUN`) without it skip the
-//! shortcuts of a found executable.
+//! ones. Test runs (`HYDRA_LIBRARY_SYNC_DRY_RUN`, `HYDRA_TEST_MODE`) without
+//! it write none.
+//!
+//! A shortcut of the same name that something else made (Steam's own, say)
+//! is left alone: ours then gets the app's name after the game's.
 
 use std::path::{Path, PathBuf};
 
@@ -52,6 +55,9 @@ fn output_dir(location: Location) -> Option<PathBuf> {
             Location::Desktop => root.join("Desktop"),
             Location::StartMenu => root.join("Start Menu").join("Programs"),
         });
+    }
+    if hydra_core::test_mode::block("shortcut in the real folders") {
+        return None;
     }
     if cfg!(windows) && location == Location::StartMenu {
         return std::env::var_os("APPDATA").map(|a| {
@@ -141,6 +147,30 @@ pub fn create(
     })
 }
 
+/// Whether the file is missing, or a shortcut this app wrote (it holds a
+/// link of `deep_link`'s kind, as text in either encoding).
+fn replaceable(file: &Path, deep_link: &str) -> bool {
+    if !file.exists() {
+        return true;
+    }
+    let kind = deep_link.split('?').next().unwrap_or(deep_link);
+    std::fs::read(file).is_ok_and(|bytes| {
+        let text: Vec<u8> = bytes.into_iter().filter(|b| *b != 0).collect();
+        text.windows(kind.len()).any(|w| w == kind.as_bytes())
+    })
+}
+
+/// `name`, or with the app's name after it when another program has a
+/// shortcut of that name in `output`; None when both are taken.
+fn free_name(output: &Path, name: &str, deep_link: &str, extensions: &[&str]) -> Option<String> {
+    let ours = format!("{name} ({})", hydra_brand::name!());
+    [name.to_string(), ours].into_iter().find(|name| {
+        extensions
+            .iter()
+            .all(|ext| replaceable(&output.join(format!("{name}.{ext}")), deep_link))
+    })
+}
+
 /// One shortcut in `output` that opens the deep link: an `.url` internet
 /// shortcut on Windows (a `.lnk` running `executable <deep link>` when the
 /// protocol isn't registered to this executable), a `.desktop` launcher
@@ -153,6 +183,7 @@ fn write_shortcut(
     executable: &Path,
 ) -> Result<PathBuf, ()> {
     if cfg!(windows) {
+        let name = free_name(output, name, deep_link, &["lnk", "url"]).ok_or(())?;
         let link = output.join(format!("{name}.lnk"));
         let url = output.join(format!("{name}.url"));
         let _ = std::fs::remove_file(&link);
@@ -169,6 +200,7 @@ fn write_shortcut(
     }
 
     if cfg!(target_os = "linux") {
+        let name = free_name(output, name, deep_link, &["desktop"]).ok_or(())?;
         let file = output.join(format!("{name}.desktop"));
         let quote = |v: &str| format!("\"{}\"", v.replace('"', "\\\""));
         let mut content = format!(
@@ -545,7 +577,31 @@ pub fn create_all_with_toast(
 
 #[cfg(test)]
 mod tests {
-    use super::internet_shortcut;
+    use super::{free_name, internet_shortcut};
+
+    #[test]
+    fn another_programs_shortcut_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("chezharuo-shortcuts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = "chezharuo://run?shop=steam&objectId=252490";
+        let name = || free_name(&dir, "Rust", link, &["lnk", "url"]);
+        assert_eq!(name().as_deref(), Some("Rust"));
+
+        // one of ours is replaced, whichever encoding it was written in
+        for icon in ["C:\\icon.ico", "C:\\Jo\u{e3}o\\icon.ico"] {
+            std::fs::write(dir.join("Rust.url"), internet_shortcut(link, icon)).unwrap();
+            assert_eq!(name().as_deref(), Some("Rust"));
+        }
+
+        // Steam's stays
+        let steam = b"[InternetShortcut]\r\nURL=steam://rungameid/252490\r\n";
+        std::fs::write(dir.join("Rust.url"), steam).unwrap();
+        let ours = format!("Rust ({})", hydra_brand::name!());
+        assert_eq!(name(), Some(ours.clone()));
+        std::fs::write(dir.join(format!("{ours}.lnk")), "someone else's").unwrap();
+        assert_eq!(name(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn internet_shortcut_keeps_non_ascii_icon_paths() {

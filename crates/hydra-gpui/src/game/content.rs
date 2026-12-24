@@ -17,7 +17,7 @@ use crate::theme::{self, Tween, black, ease, hex, white};
 
 const DESCRIPTION_PARAGRAPH_GAP: f32 = 8.;
 /// The long description's height until it is unfolded.
-const FOLDED_HEIGHT: f32 = 300.0;
+const FOLDED_HEIGHT: f32 = 560.0;
 
 pub(super) fn cover_rect(b: Bounds<gpui::Pixels>, aspect: f32) -> Bounds<gpui::Pixels> {
     let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));

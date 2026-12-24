@@ -404,6 +404,16 @@ impl GamePage {
             }
             return;
         }
+        // the store's own name, which the page has
+        if !ONLINE_SERVICES {
+            let k = key(&o.shop, &o.object_id);
+            let title = self.details.as_ref().map(|d| d.name.trim().to_string());
+            match title.filter(|t| !t.is_empty()) {
+                Some(title) => self.set_title(&k, &title, cx),
+                None => toast::error(tr("game_details.edit_game_modal_failed"), cx),
+            }
+            return;
+        }
         o.title_busy = true;
         let (shop, object_id) = (o.shop.clone(), o.object_id.clone());
         let (db, api) = (app::db(), app::api());

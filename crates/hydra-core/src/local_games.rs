@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hydra_db::{Db, keys};
 use serde_json::{Map, Value, json};
@@ -597,6 +598,150 @@ pub fn find() -> Vec<LocalGame> {
     without_duplicates(found)
 }
 
+/// Folders of a drive that hold games' folders, not one game.
+fn is_container(name: &str) -> bool {
+    ["games", "program files", "program files (x86)", "xboxgames"]
+        .iter()
+        .any(|container| name.eq_ignore_ascii_case(container))
+}
+
+/// Folders of a drive that are Windows' own.
+fn is_system(name: &str) -> bool {
+    name.starts_with(['$', '.'])
+        || [
+            "windows",
+            "programdata",
+            "users",
+            "system volume information",
+            "recovery",
+            "perflogs",
+        ]
+        .iter()
+        .any(|system| name.eq_ignore_ascii_case(system))
+}
+
+/// The game each folder in `folder` holds, or the one `folder` itself is (a
+/// program right in it), apart from the `known` ones.
+fn folder_games(folder: &Path, known: &[LocalGame], cancel: &AtomicBool) -> Vec<LocalGame> {
+    let entries: Vec<PathBuf> = std::fs::read_dir(folder)
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default();
+    let program = |path: &PathBuf| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            && path.is_file()
+            && !path
+                .file_stem()
+                .is_some_and(|stem| is_helper(&stem.to_string_lossy()))
+    };
+    let mut games = Vec::new();
+    if folder.parent().is_some() && entries.iter().any(program) {
+        if !holds_games(folder, known) {
+            games.extend(from_folder(folder, None, None));
+        }
+        return games;
+    }
+    for path in entries.into_iter().filter(|path| path.is_dir()) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let name = folder_name(&path).unwrap_or_default();
+        if is_system(&name) || executables::is_redistributable_directory(&name) {
+            continue;
+        }
+        if is_container(&name) {
+            games.extend(folder_games(&path, known, cancel));
+        } else if !holds_games(&path, known) {
+            games.extend(from_folder(&path, None, None));
+        }
+    }
+    games
+}
+
+/// The installed games in the picked `folders` that the library doesn't have,
+/// removed ones too: the user looks for them again.
+pub fn find_in(db: &Db, folders: &[PathBuf], cancel: &AtomicBool) -> Vec<LocalGame> {
+    let library: HashMap<String, Obj> = db
+        .entries(keys::GAMES)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, game): &(String, Obj)| {
+            game.get("isDeleted").and_then(Value::as_bool) != Some(true)
+        })
+        .collect();
+    not_in_library(&library, folders, &find(), cancel)
+}
+
+fn not_in_library(
+    library: &HashMap<String, Obj>,
+    folders: &[PathBuf],
+    known: &[LocalGame],
+    cancel: &AtomicBool,
+) -> Vec<LocalGame> {
+    let programs: HashSet<String> = library
+        .values()
+        .filter_map(|game| game.get("executablePath").and_then(Value::as_str))
+        .map(path_key)
+        .collect();
+    let mut found = Vec::new();
+    for folder in folders {
+        let start = format!(
+            "{}\\",
+            path_key(&folder.to_string_lossy()).trim_end_matches('\\')
+        );
+        found.extend(
+            known
+                .iter()
+                .filter(|game| path_key(&game.executable.to_string_lossy()).starts_with(&start))
+                .cloned(),
+        );
+        found.extend(folder_games(folder, known, cancel));
+    }
+    let mut found = without_duplicates(found);
+    found.retain(|game| {
+        !library.contains_key(&game.id())
+            && !programs.contains(&path_key(&game.executable.to_string_lossy()))
+    });
+    found.sort_by_key(|game| game.title.to_lowercase());
+    found
+}
+
+/// Adds games the user picked from [`find_in`]'s. Returns the added ones'
+/// shops and ids, with each game.
+pub fn add(db: &Db, games: Vec<LocalGame>) -> Vec<(String, String, LocalGame)> {
+    let steam = steam_apps::steam_location();
+    library_actions::with_write_lock(|| {
+        let mut seen: Vec<String> = db.get(SEEN_KEY).unwrap_or_default();
+        let mut added = Vec::new();
+        for game in games {
+            let result = match &game.steam_id {
+                Some(app_id) => add_steam(db, steam.as_deref(), &game, app_id)
+                    .map(|()| ("steam".to_string(), app_id.clone()))
+                    .map_err(|e| e.to_string()),
+                None => scan::add_custom_game(db, &game.title, &game.executable.to_string_lossy())
+                    .map(|(id, _)| ("custom".to_string(), id))
+                    .map_err(|e| e.to_string()),
+            };
+            match result {
+                Ok((shop, object_id)) => {
+                    let id = game.id();
+                    if !seen.contains(&id) {
+                        seen.push(id);
+                    }
+                    added.push((shop, object_id, game));
+                }
+                Err(error) => log::error!("[LocalGames] Couldn't add {}: {error}", game.title),
+            }
+        }
+        if !added.is_empty()
+            && let Err(error) = db.put(SEEN_KEY, &seen)
+        {
+            log::error!("[LocalGames] Couldn't save the scan's list: {error}");
+        }
+        added
+    })
+}
+
 fn without_duplicates(games: Vec<LocalGame>) -> Vec<LocalGame> {
     let mut seen = HashSet::new();
     games
@@ -850,9 +995,47 @@ mod tests {
         drive.file("Games/Empty/readme.txt", 10);
         drive.file("XboxGames/Halo/Content/gamelaunchhelper.exe", 10);
         drive.file("XboxGames/GameSave/data.bin", 10);
-        let mut titles: Vec<String> = drive_games(&drive.0, &[]).into_iter().map(|g| g.title).collect();
+        let mut titles: Vec<String> = drive_games(&drive.0, &[])
+            .into_iter()
+            .map(|g| g.title)
+            .collect();
         titles.sort();
         assert_eq!(titles, ["Halo", "My Game"]);
+    }
+
+    #[test]
+    fn finds_games_in_a_picked_folder() {
+        let picked = Folder::new();
+        let mine = picked.file("My Game/bin/MyGame.exe", 10);
+        picked.file("Games/Other Game/Other.exe", 10);
+        picked.file("Empty/readme.txt", 10);
+        picked.file("Windows/explorer.exe", 10);
+        let store = picked.file("Store Game/Store.exe", 10);
+        let known = [game(&store, Some("7"))];
+        let cancel = AtomicBool::new(false);
+        let titles = |library: &HashMap<String, Obj>, folder: &Path| -> Vec<String> {
+            not_in_library(library, &[folder.to_path_buf()], &known, &cancel)
+                .into_iter()
+                .map(|g| g.title)
+                .collect()
+        };
+        let mut library = HashMap::new();
+        assert_eq!(
+            titles(&library, &picked.0),
+            ["Game", "My Game", "Other Game"]
+        );
+        // the game's own folder is one game
+        assert_eq!(
+            titles(&library, &picked.0.join("Games/Other Game")),
+            ["Other Game"]
+        );
+        // what the library has isn't listed again
+        let Value::Object(have) = json!({ "executablePath": mine.to_string_lossy() }) else {
+            unreachable!()
+        };
+        library.insert("custom:1".into(), have);
+        library.insert("steam:7".into(), Obj::new());
+        assert_eq!(titles(&library, &picked.0), ["Other Game"]);
     }
 
     #[test]

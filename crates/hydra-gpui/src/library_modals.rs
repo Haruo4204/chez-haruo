@@ -15,6 +15,8 @@ use gpui::{
     div, millis, prelude::*, px, svg,
 };
 use gpui_elements::editable_text::{EditableTextState, TextChanged};
+use hydra_core::config::ONLINE_SERVICES;
+use hydra_core::local_games::{self, LocalGame};
 use hydra_core::scan::{self, Ambiguous, FoundGame, ScanResult};
 use hydra_media::images::{self as media, Op};
 
@@ -47,6 +49,8 @@ struct Scan {
     cancel: Option<Arc<AtomicBool>>,
     result: Option<ScanResult>,
     pending: Vec<Ambiguous>,
+    /// The games `pending` lists when they were found without a server.
+    found: Vec<LocalGame>,
     /// executable path -> picked object id
     picks: HashMap<String, String>,
     resolving: bool,
@@ -71,6 +75,75 @@ pub struct LibraryModals {
     _sub: gpui::Subscription,
 }
 
+fn found_game((shop, object_id, game): (String, String, LocalGame)) -> FoundGame {
+    FoundGame {
+        title: game.title,
+        executable_path: game.executable.to_string_lossy().into_owned(),
+        icon_url: None,
+        shop,
+        object_id,
+    }
+}
+
+/// The scan without a server (blocking): the launchers' games are added, the
+/// picked folders' ones are offered, each to be confirmed.
+fn scan_locally(
+    db: &hydra_db::Db,
+    folders: &[PathBuf],
+    manual: bool,
+    cancel: &AtomicBool,
+) -> (ScanResult, Vec<LocalGame>) {
+    if !manual {
+        let games = |db: &hydra_db::Db| -> Vec<(String, serde_json::Value)> {
+            db.entries(hydra_db::keys::GAMES).unwrap_or_default()
+        };
+        let before: std::collections::HashSet<String> =
+            games(db).into_iter().map(|(key, _)| key).collect();
+        local_games::sync(db);
+        crate::services::game_icons::fill_missing(db);
+        let added: Vec<FoundGame> = games(db)
+            .into_iter()
+            .filter(|(key, _)| !before.contains(key))
+            .filter_map(|(key, game)| {
+                let text = |field: &str| game.get(field)?.as_str().map(str::to_string);
+                let (shop, object_id) = key.split_once(':')?;
+                Some(FoundGame {
+                    title: text("title")?,
+                    executable_path: text("executablePath").unwrap_or_default(),
+                    icon_url: text("iconUrl"),
+                    shop: shop.to_string(),
+                    object_id: object_id.to_string(),
+                })
+            })
+            .collect();
+        let total = added.len();
+        let result = ScanResult {
+            added,
+            total,
+            ..Default::default()
+        };
+        return (result, Vec::new());
+    }
+    let found = local_games::find_in(db, folders, cancel);
+    let ambiguous: Vec<Ambiguous> = found
+        .iter()
+        .map(|game| Ambiguous {
+            executable_path: game.executable.to_string_lossy().into_owned(),
+            choices: vec![scan::Choice {
+                object_id: game.title.clone(),
+                title: game.title.clone(),
+                icon_url: None,
+            }],
+        })
+        .collect();
+    let result = ScanResult {
+        total: ambiguous.len(),
+        ambiguous,
+        ..Default::default()
+    };
+    (result, found)
+}
+
 struct LibraryModalsGlobal(Entity<LibraryModals>);
 
 impl Global for LibraryModalsGlobal {}
@@ -89,7 +162,9 @@ pub fn install(cx: &mut App) {
             custom_adding: false,
             auto_title: String::new(),
             scan: Scan {
-                manual: !cfg!(windows),
+                // the launchers' games are found when the app starts: this
+                // window is for the user's own folders
+                manual: !cfg!(windows) || !ONLINE_SERVICES,
                 add_to_library: true,
                 ..Default::default()
             },
@@ -760,6 +835,10 @@ impl LibraryModals {
         ui_thread::spawn(
             "scan-games",
             move || {
+                if !ONLINE_SERVICES {
+                    let (result, found) = scan_locally(&db, &folders, manual, &cancel);
+                    return (Ok(result), found, cancel.load(Ordering::Relaxed));
+                }
                 let result = scan::run(
                     &db,
                     &api,
@@ -773,10 +852,13 @@ impl LibraryModals {
                 if let Ok(result) = &result {
                     crate::services::achievements::after_scan(&result.linked, &result.added);
                 }
-                (result, cancel.load(Ordering::Relaxed))
+                (result, Vec::new(), cancel.load(Ordering::Relaxed))
             },
-            move |(result, cancelled), cx| {
-                let _ = weak.update(cx, |m, cx| m.finish_scan(result, cancelled, cx));
+            move |(result, found, cancelled), cx| {
+                let _ = weak.update(cx, |m, cx| {
+                    m.scan.found = found;
+                    m.finish_scan(result, cancelled, cx)
+                });
             },
         );
     }
@@ -835,11 +917,22 @@ impl LibraryModals {
         self.scan.resolving = true;
         cx.notify();
         let (db, api) = (app::db(), app::api());
+        let found = std::mem::take(&mut self.scan.found);
         let weak = cx.entity().downgrade();
         ui_thread::spawn(
             "scan-add-picks",
             move || {
-                let added = scan::add_picks(&db, &api, &picks);
+                let added = if ONLINE_SERVICES {
+                    scan::add_picks(&db, &api, &picks)
+                } else {
+                    let picked = found.into_iter().filter(|game| {
+                        let program = game.executable.to_string_lossy();
+                        picks.iter().any(|(_, path)| *path == program)
+                    });
+                    let added = local_games::add(&db, picked.collect());
+                    crate::services::game_icons::fill_missing(&db);
+                    added.into_iter().map(found_game).collect()
+                };
                 crate::services::achievements::after_scan(&[], &added);
                 added
             },
@@ -1111,7 +1204,8 @@ impl LibraryModals {
                     }),
             );
         }
-        if !has_result && !scanning {
+        // without a server every game found is confirmed by hand
+        if !has_result && !scanning && ONLINE_SERVICES {
             body = body.child(
                 checkbox(
                     "scan-add-to-library",
@@ -1197,7 +1291,12 @@ impl LibraryModals {
                             .items_center()
                             .gap(px(8.))
                             .on_click(cx.listener(move |m, _, _, cx| {
-                                m.scan.picks.insert(path.clone(), object_id.clone());
+                                // a second click lets go of it
+                                if m.scan.picks.get(&path) == Some(&object_id) {
+                                    m.scan.picks.remove(&path);
+                                } else {
+                                    m.scan.picks.insert(path.clone(), object_id.clone());
+                                }
                                 cx.notify();
                             }))
                             .when(has_icon, |d| {
@@ -1259,7 +1358,11 @@ impl LibraryModals {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hex(theme::BODY))
                             .child(app::i18n().t_count(
-                                "header.scan_games_ambiguous_title",
+                                if ONLINE_SERVICES {
+                                    "header.scan_games_ambiguous_title"
+                                } else {
+                                    "header.scan_games_found_title"
+                                },
                                 count as f64,
                                 &[],
                             )),
@@ -1268,7 +1371,11 @@ impl LibraryModals {
                         div()
                             .text_size(px(theme::SMALL_SIZE))
                             .text_color(hex(theme::SUBTLE))
-                            .child(tr("header.scan_games_ambiguous_hint")),
+                            .child(tr(if ONLINE_SERVICES {
+                                "header.scan_games_ambiguous_hint"
+                            } else {
+                                "header.scan_games_found_hint"
+                            })),
                     )
                     .child(list_box("scan-pending", 260., 16., rows, window, cx)),
             );

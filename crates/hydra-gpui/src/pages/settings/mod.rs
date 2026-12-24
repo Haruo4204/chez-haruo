@@ -170,7 +170,12 @@ impl SettingsPage {
         let speed_focus = max_speed.read(cx).focus_handle(cx);
         let url_focus = trackers_url.read(cx).focus_handle(cx);
         let mut subs = vec![
-            // the speed limit is saved when its field loses focus
+            // the speed limit is saved while typing, and tidied up when its
+            // field loses focus (a click on a checkbox doesn't take it)
+            cx.subscribe(
+                &max_speed,
+                |page: &mut SettingsPage, _, _: &TextChanged, cx| page.save_max_speed(cx),
+            ),
             cx.on_focus_out(&speed_focus, window, |page: &mut SettingsPage, _, _, cx| {
                 page.commit_max_speed(cx)
             }),
@@ -589,21 +594,34 @@ impl SettingsPage {
         );
     }
 
-    /// Saves the speed limit field's value (it lost focus).
-    fn commit_max_speed(&mut self, cx: &mut Context<Self>) {
+    /// Saves the limit as it is typed, the text left as it is. A limit shown
+    /// rounded (another unit) isn't a new one.
+    fn save_max_speed(&mut self, cx: &mut Context<Self>) {
         let p = prefs::get();
         let megabytes = prefs::flag(&p, "showDownloadSpeedInMegabytes");
+        let stored = p
+            .get("maxDownloadSpeedBytesPerSecond")
+            .and_then(Value::as_f64)
+            .filter(|v| *v > 0.0);
         let text = self.max_speed.read(cx).as_str().to_string();
-        let bytes = logic::parse_limit(&text, megabytes).unwrap_or(None);
-        prefs::update(
-            Map::from_iter([(
-                "maxDownloadSpeedBytesPerSecond".to_string(),
-                bytes.map_or(Value::Null, |b| json!(b)),
-            )]),
-            cx,
-        );
-        let shown = bytes
-            .map(|b| logic::format_limit(b as f64, megabytes))
+        if let Some(bytes) = logic::changed_limit(&text, stored, megabytes) {
+            let value = bytes.map_or(Value::Null, |b| json!(b));
+            let change = ("maxDownloadSpeedBytesPerSecond".to_string(), value);
+            prefs::update(Map::from_iter([change]), cx);
+        }
+    }
+
+    /// Saves the speed limit field's value and shows it as it was read (it
+    /// lost focus).
+    fn commit_max_speed(&mut self, cx: &mut Context<Self>) {
+        self.save_max_speed(cx);
+        let p = prefs::get();
+        let megabytes = prefs::flag(&p, "showDownloadSpeedInMegabytes");
+        let shown = p
+            .get("maxDownloadSpeedBytesPerSecond")
+            .and_then(Value::as_f64)
+            .filter(|v| *v > 0.0)
+            .map(|b| logic::format_limit(b, megabytes))
             .unwrap_or_default();
         self.max_speed.update(cx, |t, cx| {
             if t.as_str() != shown {

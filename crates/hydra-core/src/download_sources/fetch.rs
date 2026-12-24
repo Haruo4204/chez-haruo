@@ -95,7 +95,10 @@ pub fn fetch(url: &str, etag: Option<&str>, path: &Path) -> Result<Fetched, Fetc
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(FETCH_TIMEOUT)
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                let secure = attempt.previous().last().is_some_and(|url| url.scheme() == "https");
+                let secure = attempt
+                    .previous()
+                    .last()
+                    .is_some_and(|url| url.scheme() == "https");
                 if attempt.previous().len() > MAX_REDIRECTS {
                     attempt.error("too many redirects")
                 } else if secure && attempt.url().scheme() != "https" {

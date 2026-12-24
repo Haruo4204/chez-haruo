@@ -544,6 +544,8 @@ pub struct GamePage {
     /// page is scrolled away from it.
     section_picked: Option<(&'static str, f32)>,
     desc_expanded: bool,
+    /// Recommended and the notes are shown too, not only the minimum.
+    requirements_open: bool,
     desc_open: Tween,
     sections: Vec<(&'static str, bool, Tween)>,
     /// Each sidebar section's chevron, turning 0.2s with its open state.
@@ -850,6 +852,7 @@ impl GamePage {
             install_asked: false,
             bar: Tween::new(0.0, 220.0, |t| theme::cubic_bezier(0.33, 1.0, 0.68, 1.0, t)),
             desc_expanded: false,
+            requirements_open: false,
             desc_open: Tween::new(0.0, 320.0, |t| theme::cubic_bezier(0.22, 1.0, 0.36, 1.0, t)),
             section_chevrons: Default::default(),
             sections: [
@@ -1068,9 +1071,9 @@ impl GamePage {
     pub fn set_entry(&mut self, entry: Option<Presentation>, cx: &mut Context<Self>) {
         let first = self.entry.is_none() && entry.is_some();
         self.entry = entry;
-        // a page opened before its library row loaded (no title in the
-        // route): the title from the game's library row
-        if self.title.is_empty()
+        // the library row can load after the page and the store's details: its
+        // name is the one shown
+        if (first || self.title.is_empty())
             && let Some(title) = self
                 .entry
                 .as_ref()
@@ -1434,7 +1437,15 @@ impl GamePage {
             self.desc = self.no_shop_details();
             return;
         };
-        if !details.name.is_empty() {
+        // a game in the library keeps the name its owner gave it
+        let own = self
+            .entry
+            .as_ref()
+            .map(|e| e.game.title().to_string())
+            .filter(|title| !title.is_empty());
+        if let Some(own) = own {
+            self.title = own.into();
+        } else if !details.name.is_empty() {
             self.title = details.name.clone().into();
         }
         self.release_date = hydra_i18n::date::format_release_date(&details.release_date).into();

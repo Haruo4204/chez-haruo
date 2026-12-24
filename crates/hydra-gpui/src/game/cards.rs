@@ -611,6 +611,7 @@ impl GamePage {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(
                         button("times-save", ButtonTheme::Primary)
@@ -784,10 +785,19 @@ impl GamePage {
     }
 
     /// Minimum, then recommended, each a list of its own: what fits beside
-    /// the page's text.
-    fn requirements_lists(&self, shown: &[usize], missing: Option<gpui::Div>) -> AnyElement {
+    /// the page's text. Only the first list, without its notes, until
+    /// "Show more": both are much longer than the text beside them.
+    fn requirements_lists(
+        &self,
+        shown: &[usize],
+        missing: Option<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.requirements_open;
+        let folds = shown.len() > 1 || shown.iter().any(|side| !self.specs[*side].notes.is_empty());
+        let listed = if open { shown.len() } else { 1 };
         let labels = ["game_details.minimum", "game_details.recommended"];
-        let lists = shown.iter().enumerate().map(|(place, side)| {
+        let lists = shown.iter().take(listed).enumerate().map(|(place, side)| {
             let specs = &self.specs[*side];
             let line = |label: SharedString, text: AnyElement| {
                 div()
@@ -810,7 +820,7 @@ impl GamePage {
             });
             // notes both sides share are written once, under the first
             let repeated = place > 0 && self.specs[shown[0]].notes == specs.notes;
-            let notes = (!specs.notes.is_empty() && !repeated).then(|| {
+            let notes = (open && !specs.notes.is_empty() && !repeated).then(|| {
                 let notes = specs.notes.iter().map(|note| div().child(note.clone()));
                 let notes = div().flex().flex_col().gap(px(4.)).children(notes);
                 line(self.tr("game_page.spec_notes"), notes.into_any_element())
@@ -840,11 +850,33 @@ impl GamePage {
             .text_color(hex(theme::MUTED))
             .children(lists)
             .children(missing)
+            .children(folds.then(|| {
+                div().flex().child(
+                    crate::components::button(
+                        "requirements-toggle",
+                        crate::components::ButtonTheme::Outline,
+                    )
+                    .small(true)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.requirements_open = !this.requirements_open;
+                        cx.notify();
+                    }))
+                    .child(self.tr(if open {
+                        "game_details.show_less"
+                    } else {
+                        "game_details.show_more"
+                    })),
+                )
+            }))
             .into_any_element()
     }
 
     /// Minimum and recommended side by side where there is room.
-    pub(super) fn render_requirements(&mut self, width: f32) -> Option<AnyElement> {
+    pub(super) fn render_requirements(
+        &mut self,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.details.as_ref()?;
         let title = self.tr("game_details.requirements");
         let has = [
@@ -886,7 +918,7 @@ impl GamePage {
                 }))
         });
         if readable && width < REQUIREMENTS_TABLE {
-            let content = self.requirements_lists(&shown, missing.map(|m| m.px_0()));
+            let content = self.requirements_lists(&shown, missing.map(|m| m.px_0()), cx);
             return Some(card("card-requirements", title, None, content));
         }
         let label_w = 130.0;

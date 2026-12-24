@@ -69,6 +69,16 @@ pub fn parse_limit(text: &str, megabytes: bool) -> Result<Option<u64>, ()> {
     } as u64))
 }
 
+/// The limit to store for the field's text, None when the stored one stays:
+/// the text is that limit (shown rounded to two decimals), or garbage.
+pub fn changed_limit(text: &str, stored: Option<f64>, megabytes: bool) -> Option<Option<u64>> {
+    let shown = stored.map(|bytes| format_limit(bytes, megabytes));
+    if text.trim() == shown.unwrap_or_default() {
+        return None;
+    }
+    parse_limit(text, megabytes).ok()
+}
+
 /// Non-internal network interfaces, IPv4 first.
 pub fn network_interfaces() -> Vec<(String, Vec<String>)> {
     let mut list: Vec<(String, Vec<String>)> = Vec::new();
@@ -113,4 +123,22 @@ pub fn parse_trackers(text: &str) -> Vec<String> {
         }
     }
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_speed_limit_is_stored_once() {
+        assert_eq!(changed_limit("50", None, false), Some(Some(6_250_000)));
+        // cleared, or 0: no limit
+        assert_eq!(changed_limit("", Some(6_250_000.0), false), Some(None));
+        assert_eq!(changed_limit("0", Some(6_250_000.0), false), Some(None));
+        assert_eq!(changed_limit("", None, false), None);
+        // the same limit shown rounded in another unit stays as it is
+        let shown = format_limit(6_250_000.0, true);
+        assert_eq!(changed_limit(&shown, Some(6_250_000.0), true), None);
+        assert_eq!(changed_limit("abc", Some(6_250_000.0), false), None);
+    }
 }

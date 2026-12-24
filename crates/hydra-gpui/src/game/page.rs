@@ -261,7 +261,7 @@ impl GamePage {
             .gap(px(GAP));
         // the last of the cards: at the right, beside the page's text
         let requirements = self
-            .lazy_part("requirements", |p| p.render_requirements(columns.side))
+            .lazy_part("requirements", |p| p.render_requirements(columns.side, cx))
             .map(|part| self.entering(next(), now, part));
         if columns.pairs && narrow.len() > 1 {
             // the tallest (your own play) beside the others
