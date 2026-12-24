@@ -208,6 +208,8 @@ pub fn init(cx: &mut App) {
             if let Some(last) = last {
                 if last.ok {
                     log::info!("Updated to version {}", last.version);
+                    #[cfg(windows)]
+                    super::taskbar_identity::program_changed();
                     toast::success(
                         tr_with("header.updated", &[("version", last.version.into())]),
                         cx,

@@ -3,6 +3,10 @@
 The newest version is on top. `tools/release/publish.ps1` shows a version's
 lines in the update window, so write them for the people who use the app.
 
+## 1.1.1
+
+- The taskbar shows the new logo
+
 ## 1.1.0
 
 - Search, lists and filters now sit on the right, beside your games

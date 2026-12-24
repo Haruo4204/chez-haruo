@@ -83,6 +83,15 @@ fn windows_resource(manifest: &Path) {
     }
     let icon = manifest.join("resources").join("hydra.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
+    // The taskbar keeps an icon by file name and number, so a new logo under
+    // the old number would never show after an update: the taskbar's copy has
+    // a number made from the picture (FNV-1a).
+    let picture = std::fs::read(&icon).unwrap();
+    let hash = picture.iter().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
+    });
+    let taskbar_icon = 100 + hash % 30_000;
+    println!("cargo:rustc-env=TASKBAR_ICON={taskbar_icon}");
     // the app's version (root `VERSION` file, as hydra-core shows it)
     let version_file = manifest.join("../../VERSION");
     println!("cargo:rerun-if-changed={}", version_file.display());
@@ -102,6 +111,7 @@ fn windows_resource(manifest: &Path) {
     let rc = format!(
         r#"#pragma code_page(65001)
 1 ICON "{icon}"
+{taskbar_icon} ICON "{icon}"
 STRINGTABLE
 BEGIN
   2 "{name}"

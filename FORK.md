@@ -1129,6 +1129,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/services/steam_sessions.rs`
 - `crates/hydra-gpui/src/services/steam_sync.rs`
 - `crates/hydra-gpui/src/services/support.rs`
+- `crates/hydra-gpui/src/services/taskbar_identity.rs`
 - `crates/hydra-gpui/src/services/taskbar_identity/windows_impl.rs`
 - `crates/hydra-gpui/src/services/tray.rs`
 - `crates/hydra-gpui/src/services/tray_menu.rs`

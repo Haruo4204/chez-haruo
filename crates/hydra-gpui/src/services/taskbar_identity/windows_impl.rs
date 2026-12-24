@@ -62,6 +62,23 @@ pub(crate) fn initialize(cx: &App) {
     }
 }
 
+/// After an update: Windows reads the program's icon again for the shortcuts
+/// that show it.
+pub(crate) fn program_changed() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let path = HSTRING::from(exe.as_os_str());
+    unsafe {
+        SHChangeNotify(
+            SHCNE_UPDATEITEM,
+            SHCNF_PATHW,
+            Some(path.as_ptr().cast()),
+            None,
+        );
+    }
+}
+
 fn load_shortcut(path: &HSTRING, mode: STGM) -> windows::core::Result<IShellLinkW> {
     unsafe {
         let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
@@ -146,6 +163,12 @@ fn set_icon(hwnd: HWND) {
     }
 }
 
+/// Where the taskbar finds the icon: its number changes with the logo
+/// (build.rs), or Windows would go on showing the one it remembers.
+fn icon_location(exe: &str) -> String {
+    format!("{exe},-{}", env!("TASKBAR_ICON"))
+}
+
 fn set_relaunch_properties(hwnd: HWND) -> anyhow::Result<()> {
     let path = std::env::current_exe()?;
     let exe = path
@@ -153,7 +176,7 @@ fn set_relaunch_properties(hwnd: HWND) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("Invalid executable path"))?;
     let values = [
         format!("\"{exe}\""),
-        format!("{exe},-1"),
+        icon_location(exe),
         format!("@{exe},-2"),
         APP_ID.to_owned(),
     ];

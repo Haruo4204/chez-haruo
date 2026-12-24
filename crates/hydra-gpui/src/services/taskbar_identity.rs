@@ -4,7 +4,7 @@ use gpui::{App, Entity, Render, Window, WindowHandle, WindowOptions};
 mod windows_impl;
 
 #[cfg(windows)]
-pub(crate) use windows_impl::initialize;
+pub(crate) use windows_impl::{initialize, program_changed};
 
 /// The windows' XDG app id (Wayland app_id, X11 WM_CLASS): the name of the
 /// desktop file Hydra's packages install, without `.desktop`. KWin finds a
