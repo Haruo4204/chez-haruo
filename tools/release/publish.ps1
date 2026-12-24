@@ -44,6 +44,8 @@ if (& git status --porcelain) { throw "commit or remove your changes first" }
 
 $section = [regex]::Match((Get-Content CHANGELOG.md -Raw -Encoding UTF8), "(?ms)^## $([regex]::Escape($version))\s*?\r?\n(.*?)(?=^## |\z)")
 $notes = $section.Groups[1].Value.Trim() -replace "`r", ""
+# the update window shows plain text
+$plain = $notes -replace "\*\*", ""
 if (-not $notes) { throw "CHANGELOG.md says nothing about $version" }
 
 if (-not $DryRun) {
@@ -90,7 +92,7 @@ $sha = [Security.Cryptography.SHA512]::Create()
 $stream = [IO.File]::OpenRead($zip)
 try { $hash = [Convert]::ToBase64String($sha.ComputeHash($stream)) } finally { $stream.Dispose() }
 $name = Split-Path $zip -Leaf
-$lines = @("version: $version", "notes: |") + @($notes -split "`n" | ForEach-Object { "  $_".TrimEnd() }) +
+$lines = @("version: $version", "notes: |") + @($plain -split "`n" | ForEach-Object { "  $_".TrimEnd() }) +
   @("files:", "  - url: $name", "    sha512: $hash", "    size: $((Get-Item $zip).Length)")
 $feed = Join-Path $OutDir "latest.yml"
 [IO.File]::WriteAllText($feed, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
