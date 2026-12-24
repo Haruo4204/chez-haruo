@@ -1,10 +1,9 @@
 # Contributing
 
-This is a personal project. Bug reports and ideas are welcome as issues: say
-what you did, what you expected and what happened, with the version or
-commit you built.
+This is my personal project. Bug reports and ideas are welcome as issues: tell me
+what you did, what you expected and what happened, with the version or commit.
 
-Before sending a change:
+Before you send me a change:
 
 - run `cargo fmt` and `powershell -File tools\test.ps1`;
 - keep to the rules in [docs/development.md](../docs/development.md): nothing is

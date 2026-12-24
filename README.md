@@ -4,64 +4,67 @@
 
 # Chez Haruo
 
-**All the games on your PC in one place.**
+**One launcher for every game on my PC. Yours too, if you want it.**
 
 ### [Download for Windows](../../releases/latest)
 
-Windows 10 or 11, 64-bit · free · no account needed
+Windows 10/11, 64-bit · free · no account needed
 
 </div>
 
 ![The library: installed games first, the others grayed out below](docs/library.png)
 
-## What it does
+I didn't want a different launcher for every game, so I made one that scans the
+drives, finds what's installed and starts it from a single library. It's
+written in Rust, runs locally and doesn't track you.
 
-- **Finds your games** from Steam, Epic Games, Riot and folders you pick
-- **Starts them** from one library, with your own lists
-- **Brings in your Steam hours**, even for games that aren't installed
-- **Follows achievements**, with points and levels
-- **Helps you find the next game** by genre, rating and release date
-- **Shows what fills your drives**, and moves or uninstalls games
-- **Installs games** from Steam, your own files, or download lists you add
+## Features
 
-| Discover | A game's page |
+- Finds games from Steam, Epic, Riot and any folder you point it at
+- Imports Steam hours, including games you've uninstalled
+- Achievements with points and levels, also for non-Steam games when the game
+  saves them somewhere readable
+- Discover: Steam's catalogue by genre, rating and release date
+- Storage: what's filling each drive, and moving or removing games
+- Installs from Steam, local files, or JSON download sources you add
+- Optional friends: who's online and what they're playing
+
+| Discover | Game page |
 |---|---|
 | ![Discover](docs/discover.png) | ![A game's page](docs/game.png) |
 
 ## Install
 
-1. Download `Chez-Haruo-Setup` from the [newest release](../../releases/latest)
-   and open it.
-2. If Windows says **"Windows protected your PC"**, choose **More info**, then
-   **Run anyway**. It says that because the file has no paid certificate. Only
-   do this with a file from this page.
-3. For your Steam hours, sign in to Steam once, then press
-   **Set up my library**.
+Get `Chez-Haruo-Setup` from the [latest release](../../releases/latest), or the
+`.zip` for a portable copy.
 
-When a new version is out, the app asks before it updates.
+SmartScreen will warn about an unknown publisher: I don't pay for a code signing
+certificate. **More info > Run anyway** gets past it. Only trust builds from
+this repo. Updates inside the app are signed with my own key and ask before
+they install.
 
-## Good to know
+## How I built it
 
-- **Private:** no tracking, and an account only if you want friends. Your
-  library stays on your PC. See
-  [what the app connects to](docs/guide.md#privacy).
-- **Leaves your games alone:** nothing is injected into them or drawn over them.
-- **No downloads included:** you choose which lists to add. Only add ones you
-  trust, and only download what you have the right to.
-- **Careful, not magic:** downloaded games are checked with Microsoft Defender
-  and installers ask first, but a bad file can still do harm.
+- **No injection, hooks or overlay.** I start games the way a shortcut does and
+  never touch the running process.
+- **Local first.** Your library stays on your PC. I list every connection the
+  app makes in the [guide](docs/guide.md#privacy).
+- **No sources included.** You pick them, and you're responsible for what you
+  download.
+- **Defender scans downloaded games** before their first run, and no installer
+  runs without your OK. It isn't a sandbox, so a bad file can still do damage.
 
-## More
+## Docs
 
-[Guide](docs/guide.md) · [What changed](CHANGELOG.md) ·
-[Report a problem](../../issues) · [Build it yourself](docs/development.md)
+[Guide](docs/guide.md) · [Changelog](CHANGELOG.md) ·
+[Building](docs/development.md) · [Issues](../../issues)
 
 ## License
 
-Chez Haruo is a modified version of
-[Hydra](https://github.com/hydralauncher/hydra). It isn't made or supported by
-the Hydra team. [What differs](docs/FORK.md)
+I built this on top of [Hydra](https://github.com/hydralauncher/hydra). It's my
+own fork, not made or supported by the Hydra team.
+[What I changed](docs/FORK.md)
 
-[Apache 2.0 with the Commons Clause](LICENSE): use, change and share it, but
-don't sell it. Other parts are listed in [NOTICE](NOTICE). Game names and
-pictures belong to their owners; the pictures here show a made-up library.
+[Apache 2.0 with the Commons Clause](LICENSE): use it, change it, share it, don't
+sell it. Third-party parts are in [NOTICE](NOTICE). Game names and art belong to
+their owners, and the screenshots show a made-up library.
