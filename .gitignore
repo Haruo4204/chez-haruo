@@ -32,3 +32,8 @@ TO-DO.md
 *.pem
 /installer-output/
 /hydra-db/
+
+# The friends server
+/server/node_modules/
+/server/.wrangler/
+/server/.dev.vars

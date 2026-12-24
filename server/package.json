@@ -1,0 +1,12 @@
+{
+  "name": "chez-haruo-friends",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}
