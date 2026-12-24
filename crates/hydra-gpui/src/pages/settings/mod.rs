@@ -1423,7 +1423,7 @@ impl SettingsPage {
             && crate::services::features::enabled("GLOBAL_LEADERBOARDS");
         let leaderboard = Self::leaderboard_notifications();
         let achievements = pref_bool(&p, "achievementNotificationsEnabled");
-        let custom = pref_bool(&p, "achievementCustomNotificationsEnabled");
+        let custom = ONLINE_SERVICES && pref_bool(&p, "achievementCustomNotificationsEnabled");
         let position = p
             .get("achievementCustomNotificationPosition")
             .and_then(Value::as_str)
@@ -1602,9 +1602,7 @@ impl SettingsPage {
                         )),
                 )
             })
-            // an unlock needs the server's list of the game's achievements:
-            // offline, no source (Steam files) can announce one
-            .when(ONLINE_SERVICES, |d| {
+            .map(|d| {
                 d.child(
                     group(tr("settings.achievement_notifications"))
                         .child(self.check(
@@ -1614,13 +1612,16 @@ impl SettingsPage {
                             true,
                             cx,
                         ))
-                        .child(self.check(
-                            "achievementCustomNotificationsEnabled",
-                            tr("settings.enable_achievement_custom_notifications"),
-                            custom,
-                            achievements,
-                            cx,
-                        ))
+                        // the app draws nothing over a game
+                        .when(ONLINE_SERVICES, |d| {
+                            d.child(self.check(
+                                "achievementCustomNotificationsEnabled",
+                                tr("settings.enable_achievement_custom_notifications"),
+                                custom,
+                                achievements,
+                                cx,
+                            ))
+                        })
                         .children(position_select.map(|select| {
                             labeled(
                                 tr("settings.achievement_custom_notification_position"),

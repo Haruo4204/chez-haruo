@@ -94,6 +94,14 @@ impl Events for AppEvents {
         });
     }
 
+    fn follows(&self, shop: &str, object_id: &str) -> bool {
+        super::achievement_games::follows(shop, object_id)
+    }
+
+    fn counted(&self) {
+        ui_thread::invoke(crate::shell::reload_library);
+    }
+
     fn updated(&self, shop: &str, object_id: &str, list: Vec<Achievement>) {
         let (shop, object_id) = (shop.to_string(), object_id.to_string());
         ui_thread::invoke(move |cx| {
@@ -151,6 +159,7 @@ fn publish_unlock(notice: UnlockNotice, cx: &mut App) {
 /// The OS notification, with the sound.
 fn os_unlocked(notice: &UnlockNotice) {
     os_remaining(notice, 0, true);
+    super::notify::achievement_reward(&notice.game_title, notice.earned);
 }
 
 fn os_remaining(notice: &UnlockNotice, completed: usize, sound: bool) {
@@ -253,6 +262,24 @@ pub fn init(cx: &mut App) {
     );
     watcher.start(signed_in);
     let _ = WATCHER.set(watcher);
+}
+
+/// The followed games were read, or changed: their files are searched, with
+/// one message for what is new (blocking).
+pub fn games_changed() {
+    clear_unlocked_cache();
+    if let Some(watcher) = WATCHER.get() {
+        watcher.pre_search();
+    }
+    ui_thread::invoke(|cx| {
+        if let Some(entity) = updates(cx) {
+            entity.update(cx, |u, cx| {
+                u.revision += 1;
+                u.last = None;
+                cx.notify();
+            });
+        }
+    });
 }
 
 /// A page now shows this game (`page`: "game" or "achievements").

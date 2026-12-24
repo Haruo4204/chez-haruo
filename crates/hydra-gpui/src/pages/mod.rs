@@ -1,5 +1,6 @@
 //! Pages, one module per route.
 
+pub mod achievement_list;
 pub mod achievements;
 pub mod catalogue;
 pub mod discover;

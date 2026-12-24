@@ -428,7 +428,7 @@ pub fn fetch_achievements(
     object_id: String,
     tx: Tx,
 ) {
-    if !api.is_logged_in() {
+    if hydra_core::config::ONLINE_SERVICES && !api.is_logged_in() {
         // Signed out: the public lists, merged (the catalogue definitions
         // only).
         std::thread::spawn(move || {

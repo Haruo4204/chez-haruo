@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::achievement_store::{self, Memory, StoredUnlock, definition_key};
 use crate::api::{ApiError, HydraApi, Options};
+use crate::config::ONLINE_SERVICES;
 
 /// An achievement set, `{ id, name, order }` in the API's JSON.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -137,7 +138,7 @@ pub fn unlocked_achievements_with_revision(
     object_id: &str,
     use_cached: bool,
 ) -> Result<UnlockedAchievements, ApiError> {
-    if shop == "custom" {
+    if shop == "custom" && ONLINE_SERVICES {
         return Ok(UnlockedAchievements {
             achievements: Vec::new(),
             revision: Some(memory.revision(shop, object_id)),
@@ -203,7 +204,7 @@ pub fn unlocked_achievements_with_revision(
         shop != "epic" || unavailable,
     );
 
-    if shop == "steam" || shop == "epic" {
+    if ONLINE_SERVICES && (shop == "steam" || shop == "epic") {
         let combined = api.get(
             "/profile/achievements/combined",
             &[

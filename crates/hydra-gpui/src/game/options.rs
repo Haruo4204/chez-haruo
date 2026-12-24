@@ -52,6 +52,7 @@ pub struct OptionsModal {
     launch_text: String,
     launch_generation: u64,
     deleting: bool,
+    pub(super) finder: Option<super::achievement_options::Finder>,
     /// Locations: Transfer Game (transfer_ui.rs)
     pub(super) transfer: super::transfer_ui::TransferForm,
     prefix_text: SelectableText,
@@ -277,6 +278,7 @@ impl GamePage {
             launch_text: launch,
             launch_generation: 0,
             deleting: false,
+            finder: None,
             transfer: super::transfer_ui::TransferForm::new(cx),
             prefix_text: SelectableText::new(cx),
             _subs: subs,
@@ -924,6 +926,7 @@ impl GamePage {
                     .into_any_element(),
                 ];
                 rows.extend(self.option_shortcuts(&o.shop, &o.object_id, &game));
+                rows.extend(self.option_achievements(&o.shop, &o.object_id, &game, cx));
                 if steam_import {
                     // a program that isn't Steam's is always counted here
                     let non_steam =

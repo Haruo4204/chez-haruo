@@ -2,6 +2,7 @@
 //! Hydra API and realtime connection, achievements, chat, screenshots, the
 //! Steam integration and the app's log.
 
+pub mod achievement_catalogue;
 pub mod achievement_compare;
 pub mod achievement_epic;
 pub mod achievement_files;
@@ -10,6 +11,7 @@ pub mod achievement_game_files;
 pub mod achievement_games;
 pub mod achievement_list;
 pub mod achievement_metadata;
+pub mod achievement_rewards;
 pub mod achievement_store;
 pub mod achievement_wake;
 pub mod achievement_watcher;

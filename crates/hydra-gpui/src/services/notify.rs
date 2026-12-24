@@ -346,6 +346,8 @@ pub fn achievement_unlocked(
             titles
                 .iter()
                 .map(|(t, _)| t.as_str())
+                // Windows refuses a message that is too long
+                .take(5)
                 .collect::<Vec<_>>()
                 .join(", "),
             game_icon,
@@ -378,6 +380,33 @@ pub fn achievement_unlocked(
             .and_then(icon_for)
             .or_else(app_icon);
         show_toast(&title, &body, icon.as_deref(), true, Some(progress));
+    });
+}
+
+/// What an unlock brought besides itself: a trophy, a new level.
+pub fn achievement_reward(game_title: &str, earned: hydra_core::achievement_rewards::Earned) {
+    use crate::app::{tr_string, tr_with_string};
+    let level = earned
+        .level
+        .map(|level| tr_with_string("rewards.level_reached", &[("level", level.into())]));
+    let (title, body) = if earned.trophy {
+        let title = tr_with_string(
+            "rewards.trophy_won",
+            &[("title", game_title.to_string().into())],
+        );
+        let mut body = tr_string("rewards.trophy_won_body");
+        if let Some(level) = level {
+            body = format!("{body} {level}.");
+        }
+        (title, body)
+    } else if let Some(level) = level {
+        (level, tr_string("rewards.level_reached_body"))
+    } else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let icon = app_icon();
+        show_toast(&title, &body, icon.as_deref(), true, None);
     });
 }
 

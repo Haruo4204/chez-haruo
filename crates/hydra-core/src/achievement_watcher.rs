@@ -38,9 +38,11 @@ use crate::achievement_formats;
 use crate::achievement_game_files::{
     self, GameFilesQuery, LocationsCache, SteamInstall, collect_game_files,
 };
+use crate::achievement_rewards::Earned;
 use crate::achievement_store::{self, Memory, StoredUnlock, definition_key, merge_unlocked_lists};
 use crate::achievements::{self, Achievement};
 use crate::api::{ApiError, AuthContext, HydraApi, Options};
+use crate::config::ONLINE_SERVICES;
 use crate::wine;
 
 /// How often the watcher looks at the files.
@@ -102,6 +104,8 @@ pub struct UnlockNotice {
     pub achievements: Vec<NotificationInfo>,
     pub unlocked_count: usize,
     pub total_count: usize,
+    /// What the unlocks brought (without the servers).
+    pub earned: Earned,
 }
 
 /// Whether points mark a rare achievement: (50 - sqrt(points)) * 2 below 10%.
@@ -127,7 +131,12 @@ pub fn notification_info(definitions: &[&Value], completes_game: bool) -> Vec<No
                 icon_url: text(d, "icon"),
                 hidden: d.get("hidden").and_then(Value::as_bool).unwrap_or(false)
                     || d.get("hidden").and_then(Value::as_i64) == Some(1),
-                rare: points.is_some_and(|p| p != 0 && is_rare(p)),
+                rare: match d.get("globalUnlockPercentage").and_then(Value::as_f64) {
+                    Some(percent) if !ONLINE_SERVICES => {
+                        percent < crate::achievement_rewards::RARE_BELOW
+                    }
+                    _ => points.is_some_and(|p| p != 0 && is_rare(p)),
+                },
                 platinum: completes_game && index == last,
                 points,
             }
@@ -141,6 +150,13 @@ pub trait Events: Send + Sync + 'static {
     fn unlocked(&self, notice: UnlockNotice);
     /// One notification for many unlocks ("X achievements in Y games").
     fn combined(&self, games: usize, achievements: usize);
+    /// Whether this game's achievements are the app's to follow: without the
+    /// servers, not those of a game that came from a store.
+    fn follows(&self, _shop: &str, _object_id: &str) -> bool {
+        true
+    }
+    /// The counts on a game's record changed.
+    fn counted(&self) {}
     /// A game's new achievement list, for the pages that show it.
     fn updated(&self, shop: &str, object_id: &str, list: Vec<Achievement>);
     /// Whether a page shows this game (skips the refresh requests otherwise).
@@ -303,6 +319,8 @@ struct Game {
     source: Option<String>,
     unlocked_count: i64,
     reported_count: i64,
+    /// The Steam game whose achievements it has (without the servers).
+    app_id: Option<String>,
 }
 
 impl Game {
@@ -326,6 +344,7 @@ impl Game {
             source: field("source"),
             unlocked_count: count("unlockedAchievementCount"),
             reported_count: count("reportedUnlockedAchievementCount"),
+            app_id: crate::achievement_catalogue::app_id_of(value),
         })
     }
 
@@ -379,6 +398,7 @@ fn build_notice(
     new: &[StoredUnlock],
     definitions: &[Value],
     existing_count: usize,
+    earned: Earned,
 ) -> UnlockNotice {
     let mut sorted: Vec<&StoredUnlock> = new.iter().collect();
     sorted.sort_by_key(|a| a.unlock_time);
@@ -393,6 +413,7 @@ fn build_notice(
         achievements: notification_info(&found, completes),
         unlocked_count: existing_count + new.len(),
         total_count: definitions.len(),
+        earned,
     }
 }
 
@@ -587,7 +608,7 @@ impl FileState {
     /// counts as a change)
     fn changed(&mut self, file: &AchievementFile) -> bool {
         if file.source == AchievementSource::FilePerUnlock {
-            return self.flt_changed(&file.path);
+            return self.flt_changed(&file.path) || self.retry_due(&file.path);
         }
         match std::fs::metadata(&file.path).and_then(|m| m.modified()) {
             Ok(modified) => {
@@ -614,7 +635,11 @@ impl FileState {
                     .map(|e| e.file_name().to_string_lossy().into_owned())
                     .collect();
                 let previous = self.flt.insert(path.to_path_buf(), current.clone());
-                previous.is_some_and(|p| current.difference(&p).next().is_some())
+                match previous {
+                    Some(previous) => current.difference(&previous).next().is_some(),
+                    // the first unlock makes the folder
+                    None => !ONLINE_SERVICES && !current.is_empty(),
+                }
             }
             Err(_) => {
                 self.flt.insert(path.to_path_buf(), HashSet::new());
@@ -820,6 +845,7 @@ impl Watcher {
             .iter()
             .filter(|g| g.get("isDeleted").and_then(Value::as_bool) != Some(true))
             .filter_map(Game::from_json)
+            .filter(|g| self.follows(g))
             .collect()
     }
 
@@ -828,7 +854,12 @@ impl Watcher {
         if value.get("isDeleted").and_then(Value::as_bool) == Some(true) {
             return None;
         }
-        Game::from_json(&value)
+        Game::from_json(&value).filter(|g| self.follows(g))
+    }
+
+    fn follows(&self, game: &Game) -> bool {
+        ONLINE_SERVICES
+            || (game.app_id.is_some() && self.events.follows(&game.shop, &game.object_id))
     }
 
     /// The game's effective Wine prefix.
@@ -887,15 +918,21 @@ impl Watcher {
             .and_then(|p| p.get("enableSteamAchievements"))
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        let steam = steam_enabled.then_some(&self.config.steam);
+        // without the servers no followed game is Steam's own: its client's
+        // files say nothing about them
+        let steam = (steam_enabled && ONLINE_SERVICES).then_some(&self.config.steam);
         let executable = Self::executable_of(game, prefix.as_deref());
+        let (shop, object_id) = match &game.app_id {
+            Some(app_id) if !ONLINE_SERVICES => ("steam", app_id.as_str()),
+            _ => (game.shop.as_str(), game.object_id.as_str()),
+        };
         let query = GameFilesQuery {
-            shop: &game.shop,
-            object_id: &game.object_id,
+            shop,
+            object_id,
             executable: executable.as_deref(),
             folders: &folders,
             steam,
-            steam_install: Some(&self.config.steam),
+            steam_install: ONLINE_SERVICES.then_some(&self.config.steam),
             static_files,
             nested_files,
             all_profiles: false,
@@ -1015,13 +1052,92 @@ impl Watcher {
             if unique.is_empty() {
                 Ok(0)
             } else {
-                self.merge(game, unique, true, generation)
+                let merged = self.merge(game, unique, true, generation);
+                if merged.is_err() && !ONLINE_SERVICES {
+                    self.look_again(&changed);
+                }
+                merged
             }
         };
         if let Ok(mut state) = self.state.lock() {
             state.processing.remove(&key);
         }
         result
+    }
+
+    /// These files are read again after a while: their unlocks weren't kept.
+    fn look_again(&self, files: &[AchievementFile]) {
+        if let Ok(mut state) = self.state.lock() {
+            for file in files {
+                state.files.failed_read(&file.path);
+            }
+        }
+    }
+
+    /// Keeps the unlocks and the game's counts, without the servers.
+    fn keep(&self, game: &Game, unlocked: &[StoredUnlock], definitions: &[Value]) -> Earned {
+        let Some(app_id) = game.app_id.as_deref().filter(|_| !ONLINE_SERVICES) else {
+            return Earned::default();
+        };
+        let earned = crate::achievement_rewards::record(
+            &self.db,
+            app_id,
+            &game.title,
+            unlocked,
+            definitions,
+        )
+        .unwrap_or_else(|error| {
+            log::error!(target: "achievements", "Failed to keep unlocks: {error}");
+            Earned::default()
+        });
+        let count = |game: &serde_json::Map<String, Value>, key: &str| {
+            game.get(key).and_then(Value::as_u64).unwrap_or(0)
+        };
+        let wanted = (definitions.len() as u64, unlocked.len() as u64);
+        let mut changed = false;
+        let written = crate::library_actions::update_game_record(&self.db, &game.key(), |record| {
+            let now = (
+                count(record, "achievementCount"),
+                count(record, "unlockedAchievementCount"),
+            );
+            if now != wanted {
+                changed = true;
+                record.insert("achievementCount".into(), json!(wanted.0));
+                record.insert("unlockedAchievementCount".into(), json!(wanted.1));
+            }
+        });
+        if let Err(error) = written {
+            log::error!(target: "achievements", "Failed to write the counts: {error}");
+        }
+        if changed {
+            self.events.counted();
+        }
+        earned
+    }
+
+    /// Whether the game shows what was unlocked in it: it has a file for it,
+    /// or something was unlocked before.
+    fn detectable(&self, game: &Game) -> bool {
+        let known = game
+            .app_id
+            .as_deref()
+            .is_some_and(|id| crate::achievement_rewards::progress(&self.db, id).is_some());
+        if known || !self.files_of(game, None, None).is_empty() {
+            return true;
+        }
+        let Some(executable) = Self::executable_of(game, None) else {
+            return false;
+        };
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        let settings = state.locations.get(&executable).steam_settings;
+        // the list the unlocks are written by; without it none ever is
+        settings.iter().any(|folder| {
+            folder
+                .join(achievement_game_files::ACHIEVEMENTS_FILE_NAME)
+                .is_file()
+        })
     }
 
     /// Merges unlocks into memory: returns how many were new.
@@ -1067,7 +1183,7 @@ impl Watcher {
                     false,
                 )
             };
-            if self.memory.get(&game.shop, &game.object_id).is_none() {
+            if self.memory.get(&game.shop, &game.object_id).is_none() || !ONLINE_SERVICES {
                 fetch()?;
             } else if epic
                 && achievement_epic::should_retry_unresolved(&game.key())
@@ -1109,9 +1225,20 @@ impl Watcher {
                 }
                 (local.clone(), Some(local))
             } else {
-                (resolve_names(achievements, &entry.definitions), None)
+                let mut resolved = resolve_names(achievements, &entry.definitions);
+                if !ONLINE_SERVICES {
+                    // an unlock the list doesn't have counts for nothing
+                    let names: HashSet<String> =
+                        entry.definitions.iter().map(definition_key).collect();
+                    resolved.retain(|u| names.contains(&u.name.to_uppercase()));
+                    for unlock in resolved.iter_mut().filter(|u| u.unlock_time <= 0) {
+                        unlock.unlock_time = now_ms();
+                    }
+                }
+                (resolved, None)
             };
             let (new, merged) = compute_merge(&entry.unlocked, &achievements);
+            let earned = self.keep(game, &merged, &entry.definitions);
             // the souvenir is taken before the notification shows
             let souvenir = publish
                 && !options.skip_souvenir_capture
@@ -1124,7 +1251,8 @@ impl Watcher {
                     self.events.capture_souvenir(request, &current)
                 });
             if publish && !new.is_empty() {
-                let notice = build_notice(game, &new, &entry.definitions, entry.unlocked.len());
+                let notice =
+                    build_notice(game, &new, &entry.definitions, entry.unlocked.len(), earned);
                 if !notice.achievements.is_empty() {
                     log::info!(
                         target: "achievements",
@@ -1280,7 +1408,7 @@ impl Watcher {
     /// The first sync inside a batch: the new count instead of a
     /// notification.
     fn first_sync_counting(&self, shop: &str, object_id: &str) -> Result<usize, ApiError> {
-        if shop == "custom" {
+        if shop == "custom" && ONLINE_SERVICES {
             return Ok(0);
         }
         let key = keys::game(shop, object_id);
@@ -1303,6 +1431,11 @@ impl Watcher {
         let generation = self.memory.reset_generation(&game.shop, &game.object_id);
         let files = self.files_of(&game, None, None);
         let unlocks = parse_all(&files);
+        if !ONLINE_SERVICES && unlocks.is_empty() {
+            // nothing to ask Steam for
+            forget();
+            return Ok(0);
+        }
         let new = match self.merge(&game, unlocks, false, generation) {
             Ok(n) => n,
             Err(error) => {
@@ -1331,6 +1464,16 @@ impl Watcher {
         shop: &str,
         object_id: &str,
     ) -> Result<achievements::UnlockedAchievements, ApiError> {
+        if !ONLINE_SERVICES
+            && !self
+                .game(shop, object_id)
+                .is_some_and(|game| self.detectable(&game))
+        {
+            return Ok(achievements::UnlockedAchievements {
+                achievements: Vec::new(),
+                revision: None,
+            });
+        }
         if let Err(error) = self.first_sync_if_needed(shop, object_id) {
             log::error!(target: "achievements", "first sync {shop} {object_id}: {error}");
         }
@@ -1374,10 +1517,21 @@ impl Watcher {
         }
         match self.merge(game, unlocks, false, generation) {
             Ok(0) => {}
-            Ok(_) => self.send_update(&game.shop, &game.object_id),
+            Ok(new) => {
+                self.send_update(&game.shop, &game.object_id);
+                if !ONLINE_SERVICES {
+                    return (new, false);
+                }
+            }
             Err(error) => {
                 log::error!(target: "achievements", "pre-search {}: {error}", game.object_id);
+                if !ONLINE_SERVICES {
+                    self.look_again(files);
+                }
             }
+        }
+        if !ONLINE_SERVICES {
+            return (0, false);
         }
         let merged = self.memory.unlocked(&game.shop, &game.object_id).len() as i64;
         let already = game.unlocked_count.max(game.reported_count);

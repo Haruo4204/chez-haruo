@@ -227,7 +227,8 @@ impl GamePage {
             if own { &mut wide } else { &mut narrow }.push(yours);
         }
         for (key, part) in [
-            ("times", Self::render_times as Part),
+            ("achievements", Self::render_achievements_card as Part),
+            ("times", Self::render_times),
             ("details", Self::render_details),
         ] {
             if let Some(part) = self.lazy_part(key, |p| part(p, now, cx)) {

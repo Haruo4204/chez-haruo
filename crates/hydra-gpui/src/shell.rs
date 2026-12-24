@@ -66,6 +66,7 @@ pub struct Shell {
     notifications: Option<Entity<crate::pages::notifications::NotificationsPage>>,
     shop: Option<Entity<crate::pages::shop::ShopPage>>,
     achievements: Option<Entity<crate::pages::achievements::AchievementsPage>>,
+    achievement_list: Option<Entity<crate::pages::achievement_list::AchievementListPage>>,
     leaderboards: Option<Entity<crate::pages::leaderboards::LeaderboardsPage>>,
     profile: Option<Entity<crate::pages::profile::ProfilePage>>,
     web_profile: Option<Entity<crate::web_profile::WebProfilePage>>,
@@ -518,6 +519,7 @@ impl Shell {
             notifications: None,
             shop: None,
             achievements: None,
+            achievement_list: None,
             leaderboards: None,
             profile: None,
             web_profile: None,
@@ -565,6 +567,7 @@ impl Shell {
         self.groups = Rc::new(groups.clone());
         self.all_groups = Rc::new(all_groups);
         crate::app::set_library(self.groups.clone());
+        crate::services::achievement_games::refresh();
         // the Epic library artwork queue (signed in)
         crate::services::epic_artwork_queue::schedule(&groups);
         self.page
@@ -965,7 +968,24 @@ impl Shell {
             let params = location.query.clone();
             page.update(cx, |p, cx| p.open(&params, cx));
         }
-        if route == RouteName::Achievements {
+        if route != RouteName::Achievements
+            && let Some(page) = &self.achievement_list
+        {
+            page.update(cx, |p, _| p.release(window));
+        }
+        if route == RouteName::Achievements && !hydra_core::config::ONLINE_SERVICES {
+            let page = match &self.achievement_list {
+                Some(page) => page.clone(),
+                None => {
+                    let page = cx.new(crate::pages::achievement_list::AchievementListPage::new);
+                    self.achievement_list = Some(page.clone());
+                    page
+                }
+            };
+            let param = |name: &str| location.param(name).unwrap_or_default().to_string();
+            let (shop, object_id, title) = (param("shop"), param("objectId"), param("title"));
+            page.update(cx, |p, cx| p.open(&shop, &object_id, &title, cx));
+        } else if route == RouteName::Achievements {
             let page = match &self.achievements {
                 Some(page) => page.clone(),
                 None => {
@@ -1301,6 +1321,9 @@ impl Render for Shell {
             }
             (RouteName::Leaderboards, _) if self.leaderboards.is_some() => {
                 self.leaderboards.clone().unwrap().into_any_element()
+            }
+            (RouteName::Achievements, _) if self.achievement_list.is_some() => {
+                self.achievement_list.clone().unwrap().into_any_element()
             }
             (RouteName::Achievements, _) if self.achievements.is_some() => {
                 self.achievements.clone().unwrap().into_any_element()

@@ -813,9 +813,6 @@ impl GamePage {
 
     /// The page's achievements again (after a reset).
     pub(super) fn refetch_achievements(&self) {
-        if !hydra_core::config::ONLINE_SERVICES {
-            return;
-        }
         super::data::fetch_achievements(
             self.api.clone(),
             app::db(),

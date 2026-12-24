@@ -11,6 +11,10 @@ pub const CATALOGUE_NAMES_CACHE: &str = "catalogueNamesCache";
 pub const GAME_SHOP_CACHE: &str = "gameShopCache";
 /// How long games take, as last looked up: `<shop>:<objectId>`.
 pub const PLAY_TIMES_CACHE: &str = "playTimesCache";
+/// Steam's lists of achievements, by the game's number there.
+pub const ACHIEVEMENT_LISTS: &str = "achievementLists";
+/// What the user unlocked, by the game's number on Steam. Nothing else has it.
+pub const ACHIEVEMENT_PROGRESS: &str = "achievementProgress";
 pub const DOWNLOADS: &str = "downloads";
 pub const DOWNLOAD_LAYOUT_STATE: &str = "downloadLayoutState";
 pub const USER_PREFERENCES: &str = "userPreferences";

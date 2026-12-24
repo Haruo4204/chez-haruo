@@ -58,12 +58,7 @@ impl Location {
         if !hydra_core::config::ONLINE_SERVICES
             && matches!(
                 name,
-                "catalogue"
-                    | "profile"
-                    | "achievements"
-                    | "notifications"
-                    | "shop"
-                    | "leaderboards"
+                "catalogue" | "profile" | "notifications" | "shop" | "leaderboards"
             )
         {
             return RouteName::Library;

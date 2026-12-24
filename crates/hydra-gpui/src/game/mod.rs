@@ -17,6 +17,8 @@ pub(crate) mod finished_step;
 pub use download_flow::{BoundsCell, default_downloads_path, track_bounds};
 pub(crate) use epic_update::update_interrupted as epic_update_interrupted;
 pub use options::reveal;
+mod achievement_options;
+pub(crate) mod achievements_card;
 pub(crate) mod compat;
 mod facts;
 mod hero;
@@ -671,13 +673,21 @@ impl GamePage {
             &page.achievement_target.0,
             &page.achievement_target.1,
         );
+        if !ONLINE_SERVICES {
+            page.refetch_achievements();
+        }
         if let Some(updates) = crate::services::achievements::updates(cx) {
             cx.observe(&updates, |page: &mut GamePage, updates, cx| {
-                if let Some((shop, id, list)) = updates.read(cx).last.as_ref()
+                let last = updates.read(cx).last.as_ref();
+                if last.is_none() {
+                    // which games are followed was read again
+                    page.refetch_achievements();
+                } else if let Some((shop, id, list)) = last
                     && *shop == page.achievement_target.0
                     && *id == page.achievement_target.1
                 {
                     page.achievements = Some(list.clone());
+                    page.lazy.invalidate();
                     cx.notify();
                 }
             })
@@ -1362,6 +1372,7 @@ impl GamePage {
             } => {
                 if (shop, object_id) == self.achievement_target {
                     self.achievements = Some(list);
+                    self.lazy.invalidate();
                 }
             }
             data::Msg::Reviews {

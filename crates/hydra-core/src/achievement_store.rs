@@ -310,6 +310,9 @@ pub fn game_achievement_data(
     object_id: &str,
     use_cached: bool,
 ) -> Result<Vec<Value>, ApiError> {
+    if !crate::config::ONLINE_SERVICES {
+        return local_achievement_data(db, memory, shop, object_id);
+    }
     if shop == "custom" {
         return Ok(Vec::new());
     }
@@ -364,6 +367,41 @@ pub fn game_achievement_data(
             Ok(stored())
         }
     }
+}
+
+/// Without the servers: Steam's list for the game, with the unlocks kept here
+/// in memory next to it. An error while there is no list to be had.
+fn local_achievement_data(
+    db: &Db,
+    memory: &Memory,
+    shop: &str,
+    object_id: &str,
+) -> Result<Vec<Value>, ApiError> {
+    let Some(app_id) = crate::achievement_catalogue::app_id(db, shop, object_id) else {
+        return Ok(Vec::new());
+    };
+    let definitions = crate::achievement_catalogue::definitions(db, &app_id)
+        .ok_or_else(|| ApiError::Network("no list of achievements".into()))?;
+    let unlocked = merge_unlocked_lists(
+        &memory.unlocked(shop, object_id),
+        &crate::achievement_rewards::unlocks(db, &app_id),
+    );
+    let same = memory
+        .get(shop, object_id)
+        .is_some_and(|e| e.unlocked == unlocked && e.definitions == definitions);
+    if !same {
+        memory.set(
+            shop,
+            object_id,
+            Entry {
+                unlocked,
+                definitions: definitions.clone(),
+                language: Some(language(db)),
+                etag: None,
+            },
+        );
+    }
+    Ok(definitions)
 }
 
 /// A game's achievement count: the larger of the definitions in memory and

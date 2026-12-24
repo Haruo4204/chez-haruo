@@ -25,6 +25,8 @@ const APART: f32 = 52.0;
 const RECENT_PLAY: f32 = 44.0;
 const RECENT_WORDS: f32 = 60.0;
 const LINE_HEIGHT: f32 = 44.0;
+/// The bar and the words under it.
+const LEVEL_HEIGHT: f32 = 58.0;
 const ALL_BUTTON: f32 = 56.0;
 /// The line names this many games; the others are one piece.
 const NAMED_PIECES: usize = 8;
@@ -47,13 +49,15 @@ pub(super) struct Home {
     pub count: usize,
     pub cover_w: f32,
     pub cover_h: f32,
+    /// The level and the points.
+    pub level: Option<f32>,
     pub line: Option<f32>,
     pub all: f32,
     pub end: f32,
 }
 
 /// `others`: the games played before the last one.
-pub(super) fn home(width: f32, viewport: f32, others: usize, line: bool) -> Home {
+pub(super) fn home(width: f32, viewport: f32, others: usize, level: bool, line: bool) -> Home {
     let hero = HOME_TOP;
     let hero_h = (viewport * 0.52).clamp(320.0, 560.0).round();
     let fit = (((width + RECENT_GAP) / (RECENT_LEAST + RECENT_GAP)).floor() as usize)
@@ -73,6 +77,10 @@ pub(super) fn home(width: f32, viewport: f32, others: usize, line: bool) -> Home
     if others > 0 {
         out.recent = Some(y);
         y += HEADING + UNDER_HEADING + cover_h + RECENT_WORDS + RECENT_PLAY + APART;
+    }
+    if level {
+        out.level = Some(y);
+        y += HEADING + UNDER_HEADING + LEVEL_HEIGHT + APART;
     }
     if line {
         out.line = Some(y);
@@ -95,6 +103,8 @@ pub(super) struct Lead {
     /// The games with hours, most first, and the hours together (ms).
     pub hours: Vec<Rc<Presentation>>,
     pub total: f64,
+    /// The points and trophies so far.
+    pub rewards: hydra_core::achievement_rewards::Summary,
     /// Each cover's colour, by its address (`None`: being read, or unreadable).
     pub colors: HashMap<String, Option<gpui::Rgba>>,
     /// The `missing_programs` answers `played` was read with.
@@ -225,6 +235,7 @@ impl LibraryPage {
                 width,
                 viewport,
                 self.lead.played.len() - 1,
+                self.lead.rewards.unlocked > 0,
                 self.lead.hours.len() > 1,
             )
         })
@@ -297,6 +308,9 @@ impl LibraryPage {
                 .child(heading(self.shared.tr("library.played_recently")))
                 .child(div().flex().gap(px(RECENT_GAP)).children(covers));
             parts.push((y, row.into_any_element()));
+        }
+        if let Some(y) = at.level {
+            parts.push((y, self.level(at.width)));
         }
         if let Some(y) = at.line {
             parts.push((y, self.hours_line(at.width, cx)));
@@ -582,6 +596,50 @@ impl LibraryPage {
             .into_any_element()
     }
 
+    /// The player's level, how far the next one is, and what was earned.
+    fn level(&self, width: f32) -> gpui::AnyElement {
+        use crate::app::{i18n, tr_with};
+        let earned = self.lead.rewards;
+        let number = |n: i64| i18n().format_number(n as f64);
+        let left = tr_with(
+            "rewards.to_next",
+            &[
+                ("points", number(earned.needed - earned.into).into()),
+                ("level", (earned.level + 1).into()),
+            ],
+        );
+        let got = tr_with(
+            "rewards.earned",
+            &[
+                ("points", number(earned.points).into()),
+                ("unlocked", number(earned.unlocked as i64).into()),
+                ("trophies", number(earned.trophies as i64).into()),
+            ],
+        );
+        div()
+            .w(px(width))
+            .child(heading(tr_with(
+                "rewards.level",
+                &[("level", earned.level.into())],
+            )))
+            .child(crate::components::pixel_bar::pixel_bar(
+                earned.into as f32 / earned.needed.max(1) as f32,
+                40,
+                24.0,
+            ))
+            .child(
+                div()
+                    .pt(px(10.))
+                    .h(px(34.))
+                    .flex()
+                    .justify_between()
+                    .text_color(hex(theme::BODY))
+                    .child(got)
+                    .child(left),
+            )
+            .into_any_element()
+    }
+
     /// The hours together, over the line that divides them by game.
     pub(super) fn hours_line(&mut self, width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         let hours: Vec<f64> = self.lead.hours.iter().map(|g| play_time(g)).collect();
@@ -752,17 +810,21 @@ mod tests {
     #[test]
     fn the_main_pages_parts_dont_touch() {
         for (width, viewport) in [(960.0, 640.0), (1330.0, 800.0), (1850.0, 1020.0)] {
-            let at = home(width, viewport, 7, true);
+            let at = home(width, viewport, 7, true, true);
             let recent = at.recent.unwrap();
             assert!(at.hero + at.hero_h < recent);
-            assert!(recent + HEADING + at.cover_h + RECENT_WORDS + RECENT_PLAY < at.line.unwrap());
+            assert!(recent + HEADING + at.cover_h + RECENT_WORDS + RECENT_PLAY < at.level.unwrap());
+            assert!(at.level.unwrap() + HEADING + LEVEL_HEIGHT < at.line.unwrap());
             assert!(at.line.unwrap() + HEADING + LINE_HEIGHT < at.all);
             let covers = at.count as f32 * (at.cover_w + RECENT_GAP) - RECENT_GAP;
             assert!(at.cover_w >= RECENT_LEAST && covers <= width);
         }
         // one game played: neither covers nor the line
-        let at = home(1330.0, 800.0, 0, false);
-        assert_eq!((at.recent, at.line, at.count), (None, None, 0));
+        let at = home(1330.0, 800.0, 0, false, false);
+        assert_eq!(
+            (at.recent, at.level, at.line, at.count),
+            (None, None, None, 0)
+        );
     }
 
     #[test]

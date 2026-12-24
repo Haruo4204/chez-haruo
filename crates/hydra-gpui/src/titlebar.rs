@@ -309,7 +309,9 @@ impl TitleBar {
                 crate::library::lead::ALL_PATH,
                 "book",
                 "sidebar.library",
-                (!home && route == RouteName::Library) || (route == RouteName::Game && owned),
+                (!home && route == RouteName::Library)
+                    || route == RouteName::Achievements
+                    || (route == RouteName::Game && owned),
             ),
             (
                 "/discover",
