@@ -90,6 +90,9 @@ source, and no downloaded installer run without a yes.
   straight into the downloads folder.
 - A download checks the disk for the archive's size, not for the unpacked one.
 - Removing files leaves the game's desktop shortcut.
+- The antivirus check (`services/safety.rs`) and keeping store games apart from
+  the others lower the risk of a bad download; they aren't a sandbox. Never
+  tried with a real virus.
 - Not tested: a real torrent, `.exe` installers and split archives from a
   source, the packaged app's upload workflow, the notification area menu, start
   with Windows, and anything on Linux.

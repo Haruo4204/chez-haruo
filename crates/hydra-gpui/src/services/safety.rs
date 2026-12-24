@@ -1,0 +1,362 @@
+//! Keeps games that didn't come from a store away from the ones that did:
+//! Windows' own antivirus reads them before they first run, and the two kinds
+//! don't run side by side. It lowers the risk, no more: a program that runs
+//! as the user can reach whatever the user can.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use gpui::App;
+use hydra_core::library::Presentation;
+use serde_json::{Map, Value, json};
+
+use super::games;
+use crate::app::{self, tr, tr_with};
+use crate::components::{modal, toast};
+use crate::data::{self, Origin};
+use crate::ui_thread;
+
+/// What was read and found clean, by path: the program's size and time then.
+const CHECKED_KEY: &str = "checked-games";
+/// How long a game asked to close may take.
+const CLOSE_WAIT: Duration = Duration::from_secs(15);
+
+/// "Checking" stays up until the answer.
+const CHECK_TOAST_MS: u64 = 60 * 60 * 1000;
+
+/// What the antivirus said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Clean,
+    Threat,
+    /// It is off, another one is used, or it couldn't read the files.
+    Unknown,
+}
+
+/// The scanner's exit code and words. It also exits with 2 when it fails, so
+/// only its words tell a threat from an error.
+fn verdict(code: Option<i32>, output: &str) -> Verdict {
+    let output = output.to_lowercase();
+    let clean = output.contains("found no threats");
+    match code {
+        Some(0) if clean => Verdict::Clean,
+        Some(2) if !clean && (output.contains("threat") && !output.contains("failed with hr")) => {
+            Verdict::Threat
+        }
+        _ => Verdict::Unknown,
+    }
+}
+
+/// Reads a file or a folder with Windows' antivirus (blocking). It only
+/// looks: nothing is removed.
+#[cfg(windows)]
+pub fn scan(path: &Path) -> Verdict {
+    // a test run can ask for an answer: there is no virus to try it with
+    if hydra_core::test_mode::account_writes_blocked()
+        && let Ok(answer) = std::env::var("HYDRA_DEV_SCAN")
+    {
+        return match answer.as_str() {
+            "threat" => Verdict::Threat,
+            "unknown" => Verdict::Unknown,
+            _ => Verdict::Clean,
+        };
+    }
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Some(programs) = std::env::var_os("ProgramFiles") else {
+        return Verdict::Unknown;
+    };
+    let scanner = PathBuf::from(programs).join(r"Windows Defender\MpCmdRun.exe");
+    if !scanner.is_file() || !path.is_absolute() {
+        return Verdict::Unknown;
+    }
+    let result = hydra_core::process::system(&scanner)
+        .args(["-Scan", "-ScanType", "3", "-File"])
+        .arg(path)
+        .arg("-DisableRemediation")
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .output();
+    match result {
+        Ok(output) => {
+            let verdict = verdict(
+                output.status.code(),
+                &String::from_utf8_lossy(&output.stdout),
+            );
+            log::info!("[Safety] {} read: {verdict:?}", path.display());
+            verdict
+        }
+        Err(error) => {
+            log::warn!("[Safety] The antivirus didn't start: {error}");
+            Verdict::Unknown
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn scan(_path: &Path) -> Verdict {
+    Verdict::Unknown
+}
+
+/// Changes when the program is replaced or patched.
+fn stamp(program: &Path) -> Option<String> {
+    let data = std::fs::metadata(program).ok()?;
+    let time = data.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(format!("{}-{}", data.len(), time.as_millis()))
+}
+
+fn checked() -> Map<String, Value> {
+    data::local_storage(&app::db(), CHECKED_KEY)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn remember(program: &str, stamp: &str) {
+    let mut known = checked();
+    known.retain(|path, _| Path::new(path).exists());
+    known.insert(program.to_string(), json!(stamp));
+    if let Ok(text) = serde_json::to_string(&known) {
+        app::storage_set(CHECKED_KEY, &text);
+    }
+}
+
+/// A running game of the other kind.
+struct Other {
+    key: String,
+    title: String,
+}
+
+struct Findings {
+    /// The program and what to read, when it has to be read first.
+    unread: Option<(String, String, PathBuf)>,
+    others: Vec<Other>,
+}
+
+fn group_of<'a>(library: &'a [Presentation], key: &str) -> Option<&'a Presentation> {
+    library
+        .iter()
+        .find(|group| group.members.iter().any(|m| m.identity_key() == key))
+}
+
+/// Checks the game, asks what has to be asked, then `play`. A game from a
+/// store with nothing else running goes straight on.
+pub fn before_play(
+    key: &str,
+    executable: &str,
+    play: impl FnOnce(&mut App) + Send + 'static,
+    cx: &mut App,
+) {
+    let library = app::library();
+    let running: Vec<String> = games::entity(cx)
+        .map(|games| games.read(cx).running.iter().cloned().collect())
+        .unwrap_or_default();
+    let title = group_of(&library, key)
+        .map(|group| group.game.title().to_string())
+        .unwrap_or_default();
+    // the groups can't leave this thread: the keys and titles do
+    let groups: Vec<Presentation> = std::iter::once(key.to_string())
+        .chain(running.iter().cloned())
+        .filter_map(|key| group_of(&library, &key).cloned())
+        .collect();
+    let places = crate::pages::storage::installed_places();
+    let (key, program) = (key.to_string(), executable.to_string());
+    ui_thread::spawn(
+        "check-game",
+        move || {
+            let places = places();
+            let stores = places
+                .iter()
+                .filter_map(|(key, place)| Some((key.clone(), place.store.clone()?)))
+                .collect();
+            let from_store = |key: &str| {
+                group_of(&groups, key)
+                    .is_some_and(|group| data::origin(group, &stores) == Origin::Store)
+            };
+            let trusted = from_store(&key);
+            let others = running
+                .iter()
+                .filter(|other| **other != key && from_store(other) != trusted)
+                .filter_map(|other| {
+                    Some(Other {
+                        title: group_of(&groups, other)?.game.title().to_string(),
+                        key: other.clone(),
+                    })
+                })
+                .collect();
+            let file = Path::new(&program);
+            let unread = (!trusted && file.is_file())
+                .then(|| stamp(file))
+                .flatten()
+                .filter(|stamp| checked().get(&program) != Some(&json!(stamp)))
+                .map(|stamp| {
+                    let folder = places.get(&key).and_then(|place| place.folder.clone());
+                    (
+                        program.clone(),
+                        stamp,
+                        folder.unwrap_or_else(|| file.to_path_buf()),
+                    )
+                });
+            Findings { unread, others }
+        },
+        move |findings, cx| {
+            let Findings { unread, others } = findings;
+            let named = title.clone();
+            apart(
+                others,
+                title,
+                move |cx| match unread {
+                    None => play(cx),
+                    Some((program, stamp, target)) => check(
+                        target,
+                        named,
+                        move |verdict, cx| {
+                            if verdict == Verdict::Clean {
+                                remember(&program, &stamp);
+                            }
+                            play(cx);
+                        },
+                        cx,
+                    ),
+                },
+                cx,
+            );
+        },
+    );
+}
+
+/// Reads `target`, then `go`. A threat stops here; when nothing could be
+/// read, the user decides.
+pub fn check(
+    target: PathBuf,
+    name: String,
+    go: impl FnOnce(Verdict, &mut App) + Send + 'static,
+    cx: &mut App,
+) {
+    let checking = tr_with("safety.checking", &[("name", name.clone().into())]);
+    toast::show(
+        toast::Kind::Warning,
+        checking.clone(),
+        Some(tr("safety.checking_hint")),
+        CHECK_TOAST_MS,
+        cx,
+    );
+    ui_thread::spawn(
+        "antivirus",
+        move || scan(&target),
+        move |verdict, cx| {
+            toast::close_titled(&checking, cx);
+            match verdict {
+                Verdict::Clean => go(verdict, cx),
+                Verdict::Threat => modal::confirm(
+                    modal::Confirm::new(
+                        tr("safety.threat_title"),
+                        tr_with("safety.threat_description", &[("name", name.into())]),
+                        tr("safety.open_security"),
+                        tr("safety.close"),
+                        false,
+                        |_, _| {
+                            std::thread::spawn(|| {
+                                super::checkout::open_external_checked("windowsdefender://threat/")
+                            });
+                        },
+                    ),
+                    cx,
+                ),
+                Verdict::Unknown => modal::confirm(
+                    modal::Confirm::new(
+                        tr("safety.unknown_title"),
+                        tr_with("safety.unknown_description", &[("name", name.into())]),
+                        tr("safety.run_anyway"),
+                        tr("search.cancel"),
+                        true,
+                        move |_, cx| go(verdict, cx),
+                    ),
+                    cx,
+                ),
+            }
+        },
+    );
+}
+
+/// Has the running games of the other kind closed first, then `go`.
+fn apart(
+    others: Vec<Other>,
+    title: String,
+    go: impl FnOnce(&mut App) + Send + 'static,
+    cx: &mut App,
+) {
+    if others.is_empty() {
+        return go(cx);
+    }
+    let names: Vec<&str> = others.iter().map(|other| other.title.as_str()).collect();
+    let words = [("other", names.join(", ").into()), ("name", title.into())];
+    let confirm = modal::Confirm::new(
+        tr_with("safety.apart_title", &words),
+        tr_with("safety.apart_description", &words),
+        tr("safety.apart_confirm"),
+        tr("search.cancel"),
+        true,
+        move |_, _| {
+            let keys: Vec<String> = others.into_iter().map(|other| other.key).collect();
+            ui_thread::spawn(
+                "close-games",
+                move || close(&keys),
+                move |closed, cx| {
+                    if closed {
+                        go(cx);
+                    } else {
+                        toast::error(tr("safety.still_open"), cx);
+                    }
+                },
+            );
+        },
+    );
+    modal::confirm(confirm, cx);
+}
+
+/// Closes the games and waits for them (blocking).
+fn close(keys: &[String]) -> bool {
+    for key in keys {
+        if let Some((shop, object_id)) = key.split_once(':') {
+            games::close(shop, object_id);
+        }
+    }
+    let started = std::time::Instant::now();
+    while started.elapsed() < CLOSE_WAIT {
+        std::thread::sleep(Duration::from_millis(500));
+        if !keys.iter().any(|key| games::is_running_now(key)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_scan_is_neither_clean_nor_a_threat() {
+        let clean = "Scan starting...\nScan finished.\nScanning C:\\G found no threats.";
+        assert_eq!(verdict(Some(0), clean), Verdict::Clean);
+        let found = "Scan finished.\nScanning C:\\G found 1 threats.\n\
+                     <===LIST OF DETECTED THREATS===>";
+        assert_eq!(verdict(Some(2), found), Verdict::Threat);
+        let failed = "CmdTool: Failed with hr = 0x80070002. Check MpCmdRun.log";
+        assert_eq!(verdict(Some(2), failed), Verdict::Unknown);
+        assert_eq!(verdict(Some(0), ""), Verdict::Unknown);
+        assert_eq!(verdict(None, clean), Verdict::Unknown);
+    }
+
+    #[test]
+    fn a_changed_program_is_read_again() {
+        let file = std::env::temp_dir().join(format!("safety-{}.exe", std::process::id()));
+        std::fs::write(&file, b"one").unwrap();
+        let first = stamp(&file);
+        std::fs::write(&file, b"longer").unwrap();
+        let second = stamp(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert!(first.is_some() && first != second);
+        assert_eq!(stamp(&file), None);
+    }
+}

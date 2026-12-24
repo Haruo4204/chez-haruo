@@ -210,16 +210,41 @@ pub(crate) fn installed_sizes() -> impl FnOnce() -> HashMap<String, u64> + Send 
     }
 }
 
-/// The launcher of each installed game that surely has one, by key (on a
-/// worker; it reads no sizes).
-pub(crate) fn installed_stores() -> impl FnOnce() -> HashMap<String, String> + Send + 'static {
+/// Where an installed game is.
+pub(crate) struct Place {
+    /// The launcher that surely installed it.
+    pub store: Option<String>,
+    /// Its own folder, when that is known.
+    pub folder: Option<PathBuf>,
+}
+
+/// The installed games' places, by key (on a worker; it reads no sizes).
+pub(crate) fn installed_places() -> impl FnOnce() -> HashMap<String, Place> + Send + 'static {
     let inputs = inputs(&app::library());
     let downloads_folder = downloads_folder();
     move || {
         locate(&inputs, downloads_folder)
             .into_iter()
-            .filter(|game| game.kind == Kind::Installed && game.store_certain)
-            .filter_map(|game| Some((game.key, game.store?.name().to_string())))
+            .filter(|game| game.kind == Kind::Installed)
+            .map(|game| {
+                let store = game.store.filter(|_| game.store_certain);
+                let place = Place {
+                    store: store.map(|store| store.name().to_string()),
+                    folder: game.measured,
+                };
+                (game.key, place)
+            })
+            .collect()
+    }
+}
+
+/// The launchers of the installed games that surely have one, by key.
+pub(crate) fn installed_stores() -> impl FnOnce() -> HashMap<String, String> + Send + 'static {
+    let places = installed_places();
+    move || {
+        places()
+            .into_iter()
+            .filter_map(|(key, place)| Some((key, place.store?)))
             .collect()
     }
 }

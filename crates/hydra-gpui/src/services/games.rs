@@ -69,6 +69,7 @@ pub fn running_keys() -> Vec<String> {
 pub fn init(cx: &mut App) {
     let entity = cx.new(|_| Games::default());
     cx.set_global(GamesGlobal(entity));
+    dev_running_game();
     // a test run never starts the process watcher: a game the user plays
     // meanwhile would write lastTimePlayed / playtime (into the data copy
     // and, through track_playtime_in, the account)
@@ -95,6 +96,9 @@ pub fn init(cx: &mut App) {
             hydra_launch::umu_updater::check_for_updates();
         }
     }
+}
+
+fn dev_running_game() {
     // HYDRA_DEV_RUNNING_GAME=<shop:objectId>: the sidebar profile shows that
     // library game as playing; nothing is launched
     if let Ok(id) = std::env::var("HYDRA_DEV_RUNNING_GAME") {
@@ -103,6 +107,13 @@ pub fn init(cx: &mut App) {
                 id,
                 session_millis: 0,
             }];
+            if let Some(entity) = entity(cx) {
+                let id = running[0].id.clone();
+                entity.update(cx, |games, cx| {
+                    games.running.insert(id);
+                    cx.notify();
+                });
+            }
             if let Some((_, title, icon)) = shown_game(&running) {
                 app::session(cx).update(cx, |s, cx| {
                     s.running_game = Some((title, icon));
@@ -229,8 +240,30 @@ pub fn play_with(shop: &str, object_id: &str, epic: EpicLaunch, cx: &mut App) {
 pub type EpicLaunchFailed = Box<dyn FnOnce(String, &mut App) + Send + 'static>;
 
 /// play_with whose managed Epic failure goes to `on_epic_failure` instead of
-/// the plain toast.
+/// the plain toast. Every way to start a game comes through here, and
+/// through `safety`'s checks.
 pub fn play_member(
+    shop: &str,
+    object_id: &str,
+    epic: EpicLaunch,
+    on_epic_failure: Option<EpicLaunchFailed>,
+    cx: &mut App,
+) {
+    let key = keys::game(shop, object_id);
+    let executable = app::db()
+        .get_in::<Value>(keys::GAMES, &key)
+        .and_then(|game| Some(game.get("executablePath")?.as_str()?.to_string()))
+        .unwrap_or_default();
+    let (shop, object_id) = (shop.to_string(), object_id.to_string());
+    super::safety::before_play(
+        &key,
+        &executable,
+        move |cx| start_member(&shop, &object_id, epic, on_epic_failure, cx),
+        cx,
+    );
+}
+
+fn start_member(
     shop: &str,
     object_id: &str,
     epic: EpicLaunch,

@@ -1398,6 +1398,21 @@
     "own_game": "No store page for this game",
     "own_game_hint": "There is no description and no screenshots for it. You can add your own pictures."
   },
+  "safety": {
+    "checking": "Checking {{name}} for viruses",
+    "checking_hint": "Only before the first time. A big game can take a few minutes.",
+    "threat_title": "Windows found a threat",
+    "threat_description": "{{name}} was not started. Windows' antivirus says it may harm your PC. Look at it in Windows Security, or delete it.",
+    "open_security": "Open Windows Security",
+    "close": "Close",
+    "unknown_title": "This couldn't be checked",
+    "unknown_description": "Windows' antivirus couldn't check {{name}}. It may be turned off, or you may use another one. Only run it if you trust where it came from.",
+    "run_anyway": "Run anyway",
+    "apart_title": "Close {{other}} first?",
+    "apart_description": "{{other}} is still open. Games from stores and games from elsewhere don't run at the same time, to keep them apart. Save your progress first: anything not saved in {{other}} is lost.",
+    "apart_confirm": "Close it and play",
+    "still_open": "The other game is still open. Close it, then try again."
+  },
   "game_simple": {
     "options_hours": "Hours",
     "options_remove": "Remove",

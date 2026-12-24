@@ -549,12 +549,11 @@ impl LibraryModals {
                 let picked = crate::services::file_dialog::FileDialog::new()
                     .add_filter(&label, &["exe", "msi"])
                     .pick_file()?;
-                let path = picked.to_string_lossy().into_owned();
-                Some(crate::services::checkout::open_external_checked(&path))
+                Some(picked.to_string_lossy().into_owned())
             },
-            |started, cx| {
-                if let Some(started) = started {
-                    installers::report(started, cx);
+            |picked, cx| {
+                if let Some(path) = picked {
+                    installers::check_and_run(path, cx);
                 }
             },
         );

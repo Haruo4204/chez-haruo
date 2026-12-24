@@ -800,9 +800,14 @@ fn open_then(shop: &str, object_id: &str, binary_not_found: bool, _cx: &mut App)
         move || {
             let download = layout::get(&db, &keys::game(&shop, &object_id));
             let path = installer::find_download_installer(download.as_ref());
-            (shop, object_id, path)
+            // what it unpacks lies beside it, in the download's own folder
+            let whole = download
+                .as_ref()
+                .and_then(installer::download_folder_path)
+                .filter(|folder| folder.is_dir());
+            (shop, object_id, path, whole)
         },
-        move |(shop, object_id, path), cx| {
+        move |(shop, object_id, path, whole), cx| {
             let Some(path) = path else {
                 return launch_then(&shop, &object_id, None, binary_not_found);
             };
@@ -823,8 +828,19 @@ fn open_then(shop: &str, object_id: &str, binary_not_found: bool, _cx: &mut App)
                     tr("search.run"),
                     tr("search.cancel"),
                     false,
-                    move |_, _| {
-                        launch_then(&shop, &object_id, Some(path.clone()), binary_not_found)
+                    move |_, cx| {
+                        let name = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        super::safety::check(
+                            whole.unwrap_or_else(|| path.clone()),
+                            name,
+                            move |_, _| {
+                                launch_then(&shop, &object_id, Some(path), binary_not_found)
+                            },
+                            cx,
+                        );
                     },
                 ),
                 cx,

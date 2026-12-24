@@ -65,6 +65,7 @@ pub mod prefs;
 pub mod quit;
 pub mod realtime;
 pub mod rendering;
+pub mod safety;
 pub mod save_stats;
 mod save_stats_library;
 pub mod social;

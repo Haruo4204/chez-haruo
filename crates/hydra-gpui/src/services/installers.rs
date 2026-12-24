@@ -158,10 +158,20 @@ pub fn confirm_run(installer: &Installer, cx: &mut App) {
             tr("search.run"),
             tr("search.cancel"),
             false,
-            move |_, _| run(path),
+            move |_, cx| check_and_run(path, cx),
         ),
         cx,
     );
+}
+
+/// Has the antivirus read an installer, then runs it.
+pub fn check_and_run(path: String, cx: &mut App) {
+    let file = PathBuf::from(&path);
+    let name = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    super::safety::check(file, name, move |_, _| run(path), cx);
 }
 
 fn run(path: String) {
