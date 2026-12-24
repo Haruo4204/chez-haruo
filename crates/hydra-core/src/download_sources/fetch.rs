@@ -82,6 +82,15 @@ pub fn normalize_url(text: &str) -> Option<String> {
     Some(url.into())
 }
 
+/// Nobody on the way can change what `url` answers: HTTPS, or this PC.
+pub fn is_protected(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| {
+        url.scheme() == "https"
+            || url.scheme() == "http"
+                && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+    })
+}
+
 /// What a fetch answered.
 pub enum Fetched {
     NotModified,

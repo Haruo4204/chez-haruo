@@ -139,29 +139,48 @@ pub fn search(query: &str, limit: usize) -> Vec<Installer> {
     INDEX.with(|index| installers::search(&index.borrow().installers, query, limit))
 }
 
-/// Asks before running an installer, naming its file and folder.
-pub fn confirm_run(installer: &Installer, cx: &mut App) {
-    let path = installer.path.to_string_lossy().into_owned();
+/// Asks before running an installer, naming its file, folder and publisher.
+pub fn confirm_run(installer: &Installer, _cx: &mut App) {
+    let file = installer.path.clone();
+    ui_thread::spawn(
+        "read-publisher",
+        move || (super::signature::signer(&file), file),
+        |(signer, file), cx| {
+            let path = file.to_string_lossy().into_owned();
+            ask_to_run("search.run_description", &file, signer, cx, move |cx| {
+                check_and_run(path, cx)
+            });
+        },
+    );
+}
+
+/// "Run this installer?", with who made it as far as Windows can tell.
+pub fn ask_to_run(
+    description: &str,
+    path: &Path,
+    signer: Option<String>,
+    cx: &mut App,
+    run: impl FnOnce(&mut App) + 'static,
+) {
     let name = |part: Option<&std::ffi::OsStr>| {
         part.map(|part| part.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
-    let file = name(installer.path.file_name());
-    let folder = name(installer.path.parent().map(Path::as_os_str));
-    modal::confirm(
-        modal::Confirm::new(
-            tr("search.run_title"),
-            tr_with(
-                "search.run_description",
-                &[("file", file.into()), ("folder", folder.into())],
-            ),
-            tr("search.run"),
-            tr("search.cancel"),
-            false,
-            move |_, cx| check_and_run(path, cx),
+    let file = name(path.file_name());
+    let folder = name(path.parent().map(Path::as_os_str));
+    let mut dialog = modal::Confirm::new(
+        tr("search.run_title"),
+        tr_with(
+            description,
+            &[("file", file.into()), ("folder", folder.into())],
         ),
-        cx,
+        tr("search.run"),
+        tr("search.cancel"),
+        false,
+        move |_, cx| run(cx),
     );
+    dialog.note = super::signature::words(signer);
+    modal::confirm(dialog, cx);
 }
 
 /// Has the antivirus read an installer, then runs it.

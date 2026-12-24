@@ -644,7 +644,7 @@ pub struct Confirm {
     /// The delete-game shape: the description under the title, an
     /// optional checkbox, Cancel then the action on the right.
     pub delete_layout: bool,
-    /// A paragraph above the checkbox (the reset achievements notes).
+    /// A quieter paragraph above the checkbox.
     pub note: Option<SharedString>,
     /// An external link under the note: its label and URL.
     pub link: Option<(SharedString, &'static str)>,
@@ -1036,6 +1036,13 @@ impl Render for Dialogs {
                         .line_height(px(24.))
                         .child(c.description.clone()),
                 )
+                .children(c.note.clone().map(|note| {
+                    div()
+                        .text_size(px(theme::BODY_SIZE))
+                        .line_height(px(theme::BODY_SIZE * 1.5))
+                        .text_color(hex(theme::BODY))
+                        .child(note)
+                }))
                 .children(checkbox)
                 // Cancel, then the action, at the end
                 .child(div().flex().self_end().gap(px(8.)).child(cancel).child(ok))

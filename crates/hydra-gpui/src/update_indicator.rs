@@ -100,7 +100,7 @@ fn kind_of(phase: &Phase) -> Kind {
         Phase::Hidden => Kind::Hidden,
         Phase::Downloading { .. } => Kind::Downloading,
         Phase::Ready { .. } => Kind::Ready,
-        Phase::Manual { .. } => Kind::Manual,
+        Phase::Available { .. } | Phase::Manual { .. } => Kind::Manual,
         Phase::Failed { .. } => Kind::Failed,
     }
 }
@@ -303,7 +303,12 @@ fn texts(phase: &Phase) -> Option<Texts> {
                 tr("header.update_installs_on_quit"),
             ),
         },
-        Phase::Manual { version, .. } => Texts {
+        Phase::Available { version } => Texts {
+            full: tr("header.update_available"),
+            short: tr("header.update_available_short"),
+            tip: with_version("header.update_version", version),
+        },
+        Phase::Manual { version } => Texts {
             full: tr("header.update_available"),
             short: tr("header.update_available_short"),
             tip: join(
@@ -604,7 +609,7 @@ impl Render for UpdateIndicator {
         );
         let button = button.on_click(cx.listener(|this, _, _, cx| match this.shown {
             Kind::Ready => app_update::restart(cx),
-            Kind::Manual => app_update::open_release_page(cx),
+            Kind::Manual => app_update::offer(cx),
             Kind::Failed => app_update::try_again(cx),
             _ => {}
         }));

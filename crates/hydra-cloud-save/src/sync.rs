@@ -14,7 +14,7 @@ use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
 use crate::eligibility;
-use crate::error::{Error, Result, fail};
+use crate::error::{fail, Error, Result};
 use crate::merge::{Direction, MergeResult};
 use crate::model::{
     AnchorEntry, CloudSaveState, ConflictResolution, FileIdentity, GameId, ProgressStage,
@@ -22,7 +22,7 @@ use crate::model::{
     SyncTrigger,
 };
 use crate::restore::{self, RestoreStage};
-use crate::snapshot::{LocalSnapshot, aggregate_hash};
+use crate::snapshot::{aggregate_hash, LocalSnapshot};
 use crate::upload::{self, CreateOptions, ProgressFn};
 
 /// Analytics' `cloud_save`: the outcome, what started the sync and, when it

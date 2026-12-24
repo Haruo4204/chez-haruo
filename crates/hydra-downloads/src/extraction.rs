@@ -474,6 +474,7 @@ impl Extraction {
         };
         // bind the executable, then `hasInstaller`
         self.manager.bind_executable(&self.id);
+        crate::installer::mark_download_installer(&extracted);
         let has_installer = crate::installer::find_download_installer(Some(&extracted)).is_some();
         let Some(mut download) = self.download() else {
             return;

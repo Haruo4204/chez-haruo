@@ -7,7 +7,7 @@
 //! Hydra has no legacy cloud saves, and the mode rules (`automatic::read_mode`)
 //! don't read it.
 
-use hydra_db::{Batch, Db, keys};
+use hydra_db::{keys, Batch, Db};
 use serde_json::Value;
 
 /// The sublevel of the migration markers.

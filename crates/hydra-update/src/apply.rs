@@ -1,13 +1,10 @@
-//! Installing a staged update, run by the app right before it exits, or as
-//! it starts when the last run never got to it ([`install_on_start`]):
+//! Installing a staged update, run by the app right before it exits:
 //!
 //! - Windows folder: every file of the staged folder replaces its copy in
 //!   the app folder. A running executable or DLL can't be overwritten but
 //!   can be renamed, so each existing file is renamed to `<name>.hydra-old`
 //!   first; any failure puts everything back. The next start removes the
 //!   old files (`old-files.json`).
-//! - Windows installer: electron-builder's NSIS installer with `--updated`
-//!   (`/S` when quitting, `--force-run` when restarting).
 //! - Linux AppImage: the new file takes the running one's place (renaming
 //!   over a running AppImage is fine: its mount keeps the old inode), under
 //!   the new name when the old name carried a version.
@@ -199,19 +196,6 @@ pub fn replace_appimage(staged: &Path, current: &Path) -> Result<(PathBuf, PathB
     }
 }
 
-/// The installer's arguments: `--updated`, plus `/S` when silent and
-/// `--force-run` to start the app after.
-pub fn installer_args(silent: bool, run_after: bool) -> Vec<&'static str> {
-    let mut args = vec!["--updated"];
-    if silent {
-        args.push("/S");
-    }
-    if run_after {
-        args.push("--force-run");
-    }
-    args
-}
-
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LastResult {
@@ -233,8 +217,8 @@ fn old_files_path(updater_dir: &Path) -> PathBuf {
 #[derive(Debug)]
 pub struct Applied {
     /// The program to start for a restart (the new AppImage, or the
-    /// folder's executable); none for an installer (it starts the app).
-    pub relaunch: Option<PathBuf>,
+    /// folder's executable).
+    pub relaunch: PathBuf,
 }
 
 /// Records the rollback; when that fails, puts the old files back (an
@@ -272,13 +256,11 @@ pub fn leave_for_next_start(updater_dir: &Path, paths: Vec<PathBuf>) {
 }
 
 /// Installs `staged` into `target` (the running build is `from`), then
-/// records the result and arms the rollback ([`crate::health`]). `restart`
-/// only changes how an installer is run.
+/// records the result and arms the rollback ([`crate::health`]).
 pub fn apply(
     updater_dir: &Path,
     staged: &Staged,
     target: &Target,
-    restart: bool,
     from: &str,
 ) -> Result<Applied, String> {
     let result = match (staged.kind, target) {
@@ -295,17 +277,8 @@ pub fn apply(
                         relaunch: relaunch.clone(),
                     },
                 )?;
-                Ok(Applied {
-                    relaunch: Some(relaunch),
-                })
+                Ok(Applied { relaunch })
             }),
-        (Kind::Installer, Target::Folder { .. }) => {
-            let mut command = hydra_core::process::command(&staged.path);
-            command.args(installer_args(!restart, restart));
-            spawn_detached(&mut command)
-                .map(|_| Applied { relaunch: None })
-                .map_err(|e| format!("{}: {e}", staged.path.display()))
-        }
         (Kind::AppImage, Target::AppImage { path }) => replace_appimage(&staged.path, path)
             .and_then(|(destination, old)| {
                 let renamed = destination != *path;
@@ -324,7 +297,7 @@ pub fn apply(
                     },
                 )?;
                 Ok(Applied {
-                    relaunch: Some(destination),
+                    relaunch: destination,
                 })
             }),
         _ => Err(format!(
@@ -344,11 +317,8 @@ pub fn apply(
     match &result {
         Ok(_) => {
             log::info!("Update {} installed", staged.version);
-            // the folder's staged copy and the download aren't needed any more
-            // (an installer still runs from its file)
-            if staged.kind != Kind::Installer {
-                stage::clear(updater_dir);
-            }
+            // the staged copy and the download aren't needed any more
+            stage::clear(updater_dir);
         }
         Err(e) => log::error!("Update {} could not be installed: {e}", staged.version),
     }
@@ -408,30 +378,6 @@ pub fn waiting(updater_dir: &Path, current: &str) -> Option<(Staged, Target)> {
     target.can_install().then_some((staged, target))
 }
 
-/// The version [`install_on_start`] last tried.
-fn start_attempt_path(updater_dir: &Path) -> PathBuf {
-    updater_dir.join("start-install.txt")
-}
-
-/// Installs a waiting update as the app starts, before any window: the
-/// last run downloaded it but never installed it (its quit was forced, the
-/// system shut down, or it was killed). Tried once per version, so an
-/// install that fails here can't fail on every start; the next quit tries
-/// again. None when nothing waits.
-pub fn install_on_start(updater_dir: &Path, current: &str) -> Option<Result<Applied, String>> {
-    let (staged, target) = waiting(updater_dir, current)?;
-    let attempt = start_attempt_path(updater_dir);
-    if std::fs::read_to_string(&attempt).is_ok_and(|v| v.trim() == staged.version) {
-        return None;
-    }
-    let _ = std::fs::write(&attempt, &staged.version);
-    log::info!(
-        "Update {} is waiting, installing it on start",
-        staged.version
-    );
-    Some(apply(updater_dir, &staged, &target, true, current))
-}
-
 pub fn restarted(args: &[String]) -> bool {
     args.iter().any(|arg| arg == UPDATED_FROM)
 }
@@ -471,25 +417,9 @@ pub fn relaunch(program: &Path, pid: u32) -> std::io::Result<()> {
     relaunch_with(program, pid, &[])
 }
 
-/// [`relaunch`] with more arguments for the new start (`--hidden`, the
-/// arguments this start got).
+/// [`relaunch`] with more arguments for the new start (`--hidden`).
 pub fn relaunch_with(program: &Path, pid: u32, args: &[String]) -> std::io::Result<()> {
-    relaunch_in(program, pid, args, &[])
-}
-
-pub fn relaunch_in(
-    program: &Path,
-    pid: u32,
-    args: &[String],
-    variables: &[(&str, Option<std::ffi::OsString>)],
-) -> std::io::Result<()> {
     let mut command = hydra_core::process::command(program);
-    for (name, value) in variables {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
     command.arg(UPDATED_FROM).arg(pid.to_string()).args(args);
     if let Some(dir) = program.parent() {
         command.current_dir(dir);

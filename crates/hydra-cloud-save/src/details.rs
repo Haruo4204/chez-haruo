@@ -7,7 +7,7 @@ use crate::analyze::{self, Analysis, AnalyzeOptions};
 use crate::automatic;
 use crate::ctx::Ctx;
 use crate::custom_path;
-use crate::error::{Result, fail};
+use crate::error::{fail, Result};
 use crate::merge::Direction;
 use crate::model::{
     CloudSaveState, ComparisonStatus, FileDetails, FileIdentity, GameId, LocalSnapshotSummary,

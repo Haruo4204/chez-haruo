@@ -8,7 +8,7 @@ use crate::context::{self, GameContext};
 use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
-use crate::error::{Result, fail};
+use crate::error::{fail, Result};
 use crate::merge::{self, Direction, MergeInput, MergeResult, ObservedTarget};
 use crate::model::{
     CloudSaveState, CustomPathBindings, FileIdentity, GameId, RemoteSnapshotSummary,

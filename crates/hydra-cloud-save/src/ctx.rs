@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use hydra_core::api::HydraApi;
-use hydra_db::{Db, keys};
+use hydra_db::{keys, Db};
 use serde_json::Value;
 
 use crate::error::{Error, Result};

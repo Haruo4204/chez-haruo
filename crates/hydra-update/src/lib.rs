@@ -1,101 +1,80 @@
-//! Hydra's auto-updater.
+//! The app's updater.
 //!
-//! - **Release feed** (first choice): hydra-api's `GET /neo/releases`, the
-//!   signed manifests of the newest stable release and prerelease, with the
-//!   rollout decided here ([`releases`]). `HYDRA_UPDATE_RELEASES_FEED`
-//!   overrides its URL; `off` turns it off.
+//! - **Feed**: the newest GitHub release holds `latest.yml` (the version, what
+//!   is new, and the release file with its size and sha512) and `latest.yml.sig`,
+//!   its Ed25519 signature. `tools/release/publish.ps1` makes them.
+//! - **Check**: the signature first, with the key in the build. Without a
+//!   valid one nothing in the file is read. Then its version against ours (no
+//!   downgrades).
+//! - **Download** into `updater/pending` in the data folder, checked against
+//!   the signed size and sha512, then **stage**: the zip is unpacked into
+//!   `updater/staged/<version>`.
+//! - **Install** when the app quits or restarts: the app folder's files are
+//!   swapped (the running ones are renamed out of the way). A restart starts
+//!   the new build with `--updated-from <pid>`, which waits for this process
+//!   to exit before it takes the single-instance lock.
 //! - **Rollback** ([`health`]): the old files stay until the new build ran a
 //!   minute or quit cleanly; one that keeps dying is undone.
-//! - **Feed** (fallback, when the release feed fails): a folder (any static
-//!   HTTP host, or a GitHub release through
-//!   `https://github.com/<owner>/<repo>/releases/latest/download`) holding
-//!   electron-builder's update info files: `latest.yml` (Windows),
-//!   `latest-linux.yml` / `latest-linux-arm64.yml`, `latest-mac.yml`, next to
-//!   the release files they name. `HYDRA_UPDATE_FEED_URL` at build time (or
-//!   in `.env`), overridden at run time by the same variable; empty = off.
-//! - **Check**: the platform's file, its version against ours (semver, no
-//!   downgrades), the release file for this platform.
-//! - **Verify**: the download's sha512 against the info file, plus, when the
-//!   build has `HYDRA_UPDATE_PUBLIC_KEY`, the info file's Ed25519 signature
-//!   (`<file>.sig`).
-//! - **Download** into `updater/pending` in Hydra's data folder
-//!   (`update-info.json`: a finished download is reused), then **stage**:
-//!   the Windows zip is unpacked into `updater/staged/<version>`; a Linux
-//!   AppImage is staged as it is.
-//! - **Install** when the app quits or restarts: Windows swaps the app
-//!   folder's files (the running files are renamed out of the way, then
-//!   removed by the next start), Linux replaces the AppImage. A restart
-//!   starts the new build with `--updated-from <pid>`, which waits for this
-//!   process to exit before it takes the single-instance lock.
 
 pub mod apply;
 pub mod download;
 pub mod health;
 pub mod manifest;
-pub mod pr_builds;
-pub mod releases;
 pub mod stage;
 pub mod verify;
 
 use std::path::{Path, PathBuf};
 
-/// The feed and its key: the build's values, each overridable at run time.
-#[derive(Clone, Debug, Default)]
+use manifest::UpdateInfo;
+
+/// Where updates come from and the key they are signed with. Both are part
+/// of the build: only a development build can be pointed elsewhere
+/// (`HYDRA_UPDATE_FEED_URL`, `HYDRA_UPDATE_PUBLIC_KEY`), to test updating.
+#[derive(Clone, Debug)]
 pub struct Config {
-    pub feed_url: Option<String>,
-    pub public_key: Option<Vec<u8>>,
-    pub releases_url: Option<String>,
-    /// hydra-api's `/neo/releases`.
-    pub releases_feed: Option<String>,
+    feed_url: String,
+    public_key: Vec<u8>,
+    /// The page with every release.
+    pub releases_url: String,
 }
 
-fn configured(name: &str, built: &str) -> Option<String> {
-    let value = std::env::var(name).unwrap_or_else(|_| built.to_string());
-    let value = value.trim().to_string();
-    (!value.is_empty()).then_some(value)
+fn overridden(name: &str) -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// An address nobody on the way can change: HTTPS, or this PC itself in a
+/// development build.
+fn protected(url: &str) -> bool {
+    url.starts_with("https://") || (cfg!(debug_assertions) && url.starts_with("http://127.0.0.1:"))
 }
 
 impl Config {
-    pub fn from_env() -> Result<Config, String> {
-        let feed_url = configured(
-            "HYDRA_UPDATE_FEED_URL",
-            env!("HYDRA_BUILD_HYDRA_UPDATE_FEED_URL"),
-        );
-        let key = configured(
-            "HYDRA_UPDATE_PUBLIC_KEY",
-            env!("HYDRA_BUILD_HYDRA_UPDATE_PUBLIC_KEY"),
-        );
-        let releases_url = configured(
-            "HYDRA_UPDATE_RELEASES_URL",
-            env!("HYDRA_BUILD_HYDRA_UPDATE_RELEASES_URL"),
-        );
-        let releases_feed = match std::env::var("HYDRA_UPDATE_RELEASES_FEED") {
-            Ok(url) if url.trim() == "off" => None,
-            Ok(url) if !url.trim().is_empty() => Some(url.trim().to_string()),
-            _ => {
-                let api = hydra_core::config::release_api_url();
-                let api = api.trim().trim_end_matches('/');
-                (!api.is_empty()).then(|| format!("{api}/neo/releases"))
-            }
+    /// None when this build has no place to update from.
+    pub fn current() -> Result<Option<Config>, String> {
+        let repository = hydra_brand::REPOSITORY;
+        let page = format!("https://github.com/{repository}/releases");
+        let feed = overridden("HYDRA_UPDATE_FEED_URL")
+            .or_else(|| (!repository.is_empty()).then(|| format!("{page}/latest/download")));
+        let Some(feed_url) = feed else {
+            return Ok(None);
         };
-        Ok(Config {
-            releases_feed,
-            feed_url,
-            public_key: verify::public_key(key.as_deref().unwrap_or_default())?,
-            releases_url,
-        })
+        let key = overridden("HYDRA_UPDATE_PUBLIC_KEY")
+            .unwrap_or_else(|| hydra_brand::UPDATE_KEY.to_string());
+        Config::new(feed_url, &key, page).map(Some)
     }
 
-    /// The page the manual-only card opens: the configured one, else the
-    /// GitHub release page behind a `releases/latest/download` feed.
-    pub fn releases_page(&self) -> Option<String> {
-        if let Some(url) = &self.releases_url {
-            return Some(url.clone());
+    fn new(feed_url: String, key: &str, releases_url: String) -> Result<Config, String> {
+        if !protected(&feed_url) {
+            return Err("the update address isn't protected".into());
         }
-        let feed = self.feed_url.as_deref()?.trim_end_matches('/');
-        feed.strip_suffix("/download")
-            .filter(|page| page.contains("github.com/") && page.ends_with("/releases/latest"))
-            .map(str::to_string)
+        Ok(Config {
+            feed_url,
+            public_key: verify::public_key(key)?,
+            releases_url,
+        })
     }
 }
 
@@ -135,8 +114,7 @@ impl Target {
     /// The release files this target installs, in order of preference.
     pub fn extensions(&self) -> &'static [&'static str] {
         match self {
-            // a folder update, else an NSIS-style installer
-            Target::Folder { .. } => &["zip", "exe"],
+            Target::Folder { .. } => &["zip"],
             Target::AppImage { .. } => &["AppImage"],
             Target::Manual { .. } => {
                 if cfg!(windows) {
@@ -212,7 +190,7 @@ pub fn running_program() -> Option<PathBuf> {
 /// An update the feed offers.
 #[derive(Clone, Debug)]
 pub struct Release {
-    pub info: manifest::UpdateInfo,
+    pub info: UpdateInfo,
     pub file: manifest::FileInfo,
     /// The file's resolved URL.
     pub url: String,
@@ -229,11 +207,19 @@ impl Release {
 /// download can take minutes), 30 s per read and connect.
 pub fn client() -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
-        .user_agent(concat!("HydraNeo-Updater/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("ChezHaruo-Updater/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(30))
         .timeout(std::time::Duration::from_secs(30))
+        .https_only(!cfg!(debug_assertions))
         .build()
         .unwrap_or_else(|_| reqwest::blocking::Client::new())
+}
+
+/// The signed update info, read only once its signature checks out.
+fn read_signed(bytes: Vec<u8>, signature: &str, key: &[u8]) -> Result<UpdateInfo, String> {
+    verify::check_signature(&bytes, signature, key)?;
+    let text = String::from_utf8(bytes).map_err(|_| "update info is not UTF-8".to_string())?;
+    manifest::parse(&text)
 }
 
 /// The feed's newer release for this target, if any.
@@ -243,18 +229,11 @@ pub fn check(
     target: &Target,
     current_version: &str,
 ) -> Result<Option<Release>, String> {
-    let feed = config
-        .feed_url
-        .as_deref()
-        .ok_or_else(|| "no update feed configured".to_string())?;
-    let info_url = manifest::resolve(feed, channel_file());
+    let info_url = manifest::resolve(&config.feed_url, channel_file());
     let bytes = download::fetch(client, &info_url)?;
-    if let Some(key) = &config.public_key {
-        let signature = download::fetch(client, &format!("{info_url}.sig"))?;
-        verify::check_signature(&bytes, &String::from_utf8_lossy(&signature), key)?;
-    }
-    let text = String::from_utf8(bytes).map_err(|_| "update info is not UTF-8".to_string())?;
-    let info = manifest::parse(&text)?;
+    let signature = download::fetch(client, &format!("{info_url}.sig"))?;
+    let signature = String::from_utf8_lossy(&signature);
+    let info = read_signed(bytes, &signature, &config.public_key)?;
     if !manifest::is_newer(&info.version, current_version) {
         log::info!(
             "Update for version {current_version} is not available (latest version: {})",
@@ -273,10 +252,17 @@ pub fn check(
         .filter(|e| e.len() <= 8)
         .unwrap_or("bin");
     let file_name = manifest::safe_file_name(&file.url, ext);
+    let url = manifest::resolve(&config.feed_url, &file.url);
+    if !protected(&url) {
+        return Err("the update's address isn't protected".into());
+    }
     Ok(Some(Release {
-        url: manifest::resolve(feed, &file.url),
+        url,
         file,
         file_name,
         info,
     }))
 }
+
+#[cfg(test)]
+mod tests;

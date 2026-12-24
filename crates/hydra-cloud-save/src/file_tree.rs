@@ -266,7 +266,11 @@ fn primary_compare(left: &str, right: &str, numeric: bool) -> Ordering {
             let trim = |run: &[char]| -> String {
                 let s: String = run.iter().collect();
                 let t = s.trim_start_matches('0');
-                if t.is_empty() { "0".into() } else { t.into() }
+                if t.is_empty() {
+                    "0".into()
+                } else {
+                    t.into()
+                }
             };
             let (x, y) = (trim(&a[start_a..i]), trim(&b[start_b..j]));
             let order = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));

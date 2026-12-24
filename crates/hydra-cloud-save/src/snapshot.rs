@@ -1,15 +1,15 @@
 //! What is on disk now, as a snapshot, and its aggregate hash.
 
 use crate::cloud_save::hashing::{
-    BuildSnapshotAggregateHashInput, LocalFileHashCacheEntry, SnapshotAggregateHashFile,
-    build_snapshot_aggregate_hash,
+    build_snapshot_aggregate_hash, BuildSnapshotAggregateHashInput, LocalFileHashCacheEntry,
+    SnapshotAggregateHashFile,
 };
 use crate::cloud_save::identity::{LocalResolutionBindings, SnapshotVariant as NativeVariant};
 use crate::cloud_save::pipeline::{
-    BuildLocalGameSnapshotPipelineInput, build_local_game_snapshot_pipeline,
+    build_local_game_snapshot_pipeline, BuildLocalGameSnapshotPipelineInput,
 };
 use crate::context::{GameContext, PathContext};
-use crate::ctx::{Ctx, game_str};
+use crate::ctx::{game_str, Ctx};
 use crate::custom_path_store;
 use crate::error::Result;
 use crate::model::{

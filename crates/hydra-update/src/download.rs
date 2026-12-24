@@ -131,6 +131,9 @@ pub fn download(
                 .map_err(|e| format!("{}: {e}", temp.display()))?;
             hasher.update(&buf[..n]);
             transferred += n as u64;
+            if release.file.size.is_some_and(|size| transferred > size) {
+                return Err("the download is larger than it should be".into());
+            }
             progress(transferred, total);
         }
         file.sync_all()

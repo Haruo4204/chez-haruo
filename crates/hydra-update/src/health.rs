@@ -7,11 +7,7 @@
 //! Files in the updater folder:
 //! - `pending-health.json`: the install waiting for that proof, with what
 //!   undoes it;
-//! - `reports.json`: outcomes for hydra-api's `POST /neo/releases/health`,
-//!   sent by the app and then dropped;
-//! - `refused.json`: versions this install rolled back from;
-//! - `install-id`: the random id the rollout buckets with. It never leaves
-//!   the machine.
+//! - `refused.json`: versions this install rolled back from.
 
 use std::path::{Path, PathBuf};
 
@@ -19,9 +15,6 @@ use serde::{Deserialize, Serialize};
 
 /// Starts the new build gets to confirm itself before the old one returns.
 pub const MAX_UNCONFIRMED_STARTS: u32 = 3;
-
-/// Reports kept while hydra-api can't be reached.
-const MAX_QUEUED_REPORTS: usize = 20;
 
 const BAD_SUFFIX: &str = ".hydra-bad";
 
@@ -45,28 +38,8 @@ struct Pending {
     plan: Plan,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    Started,
-    RolledBack,
-    InstallFailed,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Report {
-    pub version: String,
-    pub from: String,
-    pub outcome: Outcome,
-}
-
 fn pending_path(dir: &Path) -> PathBuf {
     dir.join("pending-health.json")
-}
-
-fn reports_path(dir: &Path) -> PathBuf {
-    dir.join("reports.json")
 }
 
 fn refused_path(dir: &Path) -> PathBuf {
@@ -100,48 +73,8 @@ fn write_or_log<T: Serialize>(path: &Path, value: &T) {
     }
 }
 
-/// This install's random id (created on first use).
-pub fn install_id(dir: &Path) -> String {
-    let path = dir.join("install-id");
-    if let Ok(id) = std::fs::read_to_string(&path) {
-        let id = id.trim();
-        if id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()) {
-            return id.to_string();
-        }
-    }
-    let mut bytes = [0u8; 16];
-    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes);
-    let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(&path, &id);
-    id
-}
-
 pub fn refused(dir: &Path) -> Vec<String> {
     read_json(&refused_path(dir)).unwrap_or_default()
-}
-
-pub fn push_report(dir: &Path, report: Report) {
-    let mut reports: Vec<Report> = read_json(&reports_path(dir)).unwrap_or_default();
-    reports.push(report);
-    write_or_log(&reports_path(dir), &reports);
-}
-
-pub fn take_reports(dir: &Path) -> Vec<Report> {
-    let reports = read_json(&reports_path(dir)).unwrap_or_default();
-    let _ = std::fs::remove_file(reports_path(dir));
-    reports
-}
-
-/// Puts reports that couldn't be sent back in the queue.
-pub fn requeue(dir: &Path, reports: Vec<Report>) {
-    if reports.is_empty() {
-        return;
-    }
-    let mut queued: Vec<Report> = read_json(&reports_path(dir)).unwrap_or_default();
-    queued.extend(reports);
-    queued.truncate(MAX_QUEUED_REPORTS);
-    write_or_log(&reports_path(dir), &queued);
 }
 
 /// Called by the install: the new files are in, the old ones kept. An
@@ -188,14 +121,6 @@ pub fn confirm(dir: &Path, current: &str) {
     }
     log::info!("Update {} confirmed", pending.version);
     discard(dir);
-    push_report(
-        dir,
-        Report {
-            version: pending.version,
-            from: pending.from,
-            outcome: Outcome::Started,
-        },
-    );
 }
 
 /// What [`on_start`] did.
@@ -282,14 +207,6 @@ pub fn on_start(dir: &Path, current: &str) -> Start {
             let mut refused = refused(dir);
             refused.push(pending.version.clone());
             write_or_log(&refused_path(dir), &refused);
-            push_report(
-                dir,
-                Report {
-                    version: pending.version.clone(),
-                    from: pending.from.clone(),
-                    outcome: Outcome::RolledBack,
-                },
-            );
             crate::stage::clear(dir);
             match crate::apply::relaunch(&pending.plan.relaunch, std::process::id()) {
                 Ok(()) => Start::RolledBack,

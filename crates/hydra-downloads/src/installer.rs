@@ -145,6 +145,30 @@ pub fn find_game_installer(folder: &Path) -> Option<PathBuf> {
     Some(best.path)
 }
 
+/// Tells Windows the file came from the internet, so it checks it when the
+/// user opens it from its folder.
+pub fn mark_from_internet(file: &Path) {
+    #[cfg(windows)]
+    {
+        let mut stream = file.as_os_str().to_os_string();
+        stream.push(":Zone.Identifier");
+        // a drive without streams (FAT) can't keep it
+        if let Err(error) = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+            log::info!("No mark of the web: {error}");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = file;
+}
+
+/// The same mark on the installer a download brought, which unpacking and
+/// torrents leave without one.
+pub(crate) fn mark_download_installer(download: &Download) {
+    if let Some(installer) = find_download_installer(Some(download)) {
+        mark_from_internet(&installer);
+    }
+}
+
 /// The download's installer (never on macOS).
 pub fn find_download_installer(download: Option<&Download>) -> Option<PathBuf> {
     if cfg!(target_os = "macos") {

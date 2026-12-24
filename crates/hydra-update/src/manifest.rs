@@ -28,6 +28,9 @@ pub struct UpdateInfo {
     pub release_date: Option<String>,
     #[serde(default)]
     pub release_name: Option<String>,
+    /// What is new, to show before updating.
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 impl UpdateInfo {

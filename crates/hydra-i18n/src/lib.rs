@@ -177,7 +177,10 @@ impl I18n {
     /// app no longer has still opens.
     pub fn new(code: &str) -> Self {
         let code = format_code(code);
-        let language = languages().find(|known| *known == code).unwrap_or("en").to_string();
+        let language = languages()
+            .find(|known| *known == code)
+            .unwrap_or("en")
+            .to_string();
         let mut chain = Vec::new();
         let base = language.split('-').next().unwrap_or("en").to_string();
         for candidate in [language.as_str(), base.as_str(), "en"] {

@@ -1,21 +1,21 @@
 mod types;
 
-use std::collections::{BTreeMap, HashSet, btree_map::Entry};
+use std::collections::{btree_map::Entry, BTreeMap, HashSet};
 use std::path::Path;
 
 use super::error::Error;
 use super::identity::{
-    DISCOVERY_ENGINE_VERSION, LocalResolutionBindings, SnapshotVariant, UserLocationCoverage,
     build_snapshot_variant, local_id, normalize_text, portable_bindings, store_user_identity,
+    LocalResolutionBindings, SnapshotVariant, UserLocationCoverage, DISCOVERY_ENGINE_VERSION,
 };
 use super::local_snapshot::types::DiscoveredLocalSaveFile;
 use super::local_snapshot::{
-    BuildLocalGameSnapshotInput, LocalGameSnapshotWithHash, build_local_game_snapshot,
+    build_local_game_snapshot, BuildLocalGameSnapshotInput, LocalGameSnapshotWithHash,
 };
 use super::manifest::types::{CloudSaveGameId, CloudSaveRule};
-use super::manifest::{GetSaveRulesForGameInput, get_save_rules_for_game};
-use super::path_resolution::{ResolveSaveRulesInput, resolve_save_rules};
-use super::save_scanner::{ScannedCloudSaveRule, scan_resolved_save_rules};
+use super::manifest::{get_save_rules_for_game, GetSaveRulesForGameInput};
+use super::path_resolution::{resolve_save_rules, ResolveSaveRulesInput};
+use super::save_scanner::{scan_resolved_save_rules, ScannedCloudSaveRule};
 
 pub use types::BuildLocalGameSnapshotPipelineInput;
 

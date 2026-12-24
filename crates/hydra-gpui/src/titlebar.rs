@@ -127,8 +127,12 @@ fn logo(word: bool) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// What the update indicator may take beside the mark.
+/// What the update indicator may take beside the mark, and in a window too
+/// narrow for its words.
 const UPDATE_ROOM: f32 = 120.0;
+const UPDATE_ROOM_NARROW: f32 = 32.0;
+/// The window's width from which the indicator keeps its words.
+const UPDATE_WORDS_FROM: f32 = 1100.0;
 
 pub struct TitleBar {
     shared: Rc<Shared>,
@@ -192,6 +196,9 @@ impl TitleBar {
                     cx.notify();
                 }),
             ];
+        if let Some(updates) = crate::services::app_update::entity(cx) {
+            subs.push(cx.observe(&updates, |_, _, cx| cx.notify()));
+        }
         subs.push(cx.on_focus(&search_focus, window, |_, _, cx| cx.notify()));
         subs.push(cx.on_blur(&search_focus, window, |_, _, cx| cx.notify()));
         crate::search::set_field(search.downgrade(), cx);
@@ -690,7 +697,17 @@ impl Render for TitleBar {
         // title and the buttons, except on Hyprland, which draws no title
         let native = crate::services::prefs::native_decorations();
         let mac = cfg!(target_os = "macos");
-        let wide = window.viewport_size().width > px(1240.);
+        // the update indicator takes its room from the rest of the bar
+        let width = f32::from(window.viewport_size().width);
+        let update_room = if width < UPDATE_WORDS_FROM {
+            UPDATE_ROOM_NARROW
+        } else {
+            UPDATE_ROOM
+        };
+        let update = crate::services::app_update::entity(cx)
+            .is_some_and(|e| e.read(cx).phase != crate::services::app_update::Phase::Hidden);
+        let free = if update { width - update_room } else { width };
+        let wide = free > 1240.;
         let menu = self.menu(!wide, window, cx);
         let install = self.install_button(!wide);
 
@@ -720,7 +737,7 @@ impl Render for TitleBar {
         // `h4 { font-size: 0 }`: the theme hides the title, so the mark
         // leaves its width to the update indicator
         let title_hidden = apply::font_size(slot::TITLE_BAR_TITLE) == Some(0.0);
-        self.update_room.set(UPDATE_ROOM);
+        self.update_room.set(update_room);
         let brand = div()
             .h_full()
             .flex_none()
@@ -779,9 +796,7 @@ impl Render for TitleBar {
                                             .when(title_hidden, |d| d.hidden())
                                             .child(match &self.cloud_mark {
                                                 Some(mark) => mark.clone().into_any_element(),
-                                                None => logo(
-                                                    window.viewport_size().width >= px(WORD_FROM),
-                                                ),
+                                                None => logo(free >= WORD_FROM),
                                             }),
                                     )
                                 })

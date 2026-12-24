@@ -4,7 +4,7 @@
 //! code string; every check is a substring match. The keys are in the
 //! `game_details` namespace.
 
-use crate::presentation::{SyncErrorKind, sync_error_kind};
+use crate::presentation::{sync_error_kind, SyncErrorKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApprovalError {

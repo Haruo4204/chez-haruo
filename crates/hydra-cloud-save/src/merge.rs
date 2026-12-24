@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::error::{Result, fail};
+use crate::error::{fail, Result};
 use crate::model::{
     ConflictResolution, Coverage, FileIdentity, SnapshotFile, SnapshotVariant, SyncAnchor,
 };

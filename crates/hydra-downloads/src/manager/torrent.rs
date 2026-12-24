@@ -553,6 +553,7 @@ impl Manager {
             self.cancel_torrent(&id);
         }
         self.record_installer_size(&done);
+        crate::installer::mark_download_installer(&done);
         if extract {
             if seed {
                 // The files can't be seeded while they're extracted: stop,

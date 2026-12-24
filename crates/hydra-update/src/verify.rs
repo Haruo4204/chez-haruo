@@ -1,7 +1,6 @@
 //! What is checked before anything is installed: the downloaded file's
-//! sha512 (base64, as electron-builder writes it) and an Ed25519 signature
-//! over the update info file when the build carries a public key (an
-//! Authenticode check would need a signing certificate Hydra doesn't have).
+//! sha512 (base64) and the Ed25519 signature over the update info file that
+//! names it.
 
 use std::io::Read;
 use std::path::Path;
@@ -53,14 +52,10 @@ pub fn same_sha512(actual_base64: &str, expected: &str) -> bool {
     actual_base64 == expected
 }
 
-/// The build's public key (base64 of the raw 32 bytes), if any.
-pub fn public_key(base64: &str) -> Result<Option<Vec<u8>>, String> {
-    let text = base64.trim();
-    if text.is_empty() {
-        return Ok(None);
-    }
+/// A public key: base64 of the raw 32 bytes.
+pub fn public_key(base64: &str) -> Result<Vec<u8>, String> {
     let key = STANDARD
-        .decode(text)
+        .decode(base64.trim())
         .map_err(|e| format!("invalid update public key: {e}"))?;
     if key.len() != 32 {
         return Err(format!(
@@ -68,7 +63,7 @@ pub fn public_key(base64: &str) -> Result<Option<Vec<u8>>, String> {
             key.len()
         ));
     }
-    Ok(Some(key))
+    Ok(key)
 }
 
 /// `<file>.sig`: the base64 Ed25519 signature of the file's exact bytes.

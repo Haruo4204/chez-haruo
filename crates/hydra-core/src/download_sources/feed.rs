@@ -154,6 +154,23 @@ fn strings(value: Value) -> Option<Vec<String>> {
         .collect()
 }
 
+/// What a download may point to: the web or a torrent, never a file or
+/// program of this PC or its network.
+fn is_link(uri: &str) -> bool {
+    let uri = trim(uri).to_ascii_lowercase();
+    ["http://", "https://", "magnet:"]
+        .iter()
+        .any(|kind| uri.starts_with(kind))
+}
+
+/// The links among a download's addresses; None when it has only others.
+fn links(value: Value) -> Option<Vec<String>> {
+    let all = strings(value)?;
+    let had_any = !all.is_empty();
+    let links: Vec<String> = all.into_iter().filter(|uri| is_link(uri)).collect();
+    (!had_any || !links.is_empty()).then_some(links)
+}
+
 /// The parts of a split archive, for each mirror that has several.
 fn uri_groups(value: Option<Value>) -> Option<Vec<Vec<String>>> {
     let groups = match value {
@@ -164,7 +181,7 @@ fn uri_groups(value: Option<Value>) -> Option<Vec<Vec<String>>> {
     let mut groups: Vec<Vec<String>> = groups.into_iter().map(strings).collect::<Option<_>>()?;
     groups.retain(|group| {
         let unique: std::collections::HashSet<&String> = group.iter().collect();
-        group.len() > 1 && unique.len() == group.len() && group.iter().all(|uri| !uri.is_empty())
+        group.len() > 1 && unique.len() == group.len() && group.iter().all(|uri| is_link(uri))
     });
     Some(groups)
 }
@@ -217,7 +234,7 @@ fn download(value: Value) -> Option<Download> {
     let platform = optional(fields, "platform", 0..=TEXT_MAX_LENGTH)?;
     Some(Download {
         title: readable(&required(fields, "title")?),
-        uris: strings(fields.remove("uris")?)?,
+        uris: links(fields.remove("uris")?)?,
         uri_groups: uri_groups(fields.remove("uriGroups"))?,
         upload_date: iso_date(&required(fields, "uploadDate")?),
         file_size: size(&required(fields, "fileSize")?),
@@ -322,7 +339,48 @@ fn iso_date(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{readable, size};
+    use super::{Feed, readable, size};
+    use serde_json::json;
+
+    #[test]
+    fn only_the_web_and_torrents_are_links() {
+        let with = |uris: serde_json::Value| {
+            let download = json!({ "title": "G", "uris": uris, "uploadDate": "", "fileSize": "" });
+            Feed::parse(&json!({ "name": "S", "downloads": [download] }).to_string())
+        };
+        for uri in [
+            "file:///C:/setup.zip",
+            r"\\server\share\setup.zip",
+            "C:/setup.zip",
+            "other:setup",
+            "",
+            "é",
+        ] {
+            assert!(with(json!([uri])).is_err(), "{uri}");
+            let mixed = with(json!([uri, "https://example.com/a.zip"])).unwrap();
+            assert_eq!(mixed.downloads[0].uris, ["https://example.com/a.zip"]);
+        }
+        let known = with(json!(["MAGNET:?xt=urn:btih:0", "http://example.com/a.zip"])).unwrap();
+        assert_eq!(known.downloads[0].uris.len(), 2);
+    }
+
+    #[test]
+    fn a_broken_source_is_an_error_not_a_crash() {
+        for text in [
+            "",
+            "null",
+            "[]",
+            r#"{"name":1,"downloads":[]}"#,
+            r#"{"name":"S","downloads":{}}"#,
+            r#"{"name":"S","downloads":[1,null,[],{}]}"#,
+        ] {
+            assert!(Feed::parse(text).is_err(), "{text}");
+        }
+        let deep = "[".repeat(100_000);
+        assert!(Feed::parse(&format!(r#"{{"name":"S","downloads":[{deep}"#)).is_err());
+        let long = "x".repeat(300);
+        assert!(Feed::parse(&json!({ "name": long, "downloads": [] }).to_string()).is_err());
+    }
 
     #[test]
     fn only_a_real_size_is_shown() {

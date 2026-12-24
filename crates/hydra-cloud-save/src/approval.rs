@@ -11,7 +11,7 @@ use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
 use crate::details::unconfigured_custom_path_candidates;
-use crate::error::{Result, fail};
+use crate::error::{fail, Result};
 use crate::merge::Direction;
 use crate::model::{ApprovalFile, CustomPathApproval, GameId, SyncResult, SyncTrigger};
 use crate::sync;

@@ -71,7 +71,7 @@ pub mod sync;
 pub mod upload;
 pub mod util;
 
-pub use ctx::{Ctx, Event, init};
+pub use ctx::{init, Ctx, Event};
 pub use error::{Error, Result};
 
 // ---- pure presentation logic (what the UI shows)

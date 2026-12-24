@@ -26,5 +26,11 @@ pub const ID: &str = id!();
 pub const DATA_FOLDER: &str = ID;
 /// The scheme of the links that open this app.
 pub const PROTOCOL: &str = ID;
+/// The app's own GitHub repository, `owner/name`: updates come from its
+/// releases. Empty: this build doesn't look for updates.
+pub const REPOSITORY: &str = "";
+/// The Ed25519 key (base64) every update must be signed with. Its private
+/// half never goes into the repository (docs/development.md).
+pub const UPDATE_KEY: &str = "4LyFOUHEhU2YspVYmYU1YBkRS7UWtTdfzTCS7bEdvw4=";
 /// Windows' AppUserModelID (taskbar grouping and notifications).
 pub const APP_USER_MODEL_ID: &str = concat!(id!(), ".desktop");

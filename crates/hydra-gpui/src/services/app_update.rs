@@ -1,43 +1,37 @@
-//! The auto-updater's app side: a check at startup and every 50 minutes,
-//! the download when the app can install itself, the "update ready" OS and
-//! local notifications once per run, the restart that installs the update,
-//! and the install on quit. The title bar's update indicator is
-//! `update_indicator.rs`. The feeds, the rollout, the verified download,
-//! staging, the install and the rollback are `hydra-update`; this side adds
-//! the preferences ("Get updates early", "Send anonymous update reports"),
-//! the confirmation that the new build runs, and the reports to hydra-api.
+//! The app's updates: a look at the newest release at startup and every few
+//! hours, the popup that offers it, and, once the user chose **Update now**,
+//! the download and the restart that installs it. Nothing is downloaded or
+//! installed without that. The signature, the checked download, the install
+//! and the rollback are `hydra-update`; the title bar's part is
+//! `update_indicator.rs` and `update_callout.rs`.
 //!
-//! Updates aren't optional: a downloaded update installs on the next quit,
-//! on the next start when that quit never got to it ([`install_on_start`]),
-//! and while Hydra waits hidden in the tray, by a restart the user doesn't
-//! see once nothing is going on ([`idle_restart`]).
-//!
-//! Dev hooks: `HYDRA_DEV_UPDATE_STATE=manual|downloading|ready|failed|flow`
-//! shows the indicator without a feed; `HYDRA_DEV_UPDATE_RESTART=1` restarts as
-//! soon as a real update is ready (to test the restart path unattended);
-//! `HYDRA_DEV_UPDATE_IDLE_SECS=<n>` checks for the tray's idle restart every
-//! n seconds, after n seconds in the tray.
+//! Dev hook: `HYDRA_DEV_UPDATE_STATE=available|manual|downloading|ready|failed|flow`
+//! shows a state without a release.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext, Context, Entity, Global};
+use gpui::{App, AppContext, Context, Entity, Global, SharedString};
 use hydra_update::stage::Staged;
-use hydra_update::{Config, Target};
+use hydra_update::{Config, Release, Target};
 
-use crate::app;
+use crate::app::{self, tr, tr_with};
+use crate::components::{modal, toast};
 use crate::ui_thread;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
-    /// Up to date, still checking, or no feed: no indicator.
+    /// Up to date, or still looking: no indicator.
     Hidden,
+    /// A newer version the user hasn't said yes to.
+    Available {
+        version: String,
+    },
     /// An update this copy can't install itself: the release page.
     Manual {
         version: String,
-        page: Option<String>,
     },
     Downloading {
         version: String,
@@ -85,7 +79,7 @@ fn set_phase(phase: Phase, cx: &mut App) {
     }
 }
 
-/// What the quit needs to install, filled once an update is staged.
+/// What the quit installs, once an update is staged.
 struct Pending {
     updater_dir: PathBuf,
     staged: Staged,
@@ -93,17 +87,14 @@ struct Pending {
 }
 
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+/// The release on offer.
+static FOUND: Mutex<Option<Release>> = Mutex::new(None);
+/// The version the popup already offered in this run.
+static OFFERED: Mutex<Option<String>> = Mutex::new(None);
 /// A restart into the update was asked for; else a plain quit installs
 /// without starting the app again.
 static RESTART: AtomicBool = AtomicBool::new(false);
-/// The restart happens while Hydra is in the tray: the new build starts
-/// there too (`--hidden`).
-static RESTART_HIDDEN: AtomicBool = AtomicBool::new(false);
-/// The tray's idle restart is being watched for.
-static IDLE_WATCH: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
-/// The "update ready" notification shows once per run.
-static NOTIFIED: AtomicBool = AtomicBool::new(false);
 
 /// Set by [`on_start`], so quitting (after the app core is gone) still
 /// finds it.
@@ -116,66 +107,26 @@ fn updater_dir() -> PathBuf {
         .unwrap_or_else(|| app::core().native_dir.join("updater"))
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// How long a new build runs before it counts as healthy.
 const CONFIRM_AFTER: Duration = Duration::from_secs(60);
+/// The time between two looks for a newer version.
+const LOOK_AGAIN: Duration = Duration::from_secs(4 * 60 * 60);
+/// How often the popup asks whether the game that holds it back is closed.
+const GAME_CHECK: Duration = Duration::from_secs(30);
+/// How much of the release's notes the popup shows.
+const NOTES_LENGTH: usize = 900;
 
-/// Right after the single-instance lock: counts this start against a
-/// waiting install, which is rolled back once it failed too often. True
-/// when the old build was started instead: exit at once.
+/// Right after the single-instance lock: counts this start against the last
+/// install, which is rolled back once it failed too often. True when the old
+/// build was started instead: exit at once.
 pub fn on_start(user_data: &std::path::Path) -> bool {
     let current = hydra_core::config::app_version();
     let dir = UPDATER_DIR.get_or_init(|| user_data.join("updater"));
-    if super::pr_builds::running().is_some() {
-        return false;
-    }
     hydra_update::health::on_start(dir, current) == hydra_update::health::Start::RolledBack
-}
-
-/// Right after [`on_start`], before any window: an update the last run
-/// downloaded but never installed (its quit was forced, the system shut
-/// down, it was killed) goes in now, and the new build starts with this
-/// start's arguments. True when it took over: exit at once.
-pub fn install_on_start(args: &[String]) -> bool {
-    let Some(dir) = UPDATER_DIR.get() else {
-        return false;
-    };
-    if !hydra_core::config::ONLINE_SERVICES
-        || super::pr_builds::running().is_some()
-        || hydra_core::test_mode::block("update install on start")
-    {
-        return false;
-    }
-    let current = hydra_core::config::app_version();
-    // a failure is logged and recorded: init() shows it, the next quit retries
-    let Some(Ok(applied)) = hydra_update::apply::install_on_start(dir, current) else {
-        return false;
-    };
-    // an installer starts the app itself once it's done
-    let Some(program) = applied.relaunch else {
-        return true;
-    };
-    match hydra_update::apply::relaunch_with(&program, std::process::id(), &forwarded(args)) {
-        Ok(()) => true,
-        Err(e) => {
-            log::error!("Auto-update: could not start {}: {e}", program.display());
-            false
-        }
-    }
-}
-
-/// This start's arguments for the build that replaces it, without the ones
-/// that only meant something to this start.
-fn forwarded(args: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        if arg == hydra_update::apply::UPDATED_FROM || arg == "--error-report" {
-            it.next();
-            continue;
-        }
-        out.push(arg.clone());
-    }
-    out
 }
 
 /// The new build is healthy (a minute of running, or a clean quit).
@@ -183,52 +134,28 @@ fn confirm() {
     hydra_update::health::confirm(&updater_dir(), hydra_core::config::app_version());
 }
 
-/// POST /neo/releases/health with what the updater saw, unless the user
-/// turned the reports off.
-fn send_reports(enabled: bool) {
-    let dir = updater_dir();
-    let reports = hydra_update::health::take_reports(&dir);
-    if reports.is_empty() || !enabled {
-        return;
-    }
-    let api = hydra_core::config::release_api_url();
-    let url = format!("{}/neo/releases/health", api.trim().trim_end_matches('/'));
-    std::thread::Builder::new()
-        .name("update: reports".into())
-        .spawn(move || {
-            let client = hydra_update::client();
-            let mut failed = Vec::new();
-            for report in reports {
-                let body = serde_json::json!({
-                    "version": report.version,
-                    "from": report.from,
-                    "outcome": report.outcome,
-                    "platform": hydra_update::releases::platform(),
-                    "arch": hydra_update::releases::arch(),
-                });
-                let sent = client
-                    .post(&url)
-                    .json(&body)
-                    .send()
-                    .is_ok_and(|r| r.status().is_success());
-                if !sent {
-                    failed.push(report);
-                }
-            }
-            hydra_update::health::requeue(&dir, failed);
-        })
-        .ok();
-}
-
 /// `--updated-from <pid>`: wait for the build that installed us to exit
 /// before taking the single-instance lock. Call first thing in `main`.
 pub fn wait_for_previous(args: &[String]) {
     if hydra_update::apply::wait_for_previous(args, Duration::from_secs(60)) {
-        eprintln!("hydra: started by the updater");
+        eprintln!("started by the updater");
     }
 }
 
-/// At startup: what the last install did, then the check for updates.
+/// The build's update address, None without one (or with a broken one).
+fn config() -> Option<Config> {
+    Config::current().unwrap_or_else(|error| {
+        log::error!("Updates: {error}");
+        None
+    })
+}
+
+/// Whether this build knows where to look for updates.
+pub fn enabled() -> bool {
+    config().is_some()
+}
+
+/// At startup: how the last install went, then the look for a newer version.
 pub fn init(cx: &mut App) {
     let entity = cx.new(|_| AppUpdate {
         phase: Phase::Hidden,
@@ -239,612 +166,351 @@ pub fn init(cx: &mut App) {
         dev_state(&state, cx);
         return;
     }
-    if super::pr_builds::running().is_some() {
-        return;
-    }
     let dir = updater_dir();
     let current = hydra_core::config::app_version().to_string();
-    let previous_dir = dir.clone();
     ui_thread::spawn(
         "update: previous",
-        move || hydra_update::apply::finish_previous(&previous_dir, &current),
-        |result, cx| {
-            if let Some(result) = result {
-                if result.ok {
-                    log::info!("Updated to version {}", result.version);
-                } else {
-                    hydra_update::health::push_report(
-                        &updater_dir(),
-                        hydra_update::health::Report {
-                            version: result.version.clone(),
-                            from: hydra_core::config::app_version().to_string(),
-                            outcome: hydra_update::health::Outcome::InstallFailed,
-                        },
+        move || {
+            let last = hydra_update::apply::finish_previous(&dir, &current);
+            // one the user said yes to, whose run ended before it went in
+            let waiting = hydra_update::apply::waiting(&dir, &current);
+            (last, waiting)
+        },
+        |(last, waiting), cx| {
+            let failed = last.as_ref().is_some_and(|last| !last.ok);
+            if let Some(last) = last {
+                if last.ok {
+                    log::info!("Updated to version {}", last.version);
+                    toast::success(
+                        tr_with("header.updated", &[("version", last.version.into())]),
+                        cx,
                     );
+                } else {
                     log::error!(
                         "The update to {} failed: {}",
-                        result.version,
-                        result.error.as_deref().unwrap_or("unknown error")
+                        last.version,
+                        last.error.as_deref().unwrap_or("unknown error")
                     );
                     set_phase(
                         Phase::Failed {
-                            version: result.version,
+                            version: last.version,
                         },
                         cx,
                     );
                 }
             }
-            // an update an earlier run staged (this run's check may not get
-            // that far): the tray can restart into it
-            if has_update() {
-                watch_idle();
+            if let Some((staged, target)) = waiting {
+                let version = staged.version.clone();
+                *lock(&PENDING) = Some(Pending {
+                    updater_dir: updater_dir(),
+                    staged,
+                    target,
+                });
+                if !failed {
+                    set_phase(Phase::Ready { version }, cx);
+                }
+            } else if !failed {
+                look(false, cx);
             }
-            check(cx);
-            send_reports(reports_enabled());
-            std::thread::Builder::new()
-                .name("update: confirm".into())
-                .spawn(|| {
-                    std::thread::sleep(CONFIRM_AFTER);
-                    confirm();
-                    ui_thread::invoke(|_| send_reports(reports_enabled()));
-                })
-                .ok();
-            // the periodic check for updates
-            std::thread::Builder::new()
-                .name("update: periodic check".into())
-                .spawn(|| {
-                    loop {
-                        std::thread::sleep(UPDATE_CHECK_INTERVAL);
-                        ui_thread::invoke(periodic_check);
-                    }
-                })
-                .ok();
+            every(CONFIRM_AFTER, false, |_| confirm());
+            every(LOOK_AGAIN, true, |cx| look(false, cx));
         },
     );
 }
 
-/// The time between periodic checks for updates.
-const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(50 * 60);
+/// Runs `then` on the UI thread after `wait`, once or again and again.
+fn every(wait: Duration, again: bool, then: fn(&mut App)) {
+    std::thread::Builder::new()
+        .name("update: timer".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(wait);
+                ui_thread::invoke(then);
+                if !again {
+                    return;
+                }
+            }
+        })
+        .ok();
+}
 
-/// The periodic check: skipped while an update downloads or waits for
-/// the restart (it would be the same version, and the indicator would go back
-/// to downloading).
-fn periodic_check(cx: &mut App) {
-    let staged = PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-    let busy = entity(cx).is_some_and(|e| {
+/// Looks for a newer version now, and says what came of it.
+pub fn look_now(cx: &mut App) {
+    look(true, cx);
+}
+
+fn look(asked: bool, cx: &mut App) {
+    let settled = entity(cx).is_some_and(|e| {
         matches!(
             e.read(cx).phase,
             Phase::Downloading { .. } | Phase::Ready { .. }
         )
     });
-    if !staged && !busy {
-        check(cx);
-    } else if staged {
-        recheck_pending();
-    }
-}
-
-/// A downloaded update waiting for the quit: dropped when the release
-/// feed now withdraws it (pulled, halted), so the quit never installs it.
-fn recheck_pending() {
-    let Some(version) = PENDING
-        .lock()
-        .ok()
-        .and_then(|p| p.as_ref().map(|p| p.staged.version.clone()))
-    else {
-        return;
-    };
-    let Ok(config) = Config::from_env() else {
-        return;
-    };
-    let Some(url) = config.releases_feed.clone() else {
-        return;
-    };
-    let dir = updater_dir();
-    let early_access = app::preference(EARLY_ACCESS_PREF);
-    std::thread::Builder::new()
-        .name("update: recheck".into())
-        .spawn(move || {
-            let client = hydra_update::client();
-            let manifests = match hydra_update::releases::fetch(&client, &url, &config) {
-                Ok(manifests) => manifests,
-                Err(e) => {
-                    log::warn!("Auto-update: couldn't recheck {version}: {e}");
-                    return;
-                }
-            };
-            let install_id = hydra_update::health::install_id(&dir);
-            let refused = hydra_update::health::refused(&dir);
-            let client = hydra_update::releases::Client {
-                current: hydra_core::config::app_version(),
-                install_id: &install_id,
-                early_access,
-                refused: &refused,
-                now: hydra_update::releases::now(),
-            };
-            let Some(reason) = hydra_update::releases::withdrawn(&manifests, &client, &version)
-            else {
-                return;
-            };
-            log::info!("Auto-update: {version} was withdrawn ({reason}), it won't be installed");
-            let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-            if pending
-                .as_ref()
-                .is_some_and(|p| p.staged.version == version)
-            {
-                *pending = None;
-                drop(pending);
-                hydra_update::stage::clear(&dir);
-                ui_thread::invoke(|cx| set_phase(Phase::Hidden, cx));
-            }
-        })
-        .ok();
-}
-
-/// The check for updates: the feed, then (when this copy can
-/// install itself) the download and staging.
-pub fn check(_cx: &mut App) {
-    if !hydra_core::config::ONLINE_SERVICES {
+    if settled {
         return;
     }
-    let config = match Config::from_env() {
-        Ok(config) => config,
-        Err(e) => {
-            log::error!("Auto-update: {e}");
-            return;
-        }
-    };
-    if config.feed_url.is_none() && config.releases_feed.is_none() {
-        log::info!("Auto-update: no release feed configured");
+    let Some(config) = config() else {
         return;
-    }
+    };
     if BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
-    let early_access = app::preference(EARLY_ACCESS_PREF);
     let dir = updater_dir();
-    let current = hydra_core::config::app_version().to_string();
-    std::thread::Builder::new()
-        .name("update: check".into())
-        .spawn(move || {
-            run(config, early_access, dir, current);
+    ui_thread::spawn(
+        "update: look",
+        move || {
+            let current = hydra_core::config::app_version();
+            let target = hydra_update::detect_target();
+            hydra_update::check(&hydra_update::client(), &config, &target, current).map(|found| {
+                found
+                    .filter(|release| {
+                        let version = hydra_update::manifest::version(release.version());
+                        // one that kept crashing here
+                        !hydra_update::health::refused(&dir)
+                            .iter()
+                            .any(|refused| hydra_update::manifest::version(refused) == version)
+                    })
+                    .map(|release| (release, target.can_install()))
+            })
+        },
+        move |found, cx| {
             BUSY.store(false, Ordering::SeqCst);
-        })
-        .ok();
+            match found {
+                Ok(Some((release, can_install))) => found_one(release, can_install, asked, cx),
+                Ok(None) if asked => toast::success(tr("header.update_none"), cx),
+                Ok(None) => {}
+                Err(error) => {
+                    log::error!("Updates: {error}");
+                    if asked {
+                        toast::error(tr("header.update_check_failed"), cx);
+                    }
+                }
+            }
+        },
+    );
 }
 
-/// "Get updates early": prereleases, and stable releases before the
-/// rollout reaches this install.
-pub const EARLY_ACCESS_PREF: &str = "updateEarlyAccess";
-/// "Send anonymous update reports" off.
-pub const REPORTS_OFF_PREF: &str = "disableUpdateReports";
-
-fn reports_enabled() -> bool {
-    !app::preference(REPORTS_OFF_PREF)
-}
-
-/// The release this install should take, with the page a manual install
-/// opens: hydra-api's release feed first, the latest.yml feed when that
-/// fails.
-fn find_release(
-    client: &reqwest::blocking::Client,
-    config: &Config,
-    target: &Target,
-    early_access: bool,
-    dir: &std::path::Path,
-    current: &str,
-) -> Result<Option<(hydra_update::Release, Option<String>)>, String> {
-    use hydra_update::releases::{self, Decision};
-    let from_feed = config.releases_feed.as_deref().map(|url| -> Result<_, String> {
-        let manifests = releases::fetch(client, url, config)?;
-        let install_id = hydra_update::health::install_id(dir);
-        let refused = hydra_update::health::refused(dir);
-        let decision = releases::decide(
-            &manifests,
-            &releases::Client {
-                current,
-                install_id: &install_id,
-                early_access,
-                refused: &refused,
-                now: releases::now(),
-            },
-        );
-        let found = match decision {
-            Decision::Offer(manifest) => {
-                let page = releases::manual_page(&manifest, target);
-                Ok(Some((releases::release(&manifest, target)?, page)))
-            }
-            Decision::UpToDate => {
-                log::info!("Update for version {current} is not available");
-                Ok(None)
-            }
-            Decision::Waiting { version, bucket, percentage } => {
-                log::info!(
-                    "Version {version} is rolling out ({percentage}%), this install is at {bucket}"
-                );
-                Ok(None)
-            }
-            Decision::Skipped { version, reason } => {
-                log::info!("Version {version} is not offered: {reason}");
-                Ok(None)
-            }
-        };
-        // a download from an earlier run that is now withdrawn
-        let client = releases::Client {
-            current,
-            install_id: &install_id,
-            early_access,
-            refused: &refused,
-            now: releases::now(),
-        };
-        if let Some(staged) = hydra_update::stage::read(dir)
-            && releases::withdrawn(&manifests, &client, &staged.version).is_some()
-        {
-            hydra_update::stage::clear(dir);
-        }
-        found
-    });
-    match from_feed {
-        Some(Ok(found)) => return Ok(found),
-        Some(Err(e)) if config.feed_url.is_some() => {
-            log::warn!("Release feed failed ({e}), trying the update feed");
-        }
-        Some(Err(e)) => return Err(e),
-        None => {}
-    }
-    let page = config.releases_page();
-    let refused = hydra_update::health::refused(dir);
-    Ok(hydra_update::check(client, config, target, current)?
-        .filter(|r| {
-            let rolled_back = refused.iter().any(|v| {
-                hydra_update::manifest::version(v) == hydra_update::manifest::version(r.version())
-            });
-            if rolled_back {
-                log::info!(
-                    "Version {} is not offered: rolled back on this install",
-                    r.version()
-                );
-            }
-            !rolled_back
-        })
-        .map(|r| (r, page)))
-}
-
-fn run(config: Config, early_access: bool, dir: PathBuf, current: String) {
-    let target = hydra_update::detect_target();
-    if let Target::Manual { reason } = &target {
-        log::info!("Auto-update: installs from the release page ({reason})");
-    }
-    let client = hydra_update::client();
-    let (release, page) =
-        match find_release(&client, &config, &target, early_access, &dir, &current) {
-            Ok(Some(found)) => found,
-            Ok(None) => return,
-            Err(e) => {
-                // the failed check is only logged; the indicator stays hidden
-                log::error!("Check for updates failed: {e}");
-                return;
-            }
-        };
+fn found_one(release: Release, can_install: bool, asked: bool, cx: &mut App) {
     let version = release.version().to_string();
-    log::info!("Found version {version} (url: {})", release.url);
-    if !target.can_install() {
-        ui_thread::invoke(move |cx| set_phase(Phase::Manual { version, page }, cx));
-        return;
-    }
-    {
-        let version = version.clone();
-        ui_thread::invoke(move |cx| {
-            set_phase(
-                Phase::Downloading {
-                    version,
-                    progress: 0.0,
-                },
-                cx,
-            )
-        });
-    }
-    let mut shown = -1i32;
-    let mut progress = |done: u64, total: Option<u64>| {
-        let Some(total) = total.filter(|t| *t > 0) else {
-            return;
-        };
-        let percent = ((done as f64 / total as f64) * 100.0).floor() as i32;
-        if percent != shown {
-            shown = percent;
-            let version = version.clone();
-            ui_thread::invoke(move |cx| {
-                set_phase(
-                    Phase::Downloading {
-                        version,
-                        progress: percent.clamp(0, 100) as f32 / 100.0,
-                    },
-                    cx,
-                )
-            });
-        }
-    };
-    let cancel = AtomicBool::new(false);
-    let staged = hydra_update::download::download(&client, &release, &dir, &mut progress, &cancel)
-        .and_then(|path| hydra_update::stage::stage(&dir, &release, &path, &target));
-    match staged {
-        Ok(staged) => {
-            *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Pending {
-                updater_dir: dir,
-                staged,
-                target,
-            });
-            ui_thread::invoke(move |cx| ready(version, cx));
-        }
-        Err(e) => {
-            log::error!("Error downloading the update {version}: {e}");
-            ui_thread::invoke(move |cx| set_phase(Phase::Failed { version }, cx));
-        }
-    }
-}
-
-/// A downloaded update: the indicator, then the notification once.
-fn ready(version: String, cx: &mut App) {
+    log::info!("Version {version} is out");
+    *lock(&FOUND) = Some(release);
     set_phase(
-        Phase::Ready {
-            version: version.clone(),
+        if can_install {
+            Phase::Available {
+                version: version.clone(),
+            }
+        } else {
+            Phase::Manual {
+                version: version.clone(),
+            }
         },
         cx,
     );
-    if std::env::var_os("HYDRA_DEV_UPDATE_RESTART").is_some() {
-        log::info!("Auto-update: HYDRA_DEV_UPDATE_RESTART, restarting");
-        restart(cx);
+    if asked || lock(&OFFERED).as_deref() != Some(&version) {
+        offer(cx);
+    }
+}
+
+/// The popup, once no game runs and no other question is open.
+pub fn offer(cx: &mut App) {
+    if !super::games::running_keys().is_empty() {
+        every(GAME_CHECK, false, offer);
         return;
     }
-    watch_idle();
-    if NOTIFIED.swap(true, Ordering::SeqCst) {
+    modal::when_idle(show_offer, cx);
+}
+
+fn show_offer(cx: &mut App) {
+    let Some(entity) = entity(cx) else {
         return;
-    }
-    // the "update ready" OS and local notifications
-    let title = app::tr_with_string(
-        "notifications.new_update_available",
-        &[("version", version.into())],
+    };
+    let (version, installs) = match &entity.read(cx).phase {
+        Phase::Available { version } => (version.clone(), true),
+        Phase::Manual { version } => (version.clone(), false),
+        _ => return,
+    };
+    let notes = lock(&FOUND)
+        .as_ref()
+        .and_then(|release| release.info.notes.clone())
+        .unwrap_or_default();
+    *lock(&OFFERED) = Some(version.clone());
+    let mut dialog = modal::Confirm::new(
+        tr_with("header.update_title", &[("version", version.into())]),
+        notes_text(&notes),
+        tr(if installs {
+            "header.update_now"
+        } else {
+            "header.update_get_it_on_github"
+        }),
+        tr("header.update_later"),
+        false,
+        move |_, cx| {
+            if installs {
+                start(cx);
+            } else {
+                open_release_page();
+            }
+        },
     );
-    let body = app::tr_string("notifications.restart_to_install_update");
-    super::notify::show_clickable_async(title.clone(), body.clone(), None, || {
-        ui_thread::invoke(restart)
-    });
-    super::notify::create_local("UPDATE_AVAILABLE", &title, &body, None, None);
+    dialog.note = Some(tr(if installs {
+        "header.update_hint"
+    } else {
+        "header.update_manual_hint"
+    }));
+    modal::confirm(dialog, cx);
 }
 
-/// The indicator's retry: check and download again (a finished download in
-/// the cache is reused).
-pub fn try_again(cx: &mut App) {
-    if let Some(entity) = entity(cx)
-        && let Phase::Failed { .. } = entity.read(cx).phase
-    {
-        set_phase(Phase::Hidden, cx);
+/// The notes as plain lines, cut at a line when they are long.
+fn notes_text(notes: &str) -> SharedString {
+    let mut text = String::new();
+    for line in notes.trim().lines() {
+        if text.len() + line.len() > NOTES_LENGTH {
+            text.push('…');
+            break;
+        }
+        let line = line.trim_end();
+        match line.trim_start().strip_prefix("- ") {
+            Some(item) => text.push_str(&format!("• {item}")),
+            None => text.push_str(line.trim_start_matches('#').trim_start()),
+        }
+        text.push('\n');
     }
-    check(cx);
+    text.trim_end().to_string().into()
 }
 
-/// Something to install on the way out: staged by this run, or waiting on
-/// disk from an earlier one.
-fn has_update() -> bool {
-    PENDING.lock().map(|p| p.is_some()).unwrap_or(false)
-        || UPDATER_DIR.get().is_some_and(|dir| {
-            hydra_update::apply::waiting(dir, hydra_core::config::app_version()).is_some()
-        })
+/// The user said yes: downloads and unpacks the update.
+fn start(cx: &mut App) {
+    let Some(release) = lock(&FOUND).clone() else {
+        return;
+    };
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let version = release.version().to_string();
+    let downloading = |version: &str, progress: f32| Phase::Downloading {
+        version: version.to_string(),
+        progress,
+    };
+    set_phase(downloading(&version, 0.0), cx);
+    let dir = updater_dir();
+    ui_thread::spawn(
+        "update: download",
+        move || {
+            let target = hydra_update::detect_target();
+            let mut shown = 0;
+            let mut progress = |done: u64, total: Option<u64>| {
+                let Some(total) = total.filter(|total| *total > 0) else {
+                    return;
+                };
+                let percent = (done.min(total) * 100 / total) as i32;
+                if percent != shown {
+                    shown = percent;
+                    let phase = downloading(release.version(), percent as f32 / 100.0);
+                    ui_thread::invoke(move |cx| set_phase(phase, cx));
+                }
+            };
+            let client = hydra_update::client();
+            let never = AtomicBool::new(false);
+            hydra_update::download::download(&client, &release, &dir, &mut progress, &never)
+                .and_then(|file| hydra_update::stage::stage(&dir, &release, &file, &target))
+                .map(|staged| Pending {
+                    updater_dir: dir,
+                    staged,
+                    target,
+                })
+        },
+        move |pending, cx| {
+            BUSY.store(false, Ordering::SeqCst);
+            match pending {
+                Ok(pending) => {
+                    *lock(&PENDING) = Some(pending);
+                    set_phase(Phase::Ready { version }, cx);
+                }
+                Err(error) => {
+                    log::error!("Downloading the update {version}: {error}");
+                    toast::error(tr("header.update_download_failed"), cx);
+                    set_phase(Phase::Failed { version }, cx);
+                }
+            }
+        },
+    );
+}
+
+/// The indicator's retry: looks again and offers what it finds (a finished
+/// download is reused).
+pub fn try_again(cx: &mut App) {
+    set_phase(Phase::Hidden, cx);
+    look(true, cx);
 }
 
 /// Restarts into the update: quit; the install and the new start happen on
 /// the way out ([`on_exit`]).
 pub fn restart(cx: &mut App) {
-    if !has_update() {
-        log::warn!("Auto-update: restart asked with nothing staged");
+    if lock(&PENDING).is_none() {
+        log::warn!("Updates: restart asked with nothing to install");
         return;
     }
-    restart_app(cx, |_| {});
-}
-
-pub fn restart_app(cx: &mut App, refused: impl FnOnce(&mut App) + Send + 'static) -> bool {
-    let started = super::main_window::quit_or(
-        cx,
-        Box::new(|cx| {
-            RESTART.store(false, Ordering::SeqCst);
-            refused(cx);
-        }),
-    );
+    let started =
+        super::main_window::quit_or(cx, Box::new(|_| RESTART.store(false, Ordering::SeqCst)));
     if started {
         RESTART.store(true, Ordering::SeqCst);
     }
-    started
 }
 
-/// How often a Hydra in the tray with an update waiting looks for a quiet
-/// moment to restart. The thread only sleeps in between: no frames.
-const IDLE_CHECK: Duration = Duration::from_secs(60);
-/// How long the window has to have been in the tray first, so closing it
-/// and opening it again right away never races a restart.
-const IDLE_IN_TRAY: Duration = Duration::from_secs(2 * 60);
-
-/// HYDRA_DEV_UPDATE_IDLE_SECS, for both waits.
-fn dev_idle() -> Option<Duration> {
-    std::env::var("HYDRA_DEV_UPDATE_IDLE_SECS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .map(Duration::from_secs)
-}
-
-fn idle_check() -> Duration {
-    dev_idle().unwrap_or(IDLE_CHECK)
-}
-
-fn idle_in_tray() -> Duration {
-    dev_idle().unwrap_or(IDLE_IN_TRAY)
-}
-
-/// Watches for [`idle_restart`] once an update is ready, or at startup when
-/// one waits on disk (once per run).
-fn watch_idle() {
-    if IDLE_WATCH.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    std::thread::Builder::new()
-        .name("update: idle restart".into())
-        .spawn(|| {
-            loop {
-                std::thread::sleep(idle_check());
-                if RESTART.load(Ordering::SeqCst) {
-                    return;
-                }
-                ui_thread::invoke(idle_restart);
-            }
-        })
-        .ok();
-}
-
-/// Hydra waits hidden in the tray with an update ready: restart into it
-/// unseen, back to the tray, once nothing would be cut short. Not while a
-/// game runs (its playtime), a download or an extraction runs, or another
-/// Hydra window (Big Picture, friends, chat) is open.
-fn idle_restart(cx: &mut App) {
-    // last: it looks at the disk
-    if RESTART.load(Ordering::SeqCst) || !quiet_in_tray(cx) || !has_update() {
-        return;
-    }
-    log::info!("Auto-update: Hydra is idle in the tray, restarting into the update");
-    RESTART.store(true, Ordering::SeqCst);
-    RESTART_HIDDEN.store(true, Ordering::SeqCst);
-    let quiet = super::quit::Quiet {
-        // asked again once Epic's operations stopped: the user may be back
-        proceed: |cx| quiet_in_tray(cx),
-        // Epic's operations wouldn't stop, or the user came back while
-        // nothing had been stopped yet: stay, and a later check tries again
-        refused: |_| {
-            log::info!("Auto-update: the restart from the tray was called off");
-            RESTART.store(false, Ordering::SeqCst);
-            RESTART_HIDDEN.store(false, Ordering::SeqCst);
-        },
-    };
-    if !super::quit::request_quietly(cx, quiet) {
-        (quiet.refused)(cx);
-    }
-}
-
-/// Nothing a restart would cut short, and nobody would see it: the window
-/// has waited in the tray long enough, no game runs (its playtime), no
-/// download or extraction runs, and no other Hydra window (friends,
-/// chat) is open.
-fn quiet_in_tray(cx: &App) -> bool {
-    super::main_window::in_tray_for().is_some_and(|d| d >= idle_in_tray())
-        && !crate::friends_window::is_open()
-        && !crate::chat_window::is_open()
-        && super::games::running_keys().is_empty()
-        && !super::downloads::busy(cx)
-}
-
-/// The manual-only indicator: the release page in the browser.
-pub fn open_release_page(cx: &mut App) {
-    if let Some(entity) = entity(cx)
-        && let Phase::Manual {
-            page: Some(page), ..
-        } = &entity.read(cx).phase
-    {
-        super::checkout::open_external(page);
-    }
-}
-
-/// The program this run came from (for a restart whose install failed).
-fn current_program() -> Option<PathBuf> {
-    hydra_update::running_program()
-}
-
-pub fn relaunch_current() {
-    if let Some(program) = current_program()
-        && let Err(e) = hydra_update::apply::relaunch(&program, std::process::id())
-    {
-        log::error!("Could not restart {}: {e}", program.display());
+/// Every release, in the browser.
+pub fn open_release_page() {
+    if let Some(config) = config() {
+        super::checkout::open_external(&config.releases_url);
     }
 }
 
 /// The last step of quitting, after everything else let go of its files:
-/// install the staged update, then start the new build when this was a
+/// installs the staged update, then starts the new build when this was a
 /// restart.
 pub fn on_exit() {
-    if super::pr_builds::running().is_some() {
-        if !super::pr_builds::launch_on_exit() && RESTART.load(Ordering::SeqCst) {
-            relaunch_current();
-        }
-        log::logger().flush();
-        return;
-    }
     // a clean quit: this build works
     if UPDATER_DIR.get().is_some() {
         confirm();
     }
-    if super::pr_builds::launch_on_exit() {
-        log::logger().flush();
-        return;
+    let pending = lock(&PENDING).take();
+    if let Some(pending) = pending
+        && !hydra_core::test_mode::block("update install on quit")
+    {
+        install(pending, RESTART.load(Ordering::SeqCst));
     }
-    if hydra_core::test_mode::block("update install on quit") {
-        return;
-    }
-    let current = hydra_core::config::app_version();
-    // staged by this run, else one an earlier run left (this run's check
-    // failed, or never got that far)
-    let pending = PENDING.lock().ok().and_then(|mut p| p.take()).or_else(|| {
-        let dir = UPDATER_DIR.get()?.clone();
-        hydra_update::apply::waiting(&dir, current).map(|(staged, target)| Pending {
-            updater_dir: dir,
-            staged,
-            target,
-        })
-    });
-    let restart = RESTART.load(Ordering::SeqCst);
-    let Some(pending) = pending else {
-        if restart {
-            relaunch_current();
-        }
-        log::logger().flush();
-        return;
-    };
-    log::info!(
-        "Auto-update: installing {} on {}",
-        pending.staged.version,
-        if restart { "restart" } else { "quit" }
-    );
-    let relaunch = match hydra_update::apply::apply(
+    log::logger().flush();
+}
+
+fn install(pending: Pending, restart: bool) {
+    log::info!("Updates: installing {}", pending.staged.version);
+    let program = hydra_update::apply::apply(
         &pending.updater_dir,
         &pending.staged,
         &pending.target,
-        restart,
-        current,
-    ) {
-        Ok(applied) => applied.relaunch,
-        // the old build comes back and shows the failure
-        Err(_) => current_program(),
-    };
-    // back to the tray, unless the window came back during the quit
-    let hidden =
-        RESTART_HIDDEN.load(Ordering::SeqCst) && super::main_window::in_tray_for().is_some();
-    let args = if hidden {
-        vec!["--hidden".to_string()]
-    } else {
-        Vec::new()
-    };
+        hydra_core::config::app_version(),
+    )
+    .map(|applied| applied.relaunch)
+    // the old build comes back and shows the failure
+    .ok()
+    .or_else(hydra_update::running_program);
     if restart
-        && let Some(program) = relaunch
-        && let Err(e) = hydra_update::apply::relaunch_with(&program, std::process::id(), &args)
+        && let Some(program) = program
+        && let Err(error) = hydra_update::apply::relaunch(&program, std::process::id())
     {
-        log::error!("Auto-update: could not start {}: {e}", program.display());
+        log::error!("Updates: could not start {}: {error}", program.display());
     }
-    log::logger().flush();
 }
 
 /// HYDRA_DEV_UPDATE_STATE: the indicator's states without a feed.
 fn dev_state(state: &str, cx: &mut App) {
     let version = "4.5.0".to_string();
     let phase = match state {
-        "manual" => Phase::Manual {
-            version,
-            page: Some("https://github.com/hydralauncher/hydra/releases/latest".into()),
-        },
+        "available" => {
+            set_phase(Phase::Available { version }, cx);
+            offer(cx);
+            return;
+        }
+        "manual" => Phase::Manual { version },
         "downloading" => Phase::Downloading {
             version,
             progress: 0.65,
@@ -886,4 +552,17 @@ fn dev_state(state: &str, cx: &mut App) {
         }
     };
     set_phase(phase, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_read_as_plain_lines() {
+        let notes = "## New\n- One\n- Two\n";
+        assert_eq!(notes_text(notes).as_ref(), "New\n• One\n• Two");
+        assert_eq!(notes_text("").as_ref(), "");
+        assert!(notes_text(&"- a line\n".repeat(500)).ends_with('…'));
+    }
 }

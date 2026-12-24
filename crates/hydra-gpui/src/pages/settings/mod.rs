@@ -5,11 +5,9 @@ pub(crate) mod account;
 mod appearance;
 pub(crate) mod compat;
 mod debrid;
-mod developer;
 pub(crate) mod integrations;
 mod logic;
 mod play_times;
-mod pr_builds;
 pub(crate) mod replacement;
 pub(crate) mod screenshots;
 mod sources;
@@ -90,9 +88,6 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString)> {
             format!("{} & {}", tr("settings.account"), tr("settings.privacy")).into(),
         ));
     }
-    if developer::available(cx) {
-        list.push(("developer", tr("settings.developer")));
-    }
     list
 }
 
@@ -146,8 +141,6 @@ pub struct SettingsPage {
     souvenirs_visibility: Select,
     screenshots_visibility: Select,
     comments_policy: Select,
-    pending_environment: Option<hydra_core::config::Environment>,
-    pr_builds: pr_builds::State,
     blocked: Vec<account::Blocked>,
     debrid: debrid::Forms,
     igdb: Option<play_times::Form>,
@@ -235,8 +228,6 @@ impl SettingsPage {
             souvenirs_visibility: Select::default(),
             screenshots_visibility: Select::default(),
             comments_policy: Select::default(),
-            pending_environment: None,
-            pr_builds: Default::default(),
             blocked: Vec::new(),
             debrid: Default::default(),
             igdb: None,
@@ -358,9 +349,6 @@ impl SettingsPage {
         }
         if id == "account_privacy" {
             self.fetch_blocked(cx);
-        }
-        if id == "developer" {
-            self.load_pr_builds(cx);
         }
         if id == "integrations" {
             integrations::refresh(cx);
@@ -819,6 +807,16 @@ fn about() -> Group {
                         .on_click(move |_, _, _| crate::game::reveal(&folder)),
                 )
         }))
+        .when(crate::services::app_update::enabled(), |group| {
+            group.child(
+                div().flex().child(
+                    button("settings-check-updates", ButtonTheme::Outline)
+                        .glyph("sync", 14.)
+                        .label(tr("header.update_check"))
+                        .on_click(|_, _, cx| crate::services::app_update::look_now(cx)),
+                ),
+            )
+        })
 }
 
 fn labeled(label: SharedString, child: impl IntoElement) -> gpui::Div {
@@ -2028,7 +2026,6 @@ impl Render for SettingsPage {
             "content_gameplay" => Some(self.content(cx)),
             "download_sources" => Some(self.sources_panel(now, window, cx)),
             "account_privacy" => Some(self.account_panel(window, cx)),
-            "developer" => Some(self.developer_panel(window, cx)),
             "integrations" => Some(self.integrations_panel(now, window, cx)),
             "compatibility" => Some(self.compat_panel(window, cx)),
             "screenshots" => Some(self.screenshots_panel(window, cx)),

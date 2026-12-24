@@ -1,12 +1,13 @@
 [package]
 name = "hydra-update"
-description = "Hydra's auto-updater: the release feed, the verified download, staging and the install on restart or quit"
+description = "Hydra's auto-updater: the signed release feed, the verified download, staging and the install on restart or quit"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+hydra-brand = { path = "../hydra-brand" }
 hydra-core = { path = "../hydra-core" }
 log.workspace = true
 reqwest.workspace = true
@@ -20,10 +21,11 @@ base64.workspace = true
 # the release feed's Ed25519 signature (ring is already rustls' provider)
 ring = "0.17"
 semver = "1"
-# the rollout schedule's times
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # the Windows release is the app folder in a zip (hatchzip-core's zip)
 zip = "9"
+
+[dev-dependencies]
+rustls.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

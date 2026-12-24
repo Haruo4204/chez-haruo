@@ -474,6 +474,14 @@ impl SettingsPage {
                     .text_ellipsis()
                     .child(field("url").to_string()),
             )
+            .when(!download_sources::is_protected(source), |card| {
+                card.child(
+                    div()
+                        .text_size(px(theme::HINT_SIZE))
+                        .text_color(hex(theme::WARNING))
+                        .child(tr("sources.unprotected")),
+                )
+            })
             .child(
                 div()
                     .flex()

@@ -10,7 +10,7 @@ use crate::context;
 use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
-use crate::error::{Error, Result, fail};
+use crate::error::{fail, Error, Result};
 use crate::model::{
     CustomPath, CustomPathBindings, FileIdentity, GameId, SnapshotRef, SyncResult, SyncTrigger,
 };

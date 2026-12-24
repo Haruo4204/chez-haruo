@@ -13,7 +13,7 @@ use crate::analyze::Analysis;
 use crate::context::{self, GameContext};
 use crate::ctx::{Ctx, Event};
 use crate::eligibility;
-use crate::error::{Result, fail};
+use crate::error::{fail, Result};
 use crate::model::{
     AutomaticSyncEvent, AutomaticSyncStatus, GameId, ProgressStage, SyncAction, SyncResult,
     SyncTrigger,

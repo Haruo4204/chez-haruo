@@ -4,17 +4,49 @@
 use gpui::App;
 use serde_json::Value;
 
+use crate::app::{tr, tr_with};
+use crate::components::modal;
+
 pub const PROTOCOL: &str = hydra_brand::PROTOCOL;
 
-/// Hosts that work without bringing the window up (a running app).
-const RUNNING_BACKGROUND_HOSTS: [&str; 2] = ["run", "screenshot"];
-/// Hosts that start the app without a window (a cold start).
-pub const COLD_START_BACKGROUND_HOSTS: [&str; 1] = ["run"];
+/// Where this copy's own code is kept.
+const KEY: &str = "link-key";
 
-fn host(uri: &str) -> Option<String> {
-    reqwest::Url::parse(uri)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
+/// The code that tells this copy's own shortcuts from any other link, made
+/// at the first shortcut.
+fn own_key(db: &hydra_db::Db) -> String {
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(key) = crate::data::local_storage(db, KEY).filter(|key| !key.is_empty()) {
+        return key;
+    }
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    if let Err(error) = db.put_in(hydra_db::keys::LOCAL_STORAGE, KEY, &key) {
+        log::error!("The shortcuts' code couldn't be saved: {error}");
+    }
+    key
+}
+
+/// The link a shortcut of ours opens: it starts the game without asking.
+pub fn own_run_link(db: &hydra_db::Db, shop: &str, object_id: &str) -> String {
+    format!(
+        "{}&key={}",
+        hydra_core::steam_shortcuts::run_deep_link(shop, object_id),
+        own_key(db)
+    )
+}
+
+fn param(url: &reqwest::Url, key: &str) -> Option<String> {
+    url.query_pairs()
+        .find(|(k, _)| k == key)
+        .map(|(_, value)| value.into_owned())
+}
+
+/// A shortcut of this copy made the link. Any web page can open the others.
+fn is_own(url: &reqwest::Url, db: &hydra_db::Db) -> bool {
+    param(url, "key").is_some_and(|key| {
+        crate::data::local_storage(db, KEY).is_some_and(|own| !own.is_empty() && own == key)
+    })
 }
 
 pub fn find(args: &[String]) -> Option<String> {
@@ -23,17 +55,22 @@ pub fn find(args: &[String]) -> Option<String> {
         .cloned()
 }
 
-/// The link's host is one of `hosts` (it runs without the window).
-pub fn is_background(uri: Option<&str>, hosts: &[&str]) -> bool {
-    uri.and_then(host)
-        .is_some_and(|h| hosts.contains(&h.as_str()))
+/// The link does its work without the window: our own shortcut starting a
+/// game, or a key binding taking a screenshot (Linux).
+pub fn is_background(uri: Option<&str>) -> bool {
+    uri.and_then(|uri| reqwest::Url::parse(uri).ok())
+        .is_some_and(|url| match url.host_str() {
+            Some("run") => is_own(&url, &crate::app::db()),
+            Some("screenshot") => cfg!(target_os = "linux"),
+            _ => false,
+        })
 }
 
 /// A second instance started: bring the window up unless the link runs in
 /// the background, then handle the link.
 pub fn on_second_instance(args: Vec<String>, cx: &mut App) {
     let link = find(&args);
-    if !is_background(link.as_deref(), &RUNNING_BACKGROUND_HOSTS) {
+    if !is_background(link.as_deref()) {
         show_main_window(cx);
     }
     if let Some(link) = link {
@@ -146,26 +183,20 @@ pub fn bring_to_front(window: &gpui::Window, _cx: &App) {
 /// Handles a `hydralauncher://` link by its host.
 pub fn handle(uri: &str, cx: &mut App) {
     let Ok(url) = reqwest::Url::parse(uri) else {
-        log::error!("Error handling deep link {uri}");
+        log::error!("A link couldn't be read");
         return;
     };
-    let param = |key: &str| {
-        url.query_pairs()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.into_owned())
-    };
+    let param = |key: &str| param(&url, key);
     match url.host_str().unwrap_or_default() {
-        "screenshot" => crate::screenshots::trigger_deeplink(),
+        // a key binding of the desktop opens it there
+        "screenshot" if cfg!(target_os = "linux") => crate::screenshots::trigger_deeplink(),
         "run" => {
             if let (Some(shop), Some(object_id)) = (param("shop"), param("objectId")) {
-                run_game(&shop, &object_id, cx);
+                let own = is_own(&url, &crate::app::db());
+                run_game(shop, object_id, own, cx);
             }
         }
-        "install-source" => {
-            let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
-            crate::shell::navigate(format!("/settings{query}"), cx);
-        }
-        "profile" => {
+        "profile" if hydra_core::config::ONLINE_SERVICES => {
             if let Some(user_id) = param("userId") {
                 crate::shell::navigate(format!("/profile/{user_id}"), cx);
             }
@@ -205,25 +236,43 @@ pub fn handle(uri: &str, cx: &mut App) {
     }
 }
 
-/// Plays the game; the window only comes up when hideToTrayOnGameStart is off.
-fn run_game(shop: &str, object_id: &str, cx: &mut App) {
+/// Plays the game, after asking when the link isn't `own`. The window only
+/// comes up for that, and when hideToTrayOnGameStart is off.
+fn run_game(shop: String, object_id: String, own: bool, cx: &mut App) {
     let key = format!("{shop}:{object_id}");
     let game: Option<Value> = crate::app::db().get_in(hydra_db::keys::GAMES, &key);
-    if game.is_none() {
-        log::error!("Game not found {key}");
+    let Some(game) = game else {
+        log::error!("A link asked for a game that isn't in the library");
+        return;
+    };
+    if own {
+        if !super::prefs::flag(&super::prefs::get(), "hideToTrayOnGameStart") {
+            show_main_window(cx);
+        }
+        super::games::play(&shop, &object_id, cx);
         return;
     }
-    if !super::prefs::flag(&super::prefs::get(), "hideToTrayOnGameStart") {
-        show_main_window(cx);
-    }
-    super::games::play(shop, object_id, cx);
+    show_main_window(cx);
+    let name = game
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    modal::confirm(
+        modal::Confirm::new(
+            tr_with("safety.link_title", &[("name", name.into())]),
+            tr("safety.link_description"),
+            tr("safety.link_start"),
+            tr("search.cancel"),
+            false,
+            move |_, cx| super::games::play(&shop, &object_id, cx),
+        ),
+        cx,
+    );
 }
 
 /// An installed build (not `cargo run` from a checkout).
 pub(crate) fn installed() -> bool {
-    if super::pr_builds::running().is_some() {
-        return false;
-    }
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
@@ -332,4 +381,28 @@ pub fn register_protocol() {
     });
     // macOS registers through Info.plist CFBundleURLTypes (tools/bundle.sh)
     // and receives the links through `on_open_urls`.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_our_own_shortcuts_are_trusted() {
+        let folder = std::env::temp_dir().join(format!("links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let db = hydra_db::Db::open(&folder).unwrap();
+        let read = |link: &str| reqwest::Url::parse(link).unwrap();
+        let bare = hydra_core::steam_shortcuts::run_deep_link("steam", "10");
+        // before there is a code, an empty one isn't it
+        assert!(!is_own(&read(&bare), &db));
+        assert!(!is_own(&read(&format!("{bare}&key=")), &db));
+        let own = own_run_link(&db, "steam", "10");
+        assert_eq!(own, own_run_link(&db, "steam", "10"));
+        assert!(is_own(&read(&own), &db));
+        assert!(!is_own(&read(&bare), &db));
+        assert!(!is_own(&read(&format!("{bare}&key=guess")), &db));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

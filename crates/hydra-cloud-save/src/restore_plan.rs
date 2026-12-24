@@ -9,7 +9,7 @@ use crate::context::{self, GameContext, PathContext};
 use crate::ctx::Ctx;
 use crate::custom_path::{self};
 use crate::custom_path_store;
-use crate::error::{Result, fail};
+use crate::error::{fail, Result};
 use crate::model::{CustomPath, RestoreManifest, SnapshotFile};
 
 /// One resolved target (`ResolvedRestoreTarget`).

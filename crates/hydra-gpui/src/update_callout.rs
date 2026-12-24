@@ -1,14 +1,13 @@
 //! The callout under the title bar's update indicator (the update button
 //! design's option C): once a downloaded update is ready, the menu surface
 //! opens by itself under the indicator, once per version and run, with the
-//! action in it: "Hydra 4.5.0 is ready", "Or it installs when you quit
-//! Hydra", Restart now and Later.
+//! action in it: "Version 4.5.0 is ready", "Or it installs when you
+//! quit", Restart now and Later.
 //!
 //! Not modal: a press anywhere else closes it and still does what it was
 //! aimed at. It never takes the focus (typing in the search field goes on);
 //! Escape closes it once Tab has reached its buttons. Later only closes it:
-//! updates aren't optional, and the update still installs on the next quit,
-//! the next start or a restart while Hydra waits in the tray
+//! the user already said yes, so the update goes in on the next quit
 //! (`services::app_update`).
 //!
 //! Spacing, which every language has to fit: the menu box (radius 10, a 4px

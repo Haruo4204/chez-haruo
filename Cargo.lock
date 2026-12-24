@@ -3614,6 +3614,7 @@ version = "0.1.0"
 dependencies = [
  "hatchzip-core",
  "log",
+ "zip",
 ]
 
 [[package]]
@@ -3956,12 +3957,13 @@ name = "hydra-update"
 version = "0.1.0"
 dependencies = [
  "base64",
- "chrono",
+ "hydra-brand",
  "hydra-core",
  "libc",
  "log",
  "reqwest",
  "ring",
+ "rustls",
  "semver",
  "serde",
  "serde_json",

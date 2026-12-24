@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::cloud_save::custom_path_overlap::{
-    CheckCloudSaveCustomPathOverlapInput, CheckCloudSaveCustomPathOverlapResult,
-    check_cloud_save_custom_path_overlap,
+    check_cloud_save_custom_path_overlap, CheckCloudSaveCustomPathOverlapInput,
+    CheckCloudSaveCustomPathOverlapResult,
 };
 use crate::cloud_save::manifest::types::{CloudSaveRule, CloudSaveRuleCondition};
 use crate::context::{GameContext, PathContext};
@@ -465,7 +465,7 @@ pub fn approved_rules(
     game: &GameId,
     context: &GameContext,
 ) -> Result<Vec<CloudSaveRule>> {
-    use crate::cloud_save::manifest::{GetSaveRulesForGameInput, get_save_rules_for_game};
+    use crate::cloud_save::manifest::{get_save_rules_for_game, GetSaveRulesForGameInput};
     let rules = crate::block_on(get_save_rules_for_game(GetSaveRulesForGameInput {
         shop: game.shop.clone(),
         object_id: game.object_id.clone(),

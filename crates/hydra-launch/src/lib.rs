@@ -11,6 +11,8 @@
 
 pub mod args;
 pub mod batch;
+#[cfg(windows)]
+pub mod installer;
 pub mod launcher_status;
 pub mod linux_match;
 pub mod power_save;

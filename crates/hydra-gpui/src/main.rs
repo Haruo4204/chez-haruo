@@ -258,12 +258,6 @@ fn main() {
         log::logger().flush();
         std::process::exit(0);
     }
-    // an update the last run never got to install goes in before anything
-    // else, and the new build takes over this start
-    if services::app_update::install_on_start(&raw_args) {
-        log::logger().flush();
-        std::process::exit(0);
-    }
     services::package_probe::log();
     #[cfg(windows)]
     std::thread::spawn(services::auth_window::remove_old_profile);
@@ -469,11 +463,7 @@ fn main() {
             // links stay in the tray when there is one to come back from
             services::tray::init();
             let start_hidden = services::tray::available()
-                && (args.hidden
-                    || services::deeplink::is_background(
-                        args.link.as_deref(),
-                        &services::deeplink::COLD_START_BACKGROUND_HOSTS,
-                    ));
+                && (args.hidden || services::deeplink::is_background(args.link.as_deref()));
             let mut options = WindowOptions::new()
                 .window_bounds(Some(window_bounds))
                 .titlebar(Some(TitlebarOptions {

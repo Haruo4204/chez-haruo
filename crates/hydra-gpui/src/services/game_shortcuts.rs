@@ -43,11 +43,6 @@ pub fn remove_symbols(name: &str) -> String {
         .collect()
 }
 
-/// `hydralauncher://run?shop=…&objectId=…`.
-pub fn run_deep_link(shop: &str, object_id: &str) -> String {
-    hydra_core::steam_shortcuts::run_deep_link(shop, object_id)
-}
-
 fn output_dir(location: Location) -> Option<PathBuf> {
     if let Some(root) = std::env::var_os("HYDRA_SHORTCUTS_PATH").filter(|v| !v.is_empty()) {
         let root = PathBuf::from(root);
@@ -101,7 +96,7 @@ pub fn create(
             cleaned
         }
     };
-    let deep_link = run_deep_link(shop, object_id);
+    let deep_link = super::deeplink::own_run_link(&db, shop, object_id);
     let output = output_dir(location).ok_or("Could not resolve the shortcut output folder.")?;
     std::fs::create_dir_all(&output).map_err(|e| e.to_string())?;
 
@@ -260,7 +255,7 @@ pub fn create_bound_shortcuts(
             cleaned
         }
     };
-    let deep_link = run_deep_link(shop, object_id);
+    let deep_link = super::deeplink::own_run_link(db, shop, object_id);
     let icon = bound_icon(db, api, shop, object_id, assets_root);
     let mut written = Vec::new();
     for output in std::iter::once(desktop).chain(start_menu) {

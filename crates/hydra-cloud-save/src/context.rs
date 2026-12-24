@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::ctx::{Ctx, game_str};
+use crate::ctx::{game_str, Ctx};
 use crate::environment::{self, EnvironmentInput, PrefixGenerationOverride, PrefixIdentityMode};
 use crate::error::Result;
 use crate::model::GameId;

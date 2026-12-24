@@ -498,22 +498,6 @@ fn clamp_progress(progress: f64) -> f64 {
     }
 }
 
-/// Tells Windows the file came from the internet, so it checks it when the
-/// user opens it from its folder.
-fn mark_from_internet(file: &Path) {
-    #[cfg(windows)]
-    {
-        let mut stream = file.as_os_str().to_os_string();
-        stream.push(":Zone.Identifier");
-        // a drive without streams (FAT) can't keep it
-        if let Err(error) = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n") {
-            log::info!("[JsHttpDownloader] No mark of the web: {error}");
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = file;
-}
-
 // ---- the downloader ---------------------------------------------------------
 
 #[derive(Default)]
@@ -1651,14 +1635,15 @@ impl HttpDownloader {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let header_name =
-            filename::content_disposition_filename(header(response, "content-disposition"))
-                .map(|name| {
+            filename::content_disposition_filename(header(response, "content-disposition")).map(
+                |name| {
                     if options.new_file {
                         filename::unused(save_path, &name)
                     } else {
                         name
                     }
-                });
+                },
+            );
         let preserve = options.preserve_filename && options.filename.is_some();
         let (path, name) = match (&header_name, preserve) {
             (Some(name), false) => (save_path.join(name), name.clone()),
@@ -1704,7 +1689,7 @@ impl HttpDownloader {
             .as_ref()
             .and_then(|o| o.before_complete.clone());
         // before the hook: a completion receipt keeps the file's change time
-        mark_from_internet(file);
+        crate::installer::mark_from_internet(file);
         if let Some(hook) = hook {
             hook(file)?;
         }

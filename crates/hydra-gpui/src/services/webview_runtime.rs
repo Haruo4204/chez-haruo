@@ -326,8 +326,9 @@ fn run_checked(path: &Path) -> Result<(), Failure> {
             log::warn!("WebView2: opening the bootstrapper: {error}");
             Failure::Download
         })?;
-    if !signature::signed_by(path, SIGNER) {
-        log::error!("WebView2: the bootstrapper isn't signed by {SIGNER}");
+    let signer = super::signature::signer(path);
+    if signer.as_deref() != Some(SIGNER) {
+        log::error!("WebView2: the bootstrapper is signed by {signer:?}, not {SIGNER}");
         return Err(Failure::Signature);
     }
     // the dev switch asks for the run even in a test run
@@ -433,101 +434,6 @@ pub fn hresult(error: &str) -> Option<u32> {
         .take_while(char::is_ascii_hexdigit)
         .collect();
     u32::from_str_radix(&hex, 16).ok()
-}
-
-mod signature {
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
-
-    use windows_sys::Win32::Security::Cryptography::{
-        CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
-    };
-    use windows_sys::Win32::Security::WinTrust::{
-        WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_FILE_INFO, WTD_CHOICE_FILE,
-        WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
-        WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
-    };
-
-    /// The file has a valid Authenticode signature, chained to a trusted
-    /// root, and its signing certificate is `signer`'s.
-    pub(super) fn signed_by(path: &Path, signer: &str) -> bool {
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        let mut file = WINTRUST_FILE_INFO {
-            cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
-            pcwszFilePath: wide.as_ptr(),
-            hFile: std::ptr::null_mut(),
-            pgKnownSubject: std::ptr::null_mut(),
-        };
-        let mut data = WINTRUST_DATA {
-            cbStruct: size_of::<WINTRUST_DATA>() as u32,
-            dwUIChoice: WTD_UI_NONE,
-            fdwRevocationChecks: WTD_REVOKE_NONE,
-            dwUnionChoice: WTD_CHOICE_FILE,
-            dwStateAction: WTD_STATEACTION_VERIFY,
-            ..Default::default()
-        };
-        data.Anonymous.pFile = &mut file;
-        let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-        // SAFETY: `data` points at `file`, which points at `wide`; all three
-        // outlive both calls. The close call frees the state the verify
-        // call left in `data`.
-        let trusted = unsafe {
-            WinVerifyTrust(
-                std::ptr::null_mut(),
-                &mut action,
-                (&mut data as *mut WINTRUST_DATA).cast(),
-            )
-        } == 0;
-        // SAFETY: the state data is valid until the close call below.
-        let name = trusted.then(|| unsafe { signer_name(&data) }).flatten();
-        data.dwStateAction = WTD_STATEACTION_CLOSE;
-        // SAFETY: as above.
-        unsafe {
-            WinVerifyTrust(
-                std::ptr::null_mut(),
-                &mut action,
-                (&mut data as *mut WINTRUST_DATA).cast(),
-            );
-        }
-        if trusted && name.as_deref() != Some(signer) {
-            log::error!("WebView2: the bootstrapper's signer is {name:?}");
-        }
-        trusted && name.as_deref() == Some(signer)
-    }
-
-    /// The signing certificate's subject name.
-    ///
-    /// # Safety
-    /// `data` holds the state of a successful verify call, not yet closed.
-    unsafe fn signer_name(data: &WINTRUST_DATA) -> Option<String> {
-        // SAFETY: the caller's state data; each pointer is checked before use.
-        unsafe {
-            let provider = WTHelperProvDataFromStateData(data.hWVTStateData);
-            if provider.is_null() {
-                return None;
-            }
-            let signer = WTHelperGetProvSignerFromChain(provider, 0, 0, 0);
-            if signer.is_null() || (*signer).csCertChain == 0 || (*signer).pasCertChain.is_null() {
-                return None;
-            }
-            // the chain's first certificate is the one that signed
-            let cert = (*(*signer).pasCertChain).pCert;
-            if cert.is_null() {
-                return None;
-            }
-            let mut name = [0u16; 256];
-            let len = CertGetNameStringW(
-                cert,
-                CERT_NAME_SIMPLE_DISPLAY_TYPE,
-                0,
-                std::ptr::null(),
-                name.as_mut_ptr(),
-                name.len() as u32,
-            ) as usize;
-            // the length counts the terminating NUL
-            (len > 1).then(|| String::from_utf16_lossy(&name[..len - 1]))
-        }
-    }
 }
 
 #[cfg(test)]

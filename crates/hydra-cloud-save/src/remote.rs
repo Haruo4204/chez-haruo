@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::contract;
 use crate::ctx::Ctx;
-use crate::error::{Result, fail};
+use crate::error::{fail, Result};
 use crate::model::{GameId, RemoteSnapshotSummary, RestoreManifest, SnapshotFile, SnapshotRef};
 use crate::snapshot::aggregate_hash;
 

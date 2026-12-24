@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::model::{
-    FileIdentity, ManifestSnapshot, RemoteSnapshotSummary, RestoreManifest, SnapshotFile,
-    SnapshotVariant, file_key,
+    file_key, FileIdentity, ManifestSnapshot, RemoteSnapshotSummary, RestoreManifest, SnapshotFile,
+    SnapshotVariant,
 };
 
 pub type Error = String;

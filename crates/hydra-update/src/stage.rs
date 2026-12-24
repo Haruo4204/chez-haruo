@@ -1,7 +1,7 @@
 //! Getting a verified download ready to install: the Windows zip unpacked
 //! into `<updater>/staged/<version>` (checked to hold the app's executable),
-//! an AppImage made executable, an installer kept as it is. `staged.json`
-//! says what is waiting for the next quit or restart.
+//! an AppImage made executable. `staged.json`
+//! says what is waiting for the quit or restart.
 
 use std::path::{Path, PathBuf};
 
@@ -16,8 +16,6 @@ pub enum Kind {
     Folder,
     /// A whole AppImage
     AppImage,
-    /// An NSIS-style installer run with `--updated` (electron-builder's)
-    Installer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +23,7 @@ pub enum Kind {
 pub struct Staged {
     pub version: String,
     pub kind: Kind,
-    /// The unpacked folder, the AppImage or the installer.
+    /// The unpacked folder or the AppImage.
     pub path: PathBuf,
 }
 
@@ -141,11 +139,7 @@ pub fn stage(
                 path: app,
             }
         }
-        Target::Folder { .. } => Staged {
-            version,
-            kind: Kind::Installer,
-            path: downloaded.to_path_buf(),
-        },
+        Target::Folder { .. } => return Err("the update isn't a zip".into()),
         Target::AppImage { .. } => {
             make_executable(downloaded)?;
             Staged {

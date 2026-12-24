@@ -16,7 +16,8 @@ use crate::components::{modal, toast};
 use crate::data::{self, Origin};
 use crate::ui_thread;
 
-/// What was read and found clean, by path: the program's size and time then.
+/// What was read and found clean, by the game's program: its folder's
+/// [`stamp`] then.
 const CHECKED_KEY: &str = "checked-games";
 /// How long a game asked to close may take.
 const CLOSE_WAIT: Duration = Duration::from_secs(15);
@@ -98,11 +99,55 @@ pub fn scan(_path: &Path) -> Verdict {
     Verdict::Unknown
 }
 
-/// Changes when the program is replaced or patched.
-fn stamp(program: &Path) -> Option<String> {
-    let data = std::fs::metadata(program).ok()?;
-    let time = data.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    Some(format!("{}-{}", data.len(), time.as_millis()))
+/// What Windows can run, or load into a program.
+const PROGRAM_FILES: [&str; 13] = [
+    "exe", "dll", "bat", "cmd", "com", "scr", "msi", "ps1", "vbs", "asi", "ocx", "sys", "jar",
+];
+
+/// Changes when a program file in `place` (a game's folder, or its program
+/// alone) is added, removed or changed. None when it can't be read.
+fn stamp(place: &Path) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let runs = |path: &Path| {
+        path.extension().is_some_and(|extension| {
+            PROGRAM_FILES
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+    };
+    let mut files = Vec::new();
+    let mut note = |path: PathBuf, data: std::fs::Metadata| {
+        let time = data
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|time| time.as_millis());
+        files.push((path, data.len(), time));
+    };
+    let data = std::fs::metadata(place).ok()?;
+    if data.is_dir() {
+        let mut folders = vec![place.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).ok()?.flatten() {
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    folders.push(entry.path());
+                } else if runs(&entry.path())
+                    && let Ok(data) = entry.metadata()
+                {
+                    note(entry.path(), data);
+                }
+            }
+        }
+    } else {
+        note(place.to_path_buf(), data);
+    }
+    files.sort();
+    let mut hasher = std::hash::DefaultHasher::new();
+    files.hash(&mut hasher);
+    Some(format!("{}-{:016x}", files.len(), hasher.finish()))
 }
 
 fn checked() -> Map<String, Value> {
@@ -185,17 +230,13 @@ pub fn before_play(
                 .collect();
             let file = Path::new(&program);
             let unread = (!trusted && file.is_file())
-                .then(|| stamp(file))
-                .flatten()
-                .filter(|stamp| checked().get(&program) != Some(&json!(stamp)))
-                .map(|stamp| {
+                .then(|| {
                     let folder = places.get(&key).and_then(|place| place.folder.clone());
-                    (
-                        program.clone(),
-                        stamp,
-                        folder.unwrap_or_else(|| file.to_path_buf()),
-                    )
-                });
+                    folder.unwrap_or_else(|| file.to_path_buf())
+                })
+                .and_then(|place| Some((stamp(&place)?, place)))
+                .filter(|(stamp, _)| checked().get(&program) != Some(&json!(stamp)))
+                .map(|(stamp, place)| (program.clone(), stamp, place));
             Findings { unread, others }
         },
         move |findings, cx| {
@@ -349,14 +390,29 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_program_is_read_again() {
-        let file = std::env::temp_dir().join(format!("safety-{}.exe", std::process::id()));
-        std::fs::write(&file, b"one").unwrap();
-        let first = stamp(&file);
-        std::fs::write(&file, b"longer").unwrap();
-        let second = stamp(&file);
-        std::fs::remove_file(&file).unwrap();
-        assert!(first.is_some() && first != second);
-        assert_eq!(stamp(&file), None);
+    fn a_changed_program_file_is_read_again() {
+        let folder = std::env::temp_dir().join(format!("safety-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("bin")).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+        write("game.exe", "one");
+        write("bin/engine.dll", "one");
+        let mut last = stamp(&folder).unwrap();
+        // what a game saves for itself changes nothing
+        write("save.dat", "a save");
+        assert_eq!(stamp(&folder).as_ref(), Some(&last));
+        for (name, text) in [
+            ("bin/engine.dll", "longer"),
+            ("bin/version.DLL", "new"),
+            ("game.exe", "longer"),
+        ] {
+            write(name, text);
+            let now = stamp(&folder).unwrap();
+            assert_ne!(now, last, "{name}");
+            last = now;
+        }
+        let alone = stamp(&folder.join("game.exe"));
+        assert!(alone.is_some() && alone != Some(last));
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(stamp(&folder), None);
     }
 }

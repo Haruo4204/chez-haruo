@@ -9,7 +9,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+#[cfg(target_os = "linux")]
+use std::process::Command;
+#[cfg(not(windows))]
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -23,15 +26,11 @@ use hydra_downloads::layout;
 use serde_json::{Map, Value, json};
 
 use crate::app::{self, tr, tr_with};
-use crate::components::{modal, toast};
+use crate::components::toast;
 use crate::{shell, ui_thread};
 
 const UAC_DECLINED_EXIT_CODE: i32 = 1223;
 const SUCCESS_EXIT_CODES: [i32; 3] = [0, 1641, 3010];
-#[cfg(windows)]
-const INSTALLER_STARTED_MARKER: &str = "HYDRA_INSTALLER_STARTED";
-#[cfg(windows)]
-const INSTALLER_EXIT_MARKER: &str = "HYDRA_INSTALLER_EXIT=";
 /// An installer that exits this soon without an executable found gets no
 /// toast.
 const QUICK_INSTALLER_EXIT_MS: i64 = 15_000;
@@ -44,10 +43,6 @@ const POLL_DURATION_MS: i64 = 10 * 60_000;
 /// The gap between rechecks, and how long after the launch they happen.
 const RECHECK_INTERVAL_MS: i64 = 30_000;
 const RECHECK_MAX_AGE_MS: i64 = 24 * 60 * 60_000;
-
-/// The PowerShell that starts an installer with `runas` and waits for it.
-#[cfg(windows)]
-const ELEVATED_INSTALLER_COMMAND: &str = "$ErrorActionPreference = 'Stop'; try {; $info = New-Object System.Diagnostics.ProcessStartInfo; $info.FileName = $env:HYDRA_INSTALLER_PATH; $info.WorkingDirectory = [System.IO.Path]::GetDirectoryName($env:HYDRA_INSTALLER_PATH); $info.Verb = 'runas'; $info.UseShellExecute = $true; $installer = [System.Diagnostics.Process]::Start($info); Write-Output 'HYDRA_INSTALLER_STARTED'; if ($installer) { $installer.WaitForExit(); Write-Output ('HYDRA_INSTALLER_EXIT=' + $installer.ExitCode) }; } catch {; $failure = $_.Exception.GetBaseException(); if ($failure.NativeErrorCode -eq 1223) { Write-Output 'HYDRA_INSTALLER_EXIT=1223' } else { Write-Output $failure.Message }; }";
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -208,34 +203,6 @@ impl Run {
 
     fn on_exit(self: &Arc<Self>, code: Option<i32>) {
         self.after_launch_recorded(move |run| handle_installer_exit(run, code));
-    }
-
-    #[cfg(windows)]
-    fn on_cancel(self: &Arc<Self>) {
-        self.after_launch_recorded(|run| {
-            update_installer_state(
-                &run.handles.db,
-                &run.key,
-                &[
-                    ("installerLaunched", json!(false)),
-                    ("installerRunning", json!(false)),
-                ],
-            )
-        });
-    }
-
-    #[cfg(windows)]
-    fn on_untracked_launch(self: &Arc<Self>) {
-        self.after_launch_recorded(|run| {
-            update_installer_state(
-                &run.handles.db,
-                &run.key,
-                &[
-                    ("installerLaunched", json!(true)),
-                    ("installerRunning", json!(false)),
-                ],
-            )
-        });
     }
 }
 
@@ -439,48 +406,6 @@ fn show_item_in_folder(path: &Path) {
     crate::game::options::reveal(path);
 }
 
-#[cfg(windows)]
-fn read_installer_exit_code(output: &str) -> Option<i32> {
-    output
-        .lines()
-        .find_map(|line| line.trim_end().strip_prefix(INSTALLER_EXIT_MARKER))
-        .and_then(|code| code.trim().parse().ok())
-}
-
-/// The elevated launch's PowerShell exited: the installer's exit code, else
-/// an untracked launch, else the installer opened as a file.
-#[cfg(windows)]
-fn handle_elevated_exit(run: &Arc<Run>, code: Option<i32>, output: &str, path: &Path) {
-    log::info!(
-        "[GameInstaller] PowerShell exited with code {code:?}: {}",
-        if output.is_empty() {
-            "no output"
-        } else {
-            output
-        }
-    );
-    if let Some(installer_code) = read_installer_exit_code(output) {
-        return run.on_exit(Some(installer_code));
-    }
-    if output
-        .lines()
-        .any(|l| l.trim_end() == INSTALLER_STARTED_MARKER)
-    {
-        log::info!(
-            "[GameInstaller] Started {} with elevation but could not wait for it",
-            path.display()
-        );
-        return run.on_untracked_launch();
-    }
-    log::error!("Failed to launch game installer with elevation");
-    if open_path_and_check(path) {
-        log::info!("[GameInstaller] Opened {} untracked", path.display());
-        return run.on_untracked_launch();
-    }
-    log::error!("[GameInstaller] Could not open {}", path.display());
-    run.on_cancel();
-}
-
 /// (launched, tracked)
 type LaunchResult = (bool, bool);
 
@@ -489,6 +414,7 @@ fn tracked_launch(path: &Path, method: &str) -> LaunchResult {
     (true, true)
 }
 
+#[cfg(not(windows))]
 fn open_untracked(path: &Path) -> LaunchResult {
     let launched = open_path_and_check(path);
     if launched {
@@ -500,6 +426,7 @@ fn open_untracked(path: &Path) -> LaunchResult {
 }
 
 /// Spawn `command`; `on_exit` runs once the process closes.
+#[cfg(target_os = "linux")]
 fn spawn_tracked(
     mut command: Command,
     on_exit: impl FnOnce(Option<i32>) + Send + 'static,
@@ -516,92 +443,39 @@ fn spawn_tracked(
     Ok(())
 }
 
+/// Started as a double click in its folder would: marked as downloaded, so
+/// Windows checks it first, and asking for administrator rights itself.
 #[cfg(windows)]
 fn execute_installer(path: &Path, run: &Arc<Run>) -> LaunchResult {
     if hydra_core::test_mode::block("installer run") {
         let _ = (path, run);
         return (false, false);
     }
-    use std::os::windows::process::CommandExt;
-    /// DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-    const DETACHED: u32 = 0x0000_0008 | 0x0000_0200;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // Windows runs an .msi through its own installer
-    let package = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("msi"));
-    let mut direct = if package {
-        let mut msiexec = hydra_core::process::command("msiexec.exe");
-        msiexec.arg("/i").arg(path);
-        msiexec
-    } else {
-        hydra_core::process::command(path)
-    };
-    direct.creation_flags(DETACHED);
-    if let Some(dir) = path.parent() {
-        direct.current_dir(dir);
-    }
-    let exit_run = run.clone();
-    let error = match spawn_tracked(direct, move |code| exit_run.on_exit(code)) {
-        Ok(()) => return tracked_launch(path, "directly"),
-        Err(error) => error,
-    };
-    let elevation_required = error.kind() == std::io::ErrorKind::PermissionDenied
-        || matches!(error.raw_os_error(), Some(740 | 5));
-    if elevation_required {
-        log::info!(
-            "[GameInstaller] {} needs elevation: {error}",
-            path.display()
-        );
-    } else {
-        log::error!("Failed to execute game installer directly: {error}");
-    }
-    // elevation required or access denied (740, 5), and any other error
-    // that isn't a missing or invalid file
-    let elevate = elevation_required
-        || !matches!(
-            error.kind(),
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
-        );
-    if elevate {
-        let mut elevated = hydra_core::process::command("powershell.exe");
-        elevated
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                ELEVATED_INSTALLER_COMMAND,
-            ])
-            .env("HYDRA_INSTALLER_PATH", path)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        match elevated.spawn() {
-            Ok(child) => {
-                let (run, path_owned) = (run.clone(), path.to_path_buf());
-                std::thread::spawn(move || {
-                    let (code, output) = match child.wait_with_output() {
-                        Ok(out) => (
-                            out.status.code(),
-                            format!(
-                                "{}{}",
-                                String::from_utf8_lossy(&out.stdout),
-                                String::from_utf8_lossy(&out.stderr)
-                            )
-                            .trim()
-                            .to_string(),
-                        ),
-                        Err(_) => (None, String::new()),
-                    };
-                    handle_elevated_exit(&run, code, &output, &path_owned);
-                });
-                return tracked_launch(path, "with elevation");
-            }
-            Err(error) => log::error!("Failed to execute game installer with elevation: {error}"),
+    use hydra_launch::installer::{Started, start};
+    hydra_downloads::installer::mark_from_internet(path);
+    match start(path) {
+        Started::Running(process) => {
+            let run = run.clone();
+            std::thread::spawn(move || run.on_exit(process.wait()));
+            tracked_launch(path, "through Windows")
+        }
+        Started::Handed => {
+            log::info!("[GameInstaller] Opened {} untracked", path.display());
+            (true, false)
+        }
+        Started::Refused => {
+            log::info!("[GameInstaller] {} was refused", path.display());
+            run.on_exit(Some(UAC_DECLINED_EXIT_CODE));
+            (true, true)
+        }
+        Started::Failed(code) => {
+            log::error!(
+                "[GameInstaller] Could not start {}: error {code}",
+                path.display()
+            );
+            (false, false)
         }
     }
-    open_untracked(path)
 }
 
 #[cfg(target_os = "linux")]
@@ -805,45 +679,31 @@ fn open_then(shop: &str, object_id: &str, binary_not_found: bool, _cx: &mut App)
                 .as_ref()
                 .and_then(installer::download_folder_path)
                 .filter(|folder| folder.is_dir());
-            (shop, object_id, path, whole)
+            let signer = path.as_deref().and_then(super::signature::signer);
+            (shop, object_id, path, whole, signer)
         },
-        move |(shop, object_id, path, whole), cx| {
+        move |(shop, object_id, path, whole, signer), cx| {
             let Some(path) = path else {
                 return launch_then(&shop, &object_id, None, binary_not_found);
             };
-            let file = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned());
-            let folder = path.parent().map(|p| p.to_string_lossy().into_owned());
-            modal::confirm(
-                modal::Confirm::new(
-                    tr("search.run_title"),
-                    tr_with(
-                        "sources.run_description",
-                        &[
-                            ("file", file.unwrap_or_default().into()),
-                            ("folder", folder.unwrap_or_default().into()),
-                        ],
-                    ),
-                    tr("search.run"),
-                    tr("search.cancel"),
-                    false,
-                    move |_, cx| {
-                        let name = path
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        super::safety::check(
-                            whole.unwrap_or_else(|| path.clone()),
-                            name,
-                            move |_, _| {
-                                launch_then(&shop, &object_id, Some(path), binary_not_found)
-                            },
-                            cx,
-                        );
-                    },
-                ),
+            let installer = path.clone();
+            super::installers::ask_to_run(
+                "sources.run_description",
+                &installer,
+                signer,
                 cx,
+                move |cx| {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    super::safety::check(
+                        whole.unwrap_or_else(|| path.clone()),
+                        name,
+                        move |_, _| launch_then(&shop, &object_id, Some(path), binary_not_found),
+                        cx,
+                    );
+                },
             );
         },
     );

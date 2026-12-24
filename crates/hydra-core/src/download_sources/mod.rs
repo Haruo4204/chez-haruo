@@ -653,6 +653,12 @@ pub fn sync_one(db: &Db, api: &HydraApi, id: &str) -> Result<(), Problem> {
     Store::of(db).refresh(db, api, Some(id), TITLES_MAX_AGE)
 }
 
+/// The source's address can't be changed on the way ([`add`] takes no
+/// other; one added before may be).
+pub fn is_protected(source: &Value) -> bool {
+    fetch::is_protected(text(source, "url"))
+}
+
 /// Turns a source on or off; one that is off keeps its downloads, unseen.
 pub fn set_enabled(db: &Db, id: &str, enabled: bool) {
     update(db, id, &json!({ "enabled": enabled }));
@@ -666,7 +672,9 @@ pub fn rename(db: &Db, id: &str, name: &str) {
 /// Adds the source at `url` with its downloads, under `name` unless it is
 /// empty. Blocking.
 pub fn add(db: &Db, api: &HydraApi, url: &str, name: &str) -> Result<(), AddError> {
-    let url = fetch::normalize_url(url).ok_or(AddError::BadUrl)?;
+    let url = fetch::normalize_url(url)
+        .filter(|url| fetch::is_protected(url))
+        .ok_or(AddError::BadUrl)?;
     let known = |source: &Value| {
         let stored = text(source, "url");
         fetch::normalize_url(stored).as_deref().unwrap_or(stored) == url

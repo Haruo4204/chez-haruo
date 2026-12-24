@@ -5,11 +5,11 @@
 //! active one; then the native engine swaps the targets in with rollback.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::anchors;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::cloud_save::restore::{
     cleanup_restore_temp_snapshot, delete_local_save_targets, download_restore_blob_to_temp,
@@ -19,7 +19,7 @@ use crate::context::{self, PathContext};
 use crate::ctx::Ctx;
 use crate::custom_path;
 use crate::custom_path_store;
-use crate::error::{Error, Result, fail};
+use crate::error::{fail, Error, Result};
 use crate::model::{
     AnchorEntry, CustomPath, FileIdentity, GameId, RestoreManifest, SnapshotFile, SnapshotRef,
 };

@@ -2,22 +2,22 @@
 //! time), commits it, and records the anchor.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
 use base64::Engine as _;
 use hydra_core::api::Options;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::anchors;
 use crate::cloud_save::upload::upload_local_save_blob;
 use crate::contract::{self, PrepareFile};
 use crate::ctx::Ctx;
-use crate::error::{Error, Result, fail};
+use crate::error::{fail, Error, Result};
 use crate::model::{
     AnchorEntry, FileIdentity, GameId, RemoteGameSnapshot, SnapshotFile, SnapshotVariant,
 };
-use crate::snapshot::{LocalSnapshot, aggregate_hash};
+use crate::snapshot::{aggregate_hash, LocalSnapshot};
 
 pub const MAX_SNAPSHOT_FILE_COUNT: usize = 500;
 pub const MAX_SNAPSHOT_SIZE_BYTES: u64 = 2_147_483_647;
