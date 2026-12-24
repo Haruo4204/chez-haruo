@@ -3,7 +3,7 @@
 //! focus ring (`focus_ring`). A press focuses a button (blurring a text
 //! field), without the ring: the ring shows after keyboard input only. A
 //! few buttons and the menu triggers keep the focus where it was
-//! (`keep_focus`, `menu_trigger`).
+//! (`keep_focus`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -251,13 +251,6 @@ pub fn keyboard_button_muted(el: Stateful<Div>, offset: f32) -> Stateful<Div> {
 /// keeps the field focused).
 pub fn keep_focus(el: Stateful<Div>) -> Stateful<Div> {
     el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-}
-
-/// A menu trigger (`keyboard_button` that a press doesn't focus): the press
-/// that opens the menu leaves the focus to the menu's content, which gives
-/// it back to the trigger when the menu closes.
-pub fn menu_trigger(el: Stateful<Div>) -> Stateful<Div> {
-    keep_focus(keyboard_button(el))
 }
 
 /// The focus ring's color.

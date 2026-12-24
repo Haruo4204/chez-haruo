@@ -26,7 +26,8 @@ use crate::app::{self, i18n, tr, tr_with};
 use crate::assets::icon;
 use crate::components::checkbox::checkbox;
 use crate::components::select::{Select, SelectOption};
-use crate::components::text_field::{FieldTheme, text_field, text_state};
+use crate::components::side_panel::{self, SidePanel};
+use crate::components::text_field::text_state;
 use crate::components::{ButtonTheme, ScrollArea, button, focus, key, panel, toast, tooltip};
 use crate::nav::{GameRoute, NavEvent};
 use crate::palette;
@@ -34,20 +35,6 @@ use crate::theme::{self, ease, hex, white};
 use crate::ui_thread;
 use filters::{Chosen, Filters};
 use find::{About, Listed, Owned};
-
-gpui::actions!(
-    discover,
-    [
-        /// Escape in the page's search: the text goes.
-        ClearSearch,
-    ]
-);
-
-/// The search's Escape, over the field's own (which only lets go of it).
-pub fn key_bindings() -> Vec<gpui::KeyBinding> {
-    let context = Some("DiscoverSearch > EditableText");
-    vec![gpui::KeyBinding::new("escape", ClearSearch, context)]
-}
 
 const DEBOUNCE: Duration = Duration::from_millis(350);
 /// A genre takes two presses to hide.
@@ -125,6 +112,8 @@ struct Found {
 
 pub struct DiscoverPage {
     scroll: ScrollArea,
+    /// The search and the filters, on the right.
+    panel: SidePanel,
     field: Entity<EditableTextState>,
     query: String,
     view: View,
@@ -164,6 +153,7 @@ impl DiscoverPage {
         });
         let mut page = DiscoverPage {
             scroll: ScrollArea::new().with_end_space(),
+            panel: SidePanel::default(),
             field,
             query: String::new(),
             view: View::All,
@@ -207,6 +197,7 @@ impl DiscoverPage {
     /// is asked again.
     pub fn on_enter(&mut self, cx: &mut Context<Self>) {
         self.want_focus = true;
+        self.panel.leave();
         self.owned = Owned::read();
         let saved = self.saved.clone();
         self.read_saved();
@@ -820,7 +811,7 @@ impl DiscoverPage {
             .gap(px(10.))
             .child(
                 div().flex().flex_wrap().gap(px(8.)).children(genres).child(
-                    button("discover-genres", ButtonTheme::Dark)
+                    button("discover-genres", ButtonTheme::Outline)
                         .small(true)
                         .label(tr(if self.all_genres {
                             "discover.fewer_genres"
@@ -848,21 +839,7 @@ impl DiscoverPage {
                 .map(|(value, text)| SelectOption::new(*value, tr(text)))
                 .collect()
         };
-        let boxed = |label: &str, select: AnyElement| {
-            div()
-                .w(px(176.))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_size(px(theme::HINT_SIZE))
-                        .text_color(hex(theme::BODY))
-                        .child(tr(label)),
-                )
-                .child(select)
-        };
+        let boxed = |label: &str, select: AnyElement| side_panel::section(tr(label), select);
         // the other views have an order of their own
         let sort = (self.view == View::All && self.query.is_empty()).then(|| {
             let value = match self.filters.sort {
@@ -880,7 +857,7 @@ impl DiscoverPage {
                     ("name", "discover.sort_name"),
                 ]),
                 value,
-                false,
+                true,
                 window,
                 cx,
                 |page: &mut Self| &mut page.selects[0],
@@ -906,7 +883,7 @@ impl DiscoverPage {
                 ("3859", "discover.multiplayer"),
             ]),
             &self.filters.players.unwrap_or(0).to_string(),
-            false,
+            true,
             window,
             cx,
             |page: &mut Self| &mut page.selects[1],
@@ -925,7 +902,7 @@ impl DiscoverPage {
             "discover-rating",
             &ratings,
             &self.filters.rating.to_string(),
-            false,
+            true,
             window,
             cx,
             |page: &mut Self| &mut page.selects[2],
@@ -945,7 +922,7 @@ impl DiscoverPage {
                 ("10", "discover.last_10"),
             ]),
             &self.filters.years.to_string(),
-            false,
+            true,
             window,
             cx,
             |page: &mut Self| &mut page.selects[3],
@@ -957,9 +934,8 @@ impl DiscoverPage {
         );
         let checks = div()
             .flex()
-            .flex_wrap()
-            .gap_x(px(24.))
-            .gap_y(px(8.))
+            .flex_col()
+            .gap(px(12.))
             .child(
                 checkbox(
                     "discover-in-sources",
@@ -985,19 +961,64 @@ impl DiscoverPage {
         div()
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(22.))
+            .children(sort)
+            .child(side_panel::section(tr("discover.genres"), self.genres(cx)))
+            .child(boxed("discover.players", players))
+            .child(boxed("discover.rating", rating))
+            .child(boxed("discover.released", years))
+            .child(checks)
+            .into_any_element()
+    }
+
+    /// What the panel on the right holds.
+    fn side(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let search = side_panel::search(
+            "discover-search",
+            &self.field,
+            tr("discover.search"),
+            cx,
+            |page: &mut Self| &mut page.panel,
+            Self::clear_search,
+        );
+        let clear = button("discover-clear-all", ButtonTheme::Outline)
+            .disabled(!self.filters.any())
+            .label(tr("discover.clear_all"))
+            .on_click(cx.listener(|page: &mut Self, _, _, cx| {
+                page.choose(Duration::ZERO, cx, Filters::clear)
+            }));
+        let surprise = tooltip::attach(
+            button("discover-surprise", ButtonTheme::Primary)
+                .disabled(self.surprising)
+                .label(tr("discover.surprise"))
+                .on_click(cx.listener(|page: &mut Self, _, _, cx| page.surprise(cx)))
+                .relative(),
+            "discover-surprise",
+            tr("discover.surprise_hint"),
+            tooltip::Place::Top,
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(22.))
+            .child(search)
+            .child(self.tools(window, cx))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(14.))
-                    .children(sort)
-                    .child(boxed("discover.players", players))
-                    .child(boxed("discover.rating", rating))
-                    .child(boxed("discover.released", years)),
+                    .gap(px(10.))
+                    .child(clear)
+                    .child(surprise),
             )
-            .child(checks)
             .into_any_element()
+    }
+
+    /// An open list would stay behind when what is under it moves.
+    fn close_lists(&mut self) {
+        for select in &mut self.selects {
+            select.close();
+        }
     }
 
     /// What is chosen, each to take off again.
@@ -1073,14 +1094,6 @@ impl DiscoverPage {
                 .items_center()
                 .gap(px(8.))
                 .children(labels)
-                .child(
-                    button("discover-clear-all", ButtonTheme::Outline)
-                        .small(true)
-                        .label(tr("discover.clear_all"))
-                        .on_click(cx.listener(|page: &mut Self, _, _, cx| {
-                            page.choose(Duration::ZERO, cx, Filters::clear)
-                        })),
-                )
                 .into_any_element(),
         )
     }
@@ -1349,11 +1362,13 @@ fn heading(text: SharedString) -> gpui::Div {
 
 impl Render for DiscoverPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.want_focus) {
+        let whole = crate::shell::container_width();
+        let room = side_panel::room(whole);
+        if std::mem::take(&mut self.want_focus) && room > 0.0 {
             use gpui::Focusable;
             self.field.focus_handle(cx).focus(window, cx);
         }
-        let page = crate::shell::container_width() - 9.0;
+        let page = whole - room - 9.0;
         let width = (page - 2.0 * PADDING).clamp(280.0, MAX_WIDTH);
         let results = self.results(width, window, cx);
         let weak = cx.entity().downgrade();
@@ -1370,46 +1385,23 @@ impl Render for DiscoverPage {
                 let _ = weak.update(cx, |page, cx| page.set_view(id, cx));
             }),
         );
-        let search = div()
-            .flex_1()
-            .max_w(px(640.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .key_context("DiscoverSearch")
-            .on_action(cx.listener(|page: &mut Self, _: &ClearSearch, window, cx| {
-                if page.query.is_empty() {
-                    window.blur(cx);
-                } else {
-                    page.clear_search(cx);
-                }
-            }))
-            .child(text_field(
-                "discover-search",
-                &self.field,
-                tr("discover.search"),
-                FieldTheme::Primary,
-            ))
-            .when(!self.query.is_empty(), |d| {
-                d.child(
-                    button("discover-clear", ButtonTheme::Outline)
-                        .flex_none()
-                        .label(tr("discover.clear"))
-                        .on_click(
-                            cx.listener(|page: &mut DiscoverPage, _, _, cx| page.clear_search(cx)),
-                        ),
-                )
-            });
-        let surprise = tooltip::attach(
-            button("discover-surprise", ButtonTheme::Primary)
-                .disabled(self.surprising)
-                .label(tr("discover.surprise"))
-                .on_click(cx.listener(|page: &mut Self, _, _, cx| page.surprise(cx)))
-                .relative(),
-            "discover-surprise",
-            tr("discover.surprise_hint"),
-            tooltip::Place::Bottom,
-        );
+        let title =
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(heading(tr("discover.title")))
+                .when(room == 0.0, |d| {
+                    let filters = self.filters.count() + usize::from(!self.query.is_empty());
+                    d.child(side_panel::opener("discover-panel-open", filters).on_click(
+                        cx.listener(|page: &mut Self, _, window, cx| {
+                            use gpui::Focusable;
+                            let field = page.field.focus_handle(cx);
+                            page.panel.open(&field, window, cx);
+                            cx.notify();
+                        }),
+                    ))
+                });
         let (rows_top, offset) = (self.rows_top.clone(), self.scroll.offset(Instant::now()));
         let top = self.scroll.viewport_top();
         let content = div()
@@ -1419,19 +1411,8 @@ impl Render for DiscoverPage {
             .flex()
             .flex_col()
             .gap(px(24.))
-            .child(heading(tr("discover.title")))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .child(search)
-                    .child(surprise),
-            )
+            .child(title)
             .child(views)
-            .child(self.genres(cx))
-            .child(self.tools(window, cx))
             .children(self.chosen(cx))
             .child(
                 // the rows need to know how far down they start
@@ -1459,6 +1440,18 @@ impl Render for DiscoverPage {
                     .child(self.ways(width, cx)),
             );
         let body = self.scroll.render(Instant::now(), window, content);
+        let panel = (room > 0.0 || self.panel.is_over(whole)).then(|| self.side(window, cx));
+        let panel = panel.and_then(|panel| {
+            self.panel.render(
+                "discover-panel",
+                whole,
+                panel,
+                window,
+                cx,
+                |page: &mut Self| &mut page.panel,
+                Self::close_lists,
+            )
+        });
         div()
             .id("discover")
             .relative()
@@ -1469,13 +1462,19 @@ impl Render for DiscoverPage {
             .text_color(hex(theme::MUTED))
             .on_scroll_wheel(cx.listener(|page: &mut DiscoverPage, ev, _, cx| {
                 if page.scroll.wheel(ev) {
-                    // an open list would stay behind
-                    for select in &mut page.selects {
-                        select.open = false;
-                    }
+                    page.close_lists();
                     cx.notify();
                 }
             }))
-            .child(body)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .right(px(room))
+                    .child(body),
+            )
+            .children(panel)
     }
 }

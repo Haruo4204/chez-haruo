@@ -1,11 +1,11 @@
-//! The row of lists over the covers: all games, the favorites, the lists that
+//! The lists in the side panel: all games, the favorites, the lists that
 //! fill themselves by when a game was last played, and the user's own.
 
 use super::*;
 use crate::data::Activity;
 
-pub(super) const HEIGHT: f32 = 48.0;
-const BAR: f32 = 4.0;
+const HEIGHT: f32 = 40.0;
+const BAR: f32 = 8.0;
 
 struct Tab {
     id: Option<String>,
@@ -63,48 +63,69 @@ impl LibraryPage {
         tabs
     }
 
+    /// The open list's name (none: all games).
+    pub(super) fn open_list(&self, cx: &gpui::App) -> Option<SharedString> {
+        self.filters.collection.as_ref()?;
+        let mut tabs = self.list_tabs(cx).into_iter();
+        tabs.find(|tab| tab.id == self.filters.collection)
+            .map(|tab| tab.label)
+    }
+
     pub(super) fn lists(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let tabs = self.list_tabs(cx);
-        let mut chosen_own = None;
-        let mut cells: Vec<gpui::AnyElement> = Vec::new();
-        for (i, tab) in tabs.into_iter().enumerate() {
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        for (i, tab) in self.list_tabs(cx).into_iter().enumerate() {
             let open = tab.id == self.filters.collection;
-            if open && self.lists_shown.replace(tab.id.clone()) != tab.id {
-                // a list picked elsewhere (just made, say) comes into view
-                self.lists_scroll.scroll_to_item(i);
-            }
-            if open && tab.own {
-                chosen_own = tab.id.clone().map(|id| (id, tab.label.to_string()));
-            }
             let id = tab.id.clone();
-            cells.push(
-                cell(("library-list", i), open)
+            let own = tab.id.filter(|_| tab.own);
+            let name = tab.label.to_string();
+            let edit = own.clone().filter(|_| open).map(|id| {
+                let name = name.clone();
+                crate::components::focus::keyboard_button(div().id("library-list-edit"))
+                    .size(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::components::key::CORNER))
+                    .hover(|s| s.bg(white(0.08)))
+                    .on_click(move |ev, _, cx| {
+                        cx.stop_propagation();
+                        list_menu(&id, &name, ev.position(), cx);
+                    })
+                    .child(
+                        svg()
+                            .path(icon("pencil"))
+                            .size(px(14.))
+                            .text_color(hex(theme::BODY)),
+                    )
+            });
+            rows.push(
+                list_row(("library-list", i), open)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_collection(id.clone(), cx);
                     }))
-                    .when_some(tab.id.filter(|_| tab.own), |d, id| {
-                        let name = tab.label.to_string();
+                    .when_some(own, |d, id| {
                         d.on_mouse_down(MouseButton::Right, move |ev, _, cx| {
                             cx.stop_propagation();
                             list_menu(&id, &name, ev.position, cx);
                         })
                     })
-                    .child(tab.label)
+                    .child(div().flex_1().min_w_0().truncate().child(tab.label))
+                    .children(edit)
                     .child(
                         div()
+                            .flex_none()
                             .text_color(hex(theme::SUBTLE))
                             .child(tab.count.to_string()),
                     )
                     .into_any_element(),
             );
         }
-        let edit = chosen_own.map(|(id, name)| {
-            cell("library-list-edit", false)
-                .on_click(move |ev, _, cx| list_menu(&id, &name, ev.position(), cx))
-                .child(sign("pencil"))
-        });
         let page = cx.entity().downgrade();
-        let new = cell("library-list-new", false)
+        let new = button("library-list-new", ButtonTheme::Outline)
+            .small(true)
+            .glyph("plus", 12.)
+            .label(self.shared.tr("library.list_new"))
             .on_click(move |_, _, cx| {
                 let page = page.clone();
                 crate::services::collection_modals::create_collection_modal(
@@ -113,33 +134,12 @@ impl LibraryPage {
                     })),
                     cx,
                 )
-            })
-            .child(sign("plus"))
-            .child(self.shared.tr("library.list_new"));
+            });
         div()
-            .h(px(HEIGHT))
-            .w_full()
             .flex()
-            .child(
-                // many lists scroll; the two buttons stay in reach
-                div()
-                    .id("library-lists")
-                    .h_full()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .overflow_x_scroll()
-                    .track_scroll(&self.lists_scroll)
-                    .children(cells)
-                    .child(
-                        div()
-                            .flex_1()
-                            .border_b(px(BAR))
-                            .border_color(hex(theme::DARK_BACKGROUND)),
-                    ),
-            )
-            .children(edit)
-            .child(new)
+            .flex_col()
+            .children(rows)
+            .child(div().pt(px(12.)).flex().child(new))
             .into_any_element()
     }
 }
@@ -149,28 +149,21 @@ fn list_menu(id: &str, name: &str, at: gpui::Point<Pixels>, cx: &mut gpui::App) 
     crate::services::collection_modals::open_context_menu(id, name, x, y, None, cx);
 }
 
-fn sign(name: &str) -> impl IntoElement {
-    svg()
-        .path(icon(name))
-        .size(px(14.))
-        .flex_none()
-        .text_color(hex(theme::SUBTLE))
-}
-
-fn cell(id: impl Into<gpui::ElementId>, open: bool) -> gpui::Stateful<gpui::Div> {
+fn list_row(id: impl Into<gpui::ElementId>, open: bool) -> gpui::Stateful<gpui::Div> {
     crate::components::focus::keyboard_button(div().id(id))
         .h(px(HEIGHT))
-        .flex_none()
-        .px(px(14.))
+        .w_full()
+        .px(px(12.))
         .flex()
         .items_center()
         .gap(px(8.))
-        .border_b(px(BAR))
+        .border_l(px(BAR))
         .border_color(if open {
             crate::palette::accent()
         } else {
-            hex(theme::DARK_BACKGROUND)
+            hex(theme::BACKGROUND)
         })
+        .when(open, |d| d.bg(hex(theme::BACKGROUND)))
         .font_family(theme::PIXEL)
         .font_features(theme::pixel_features())
         .text_size(px(22.))

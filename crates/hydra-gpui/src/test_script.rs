@@ -362,7 +362,10 @@ pub fn run(cx: &mut App) {
                     };
                     let _ = cx.update_window(window, |_, window, cx| {
                         for keystroke in keystrokes {
-                            window.dispatch_keystroke(keystroke, cx);
+                            window.dispatch_keystroke(keystroke.clone(), cx);
+                            // a focused button is pressed as the key comes up
+                            let up = gpui::KeyUpEvent { keystroke };
+                            window.dispatch_event(gpui::PlatformInput::KeyUp(up), cx);
                         }
                         window.refresh();
                     });

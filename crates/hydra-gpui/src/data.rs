@@ -297,9 +297,26 @@ pub fn filter_ordered(
     }
     let query = library::search_key(&f.query);
     if !query.trim().is_empty() {
-        out.retain(|g| fuzzy_matches(&library::search_key(g.game.title()), &query));
+        let titles: Vec<String> = out
+            .iter()
+            .map(|g| library::search_key(g.game.title()))
+            .collect();
+        let mut keep = matching(&titles, &query).into_iter();
+        out.retain(|_| keep.next().unwrap_or(false));
     }
     out
+}
+
+/// Which `titles` the search finds: the ones with its words in them, or else
+/// the ones it may be a misspelling of.
+fn matching(titles: &[String], query: &str) -> Vec<bool> {
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let has = |title: &String| words.iter().all(|word| title.contains(word));
+    let found: Vec<bool> = titles.iter().map(has).collect();
+    if found.contains(&true) {
+        return found;
+    }
+    titles.iter().map(|t| fuzzy_matches(t, query)).collect()
 }
 
 /// How a card frames its art.
@@ -820,5 +837,20 @@ mod list_tests {
         let both = toggled_lists(&one, "list-2");
         assert_eq!(both, ["list-1", "list-2"]);
         assert_eq!(toggled_lists(&both, "list-2"), one);
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::matching;
+
+    #[test]
+    fn the_words_come_before_a_guess() {
+        let titles = ["devil may cry hd collection", "resident evil 6"].map(String::from);
+        assert_eq!(matching(&titles, "dev"), [true, false]);
+        assert_eq!(matching(&titles, "cry devil"), [true, false]);
+        assert_eq!(matching(&titles, "evil"), [true, true]);
+        // letters left out
+        assert_eq!(matching(&titles, "rsdnt"), [false, true]);
     }
 }

@@ -243,7 +243,7 @@ impl LibraryPage {
     /// a drag.
     pub(super) fn press_card(&mut self, ev: &MouseDownEvent, window: &mut Window) {
         self.press = None;
-        if !self.custom_sort() || self.drag.is_some() || self.menu.is_some() {
+        if !self.custom_sort() || self.drag.is_some() {
             return;
         }
         let now = Instant::now();
@@ -912,8 +912,7 @@ impl LibraryPage {
     ///   `HYDRA_DEV_LIBRARY_VIEW=large` (grid, compact) in that view;
     /// - `HYDRA_DEV_LIBRARY_COLLECTION=first` picks the first collection
     ///   with two games or more (`=<id>`: that one);
-    /// - `HYDRA_DEV_LIBRARY_MENU=display` opens the sort menu, `=reset` the
-    ///   reset confirmation, `=reset-confirmed` resets as its Reset does;
+    /// - `HYDRA_DEV_LIBRARY_MENU=reset` opens the reset confirmation, `=reset-confirmed` resets as its Reset does;
     /// - `HYDRA_DEV_LIBRARY_DRAG=<from>:<to>[:drop]` drags shown card
     ///   `from` onto card `to` and holds it there (`drop`: releases it over
     ///   the grid a second later; `:wheel[:<n>]`: a second later, `n` wheel
@@ -940,8 +939,7 @@ impl LibraryPage {
             window.request_animation_frame();
             return;
         }
-        if self.shown.is_empty() || self.sort_trigger.get().is_none() {
-            // (the trigger's bounds come with a frame)
+        if self.shown.is_empty() {
             window.request_animation_frame();
             return;
         }
@@ -973,9 +971,6 @@ impl LibraryPage {
         }
         self.apply_filters(false);
         match dev_var("HYDRA_DEV_LIBRARY_MENU").as_deref() {
-            Some("display") => cx.defer_in(window, |this, window, cx| {
-                this.toggle_menu(super::Menu::Display, window, cx)
-            }),
             Some("reset") => cx.defer_in(window, |this, _, cx| this.confirm_reset_order(cx)),
             // the confirmation's Reset, pressed
             Some("reset-confirmed") => {

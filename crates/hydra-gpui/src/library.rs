@@ -17,10 +17,10 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use gpui::{
-    Bounds, Context, CursorStyle, InteractiveElement, IntoElement, MotionDurationExt, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, RenderImage,
-    ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, Transformation, Window,
-    canvas, div, millis, prelude::*, px, radians, svg,
+    Bounds, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Pixels, Point, Render, RenderImage, ScrollWheelEvent,
+    SharedString, StatefulInteractiveElement, Styled, Transformation, Window, canvas, div,
+    prelude::*, px, radians, svg,
 };
 use hydra_core::library::{Presentation, SortBy};
 use hydra_media::images::Loader;
@@ -29,7 +29,9 @@ use crate::Args;
 use crate::assets::icon;
 use crate::card::{CardArt, CardCtx, card};
 use crate::components::button::{ButtonTheme, button};
-use crate::components::menu_surface::{self, Lead, Row, Trail};
+use crate::components::select::Select;
+use crate::components::side_panel::{self, SidePanel};
+use crate::components::text_field::text_state;
 use crate::data::{self, ArtMode, CardInfo, PageFilters, Shared, ViewMode};
 use crate::frames;
 use crate::gradients::{GradientCache, paint_vertical};
@@ -42,8 +44,8 @@ mod custom_order;
 mod drag;
 pub(crate) mod lead;
 mod lists;
-mod menu_keys;
 mod order_saves;
+mod side;
 
 const GAP: f32 = 16.0;
 /// Rows of elements beyond the viewport (each side).
@@ -72,12 +74,6 @@ const BADGE_PREFS: [&str; 5] = [
     "hideLibraryReadySizeBadges",
     "hideLibraryAchievementProgress",
 ];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Menu {
-    Display,
-    Filters,
-}
 
 struct Hover {
     scale: Tween,
@@ -108,8 +104,8 @@ struct Grid {
     inner_w: f32,
 }
 
-/// The columns for a width, at the breakpoints 3000, 2600, 2000, 1300 and
-/// 900.
+/// The columns for a width, at the breakpoints 3000, 2600, 2000, 1300, 900
+/// and 640.
 fn columns_for(view: ViewMode, width: f32) -> usize {
     match view {
         ViewMode::Large => {
@@ -125,6 +121,7 @@ fn columns_for(view: ViewMode, width: f32) -> usize {
             w if w >= 2000.0 => 6,
             w if w >= 1300.0 => 5,
             w if w >= 900.0 => 4,
+            w if w >= 640.0 => 3,
             _ => 2,
         },
         ViewMode::Compact => match width {
@@ -134,6 +131,7 @@ fn columns_for(view: ViewMode, width: f32) -> usize {
             w if w >= 1700.0 => 8,
             w if w >= 1300.0 => 7,
             w if w >= 900.0 => 5,
+            w if w >= 640.0 => 4,
             _ => 3,
         },
     }
@@ -157,8 +155,6 @@ fn cell_for(view: ViewMode, width: f32, columns: usize) -> (f32, f32) {
 const CAPTION_HEIGHT: f32 = 48.0;
 /// .library-game-card-large: height 300px.
 const LARGE_CARD_HEIGHT: f32 = 300.0;
-const SWITCH_ROW_PADDING_Y: f32 = 6.0;
-const SWITCH_LABEL_LINE_HEIGHT: f32 = 16.0;
 
 pub struct LibraryPage {
     shared: Rc<Shared>,
@@ -230,18 +226,10 @@ pub struct LibraryPage {
     /// Redraws once the wheel has paused, so the hover catches up.
     hover_catch_up: Option<gpui::Task<()>>,
     page_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    sort_trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
-    filters_trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
-    menu: Option<Menu>,
-    /// The menu fading out after a close.
-    menu_closing: Option<Menu>,
-    menu_motion: menu_surface::Motion,
-    chevron: Tween,
-    /// The toolbar menus' keyboard (`library/menu_keys.rs`).
-    menu_nav: menu_keys::MenuNav,
-    lists_scroll: gpui::ScrollHandle,
-    /// The list the row last brought into view.
-    lists_shown: std::cell::RefCell<Option<String>>,
+    /// The search, the lists, the order and the filters, on the right.
+    panel: SidePanel,
+    search: gpui::Entity<gpui_elements::editable_text::EditableTextState>,
+    sort_select: Select,
     thumb_drag: Option<(f32, f32)>,
 
     last_grid: Option<Grid>,
@@ -317,6 +305,18 @@ impl LibraryPage {
         if let Some(downloads) = crate::services::downloads::state(cx) {
             watched.push(cx.observe(&downloads, |_, _, cx| cx.notify()));
         }
+        let search = text_state(cx);
+        watched.push(cx.subscribe(
+            &search,
+            |page: &mut Self, field, _: &gpui_elements::editable_text::TextChanged, cx| {
+                let query = field.read(cx).as_str().to_string();
+                if page.filters.query != query {
+                    page.filters.query = query;
+                    page.apply_filters(true);
+                    cx.notify();
+                }
+            },
+        ));
         LibraryPage {
             shared,
             auto: args.auto_scroll.then(|| AutoScroll {
@@ -367,15 +367,9 @@ impl LibraryPage {
             wheel_at: None,
             hover_catch_up: None,
             page_bounds: Rc::new(Cell::new(None)),
-            sort_trigger: Rc::new(Cell::new(None)),
-            filters_trigger: Rc::new(Cell::new(None)),
-            menu: None,
-            menu_closing: None,
-            menu_motion: menu_surface::Motion::closed(),
-            chevron: Tween::new(0.0, 150.0, ease),
-            menu_nav: menu_keys::MenuNav::new(cx),
-            lists_scroll: gpui::ScrollHandle::new(),
-            lists_shown: Default::default(),
+            panel: SidePanel::default(),
+            search,
+            sort_select: Select::default(),
             thumb_drag: None,
             last_grid: None,
             covers_logged: false,
@@ -588,8 +582,12 @@ impl LibraryPage {
     }
 
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
-        self.filters.query = query;
+        self.filters.query = query.clone();
         self.apply_filters(false);
+        if self.search.read(cx).as_str() != query {
+            self.search
+                .update(cx, |field, cx| field.emplace(&query, cx));
+        }
         cx.notify();
     }
 
@@ -768,7 +766,7 @@ impl LibraryPage {
             gpui::size(v.width, v.height - px(shell::TITLE_BAR_HEIGHT))
         });
         let (pw, ph) = (f32::from(page.width), f32::from(page.height));
-        let section = pw - 9.0;
+        let section = pw - 9.0 - self.panel_room(pw);
         let scroll_x = 20.0;
         let scroll_y = 0.0;
         // the empty state and the games scroll keep the
@@ -826,7 +824,11 @@ impl LibraryPage {
 
     /// The card under the pointer (window coordinates), from the grid math.
     fn card_at(&self, grid: &Grid, offset: f32, mouse: Point<Pixels>) -> Option<usize> {
-        let origin = self.page_bounds.get()?.origin;
+        let page = self.page_bounds.get()?;
+        if self.panel.is_over(f32::from(page.size.width)) {
+            return None;
+        }
+        let origin = page.origin;
         let lx = f32::from(mouse.x - origin.x) - grid.scroll_x - 4.0;
         let ly = f32::from(mouse.y - origin.y) - grid.scroll_y;
         if lx < 0.0 || ly < 0.0 || ly > grid.scroll_h || lx > grid.scroll_w {
@@ -881,8 +883,7 @@ impl LibraryPage {
     fn on_wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         self.wheel_at = Some(now);
-        // a scroll closes the open menu (the focus goes back to the trigger)
-        self.close_menu(true, window, cx);
+        self.sort_select.close();
         let grid = self.grid(window);
         self.scroll.wheel(event, grid.max_scroll, now);
         cx.notify();
@@ -1124,149 +1125,8 @@ impl LibraryPage {
         shell::animating();
     }
 
-    fn toolbar(&mut self, now: Instant, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn toolbar(&mut self, page: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tr = |k: &str| self.shared.tr(k);
-        let menu_open = self.menu == Some(Menu::Display);
-        let trigger = |id: &'static str,
-                       glyph: &'static str,
-                       label: SharedString,
-                       _open: bool,
-                       chevron: Option<f32>| {
-            div()
-                .id(id)
-                .h(px(44.))
-                .px(px(16.))
-                .rounded(px(crate::components::key::CORNER))
-                .border_b(px(4.))
-                .border_color(crate::components::key::side(crate::components::key::plain()))
-                .bg(crate::components::key::plain())
-                .hover(|s| s.bg(crate::components::key::over(crate::components::key::plain())))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    svg()
-                        .path(icon(glyph))
-                        .size(px(16.))
-                        .flex_none()
-                        .text_color(hex(0xdadbe1)),
-                )
-                .child(
-                    div()
-                        .font_family(theme::PIXEL)
-                        .font_features(theme::pixel_features())
-                        .text_size(px(22.))
-                        .text_color(hex(0xdadbe1))
-                        .whitespace_nowrap()
-                        .child(label),
-                )
-                .when_some(chevron, |d, turn| {
-                    d.child(
-                        svg()
-                            .path(icon("chevron-down-12"))
-                            .size(px(12.))
-                            .flex_none()
-                            .text_color(hex(theme::MUTED))
-                            .with_transformation(Transformation::rotate(radians(
-                                std::f32::consts::PI * turn,
-                            ))),
-                    )
-                })
-        };
-        let sort_label = match self.filters.sort_by {
-            SortBy::RecentlyPlayed => tr("library.recently_played"),
-            SortBy::MostPlayed => tr("library.sort_most_played"),
-            SortBy::Achievements => tr("library.sort_achievements"),
-            SortBy::InstalledFirst => tr("library.sort_installed_first"),
-            SortBy::TitleDesc => tr("library.sort_short_title_desc"),
-            SortBy::TitleAsc => tr("library.sort_short_title"),
-            SortBy::Custom => tr("library.sort_custom"),
-        };
-        let chevron = self.chevron.value(now);
-        if self.chevron.running(now) {
-            self.needs_frame = true;
-        }
-        let sort_bounds = self.sort_trigger.clone();
-        let filters_bounds = self.filters_trigger.clone();
-        let filters_trigger = trigger(
-            "filters-trigger",
-            "filter",
-            tr("library.filters"),
-            self.menu == Some(Menu::Filters),
-            None,
-        )
-        // the active filters' dot: 6px, muted, after the label
-        .when(self.filters_active(), |d| {
-            d.child(
-                div()
-                    .size(px(6.))
-                    .flex_none()
-                    .rounded(px(crate::components::key::CORNER))
-                    .bg(hex(theme::MUTED)),
-            )
-        })
-        .child(
-            canvas(move |b, _, _| filters_bounds.set(Some(b)), |_, _, _, _| {})
-                .absolute()
-                .inset_0(),
-        )
-        .relative()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, window, cx| {
-                crate::services::analytics::pressed("library_filters");
-                this.toggle_menu(Menu::Filters, window, cx);
-            }),
-        )
-        // the keyboard presses it with Enter / Space (Tab reaches it)
-        .on_click(cx.listener(|this, ev: &gpui::ClickEvent, window, cx| {
-            if ev.is_keyboard() {
-                crate::services::analytics::typed("library_filters");
-                this.toggle_menu(Menu::Filters, window, cx);
-            }
-        }));
-        let filters_trigger = crate::components::focus::menu_trigger(menu_keys::trigger_keys(
-            filters_trigger,
-            Menu::Filters,
-            &self.menu_nav.filters_trigger,
-            cx,
-        ));
-        let sort_trigger = trigger(
-            "sort-trigger",
-            "sort-desc",
-            sort_label,
-            menu_open,
-            Some(chevron),
-        )
-        .child(
-            canvas(move |b, _, _| sort_bounds.set(Some(b)), |_, _, _, _| {})
-                .absolute()
-                .inset_0(),
-        )
-        .relative()
-        // The menu opens and closes on the press, not on the click.
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, window, cx| {
-                crate::services::analytics::pressed("library_display");
-                this.toggle_menu(Menu::Display, window, cx);
-            }),
-        )
-        // the keyboard presses it with Enter / Space (Tab reaches it)
-        .on_click(cx.listener(|this, ev: &gpui::ClickEvent, window, cx| {
-            if ev.is_keyboard() {
-                crate::services::analytics::typed("library_display");
-                this.toggle_menu(Menu::Display, window, cx);
-            }
-        }));
-        let sort_trigger = crate::components::focus::menu_trigger(menu_keys::trigger_keys(
-            sort_trigger,
-            Menu::Display,
-            &self.menu_nav.sort_trigger,
-            cx,
-        ));
-
         // a scan running says so
         let scanning =
             crate::services::local_games::scanning() || crate::library_modals::is_scanning(cx);
@@ -1293,20 +1153,32 @@ impl LibraryPage {
                         .child(tr("library.scanning")),
                 )
         });
-        // the category switch, Filters and Sort show with games or when signed in
-        let show_controls = !self.groups.is_empty() || crate::app::session(cx).read(cx).signed_in;
-        // how many the filters leave
-        let narrowed =
-            (self.filters_active() || !self.filters.query.trim().is_empty()).then(|| {
-                div()
-                    .text_size(px(theme::BODY_SIZE))
-                    .text_color(hex(theme::SUBTLE))
-                    .whitespace_nowrap()
-                    .child(crate::app::tr_with(
-                        "library.games_shown",
-                        &[("count", self.shown.len().to_string().into())],
-                    ))
-            });
+        // how many the list and the filters leave
+        let list = self.open_list(cx);
+        let narrowed = (self.filters_on() > 0 || list.is_some()).then(|| {
+            let count = ("count", self.shown.len().to_string().into());
+            div()
+                .text_size(px(theme::BODY_SIZE))
+                .text_color(hex(theme::SUBTLE))
+                .whitespace_nowrap()
+                .child(match list {
+                    Some(list) => crate::app::tr_with(
+                        "library.games_shown_in",
+                        &[count, ("list", list.to_string().into())],
+                    ),
+                    None => crate::app::tr_with("library.games_shown", &[count]),
+                })
+        });
+        let opener = (self.has_panel() && self.panel_room(page) == 0.0).then(|| {
+            side_panel::opener("library-panel-open", self.filters_on()).on_click(cx.listener(
+                |this: &mut Self, _, window, cx| {
+                    use gpui::Focusable;
+                    let field = this.search.focus_handle(cx);
+                    this.panel.open(&field, window, cx);
+                    cx.notify();
+                },
+            ))
+        });
         // div.library__toolbar
         div()
             .w_full()
@@ -1330,7 +1202,6 @@ impl LibraryPage {
                     .overflow_hidden()
                     .gap(px(8.))
                     .child(self.title())
-                    .when(show_controls, |d| d.child(filters_trigger))
                     .children(narrowed),
             )
             .child(
@@ -1340,203 +1211,8 @@ impl LibraryPage {
                     .flex_none()
                     .gap(px(8.))
                     .children(scan)
-                    .when(show_controls, |d| d.child(sort_trigger)),
+                    .children(opener),
             )
-    }
-
-    /// `menu` while it shows: open, or fading out after a close (its
-    /// progress, and whether it is closing).
-    fn menu_shown(&mut self, menu: Menu, now: Instant) -> Option<(f32, bool)> {
-        let closing = if self.menu == Some(menu) {
-            false
-        } else if self.menu_closing == Some(menu) && !self.menu_motion.finished(now) {
-            true
-        } else {
-            return None;
-        };
-        if self.menu_motion.running(now) {
-            self.needs_frame = true;
-        }
-        Some((self.menu_motion.value(now), closing))
-    }
-
-    /// The sort and view menu in the shared menu surface: the sorts with the
-    /// chosen one's check, then the view modes.
-    fn display_menu(
-        &mut self,
-        now: Instant,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let (t, closing) = self.menu_shown(Menu::Display, now)?;
-        let page = self.page_bounds.get()?;
-        let anchor = self.sort_trigger.get()?;
-        let tr = |k: &str| self.shared.tr(k);
-        let width = 280.0;
-        let right = f32::from(anchor.origin.x + anchor.size.width - page.origin.x);
-        let x = (right - width)
-            .min(f32::from(page.size.width) - width - 16.0)
-            .max(16.0);
-        let y = f32::from(anchor.origin.y + anchor.size.height - page.origin.y) + menu_surface::GAP;
-        // it grows from the trigger
-        let trigger_mid =
-            f32::from(anchor.origin.x - page.origin.x) + f32::from(anchor.size.width) / 2.0;
-        let origin = menu_surface::Origin::new((trigger_mid - x) / width, 0.0);
-        let current = self.filters.sort_by;
-        let highlight = if closing {
-            None
-        } else {
-            self.menu_nav.keys.highlight
-        };
-        let mut entries: Vec<(SharedString, menu_keys::MenuAction)> = Vec::new();
-        let items: Vec<_> = [
-            (SortBy::TitleAsc, "library.sort_title_asc"),
-            (SortBy::RecentlyPlayed, "library.recently_played"),
-            (SortBy::MostPlayed, "library.sort_most_played"),
-            (SortBy::Achievements, "library.sort_achievements"),
-            (SortBy::InstalledFirst, "library.sort_installed_first"),
-            (SortBy::TitleDesc, "library.sort_title_desc"),
-            (SortBy::Custom, "library.sort_custom"),
-        ]
-        .into_iter()
-        .map(|(sort, key)| {
-            let i = entries.len();
-            entries.push((tr(key), menu_keys::MenuAction::Sort(sort)));
-            menu_surface::row(
-                SharedString::from(format!("sort-{key}")),
-                Row::new(tr(key))
-                    .checked(sort == current)
-                    .highlighted(highlight == Some(i)),
-            )
-            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(i, *h, cx)))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.run_menu_action(menu_keys::MenuAction::Sort(sort), window, cx)
-            }))
-        })
-        .collect();
-        // "Reset custom order" (the undo icon) under the sorts in the custom
-        // sort, muted, off while there is no order to reset
-        let mut disabled = Vec::new();
-        let reset = (current == SortBy::Custom).then(|| {
-            let i = entries.len();
-            let enabled = self.can_reset_order;
-            entries.push((
-                tr("library.reset_custom_order"),
-                menu_keys::MenuAction::ResetOrder,
-            ));
-            if !enabled {
-                disabled.push(i);
-            }
-            menu_surface::row(
-                "reset-custom-order",
-                Row::new(tr("library.reset_custom_order"))
-                    .icon("undo")
-                    .muted(true)
-                    .disabled(!enabled)
-                    .highlighted(highlight == Some(i)),
-            )
-            .when(enabled, |row| {
-                row.on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(i, *h, cx)))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.run_menu_action(menu_keys::MenuAction::ResetOrder, window, cx)
-                    }))
-            })
-        });
-        let view = self.view_choice();
-        let views: Vec<_> = [
-            (ViewMode::Compact, "library.view_compact", "square"),
-            (ViewMode::Grid, "library.view_grid", "apps"),
-            (ViewMode::Large, "library.view_large", "rows"),
-        ]
-        .into_iter()
-        .map(|(mode, key, glyph)| {
-            let checked = mode == view;
-            let i = entries.len();
-            entries.push((tr(key), menu_keys::MenuAction::View(mode)));
-            // the highlight is the hover's look; the checked one keeps its own
-            let highlighted = highlight == Some(i) && !checked;
-            let fg = if checked || highlighted {
-                hex(theme::MUTED)
-            } else {
-                hex(theme::SUBTLE)
-            };
-            let group: SharedString = format!("view-{key}").into();
-            div()
-                .id(key)
-                .group(group.clone())
-                .flex_1()
-                .pt(px(10.))
-                .pb(px(8.))
-                .rounded(px(menu_surface::ROW_RADIUS))
-                .border_1()
-                .border_color(if checked { white(0.12) } else { white(0.0) })
-                .bg(if checked {
-                    white(0.06)
-                } else if highlighted {
-                    menu_surface::highlight()
-                } else {
-                    white(0.0)
-                })
-                .when(!checked, |d| d.hover(|s| s.bg(menu_surface::highlight())))
-                .cursor_pointer()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(6.))
-                .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(i, *h, cx)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_menu_action(menu_keys::MenuAction::View(mode), window, cx)
-                }))
-                .child(
-                    svg()
-                        .path(icon(glyph))
-                        .size(px(16.))
-                        .text_color(fg)
-                        .when(!checked, |s| {
-                            s.group_hover(group.clone(), |s| s.text_color(hex(theme::MUTED)))
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(theme::SMALL_SIZE))
-                        .text_color(fg)
-                        .when(!checked, |s| {
-                            s.group_hover(group, |s| s.text_color(hex(theme::MUTED)))
-                        })
-                        .child(tr(key)),
-                )
-        })
-        .collect();
-        if !closing {
-            self.menu_nav.entries = entries;
-            self.menu_nav.disabled = disabled;
-        }
-        let body = menu_surface::surface("display-menu", t, closing, origin)
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(width));
-        let body = if closing {
-            body
-        } else {
-            menu_keys::menu_root(body, &self.menu_nav.focus, cx)
-                .occlude()
-                .on_mouse_down_out(cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    // A press on the trigger is the trigger's own toggle.
-                    if anchor.contains(&ev.position) {
-                        return;
-                    }
-                    this.close_menu(false, window, cx);
-                }))
-        };
-        Some(
-            body.child(menu_surface::section_label(tr("library.sort_by")))
-                .children(items)
-                .children(reset)
-                .child(menu_surface::separator())
-                .child(menu_surface::section_label(tr("library.view_mode")))
-                .child(div().flex().gap(px(4.)).children(views))
-                .when(closing, |d| d.child(menu_surface::fading_cover())),
-        )
     }
 }
 
@@ -1697,6 +1373,8 @@ impl Render for LibraryPage {
 
         // ---- above the covers, scrolling with them
         let lead_w = Self::lead_width(&grid);
+        let page_w = self.page_width(window);
+        let room = self.panel_room(page_w);
         let mut lead: Vec<gpui::AnyElement> = Vec::new();
         let at = |y: f32| div().absolute().left(px(4.)).top(px(y - offset));
         if let Some(home) = &grid.home {
@@ -1704,7 +1382,7 @@ impl Render for LibraryPage {
                 lead.push(at(y).child(part).into_any_element());
             }
         } else if offset < grid.lead {
-            let toolbar = self.toolbar(now, cx);
+            let toolbar = self.toolbar(page_w, cx);
             lead.push(
                 at(lead::TOOLBAR_TOP)
                     .w(px(lead_w))
@@ -1718,15 +1396,6 @@ impl Render for LibraryPage {
                     .child(toolbar)
                     .into_any_element(),
             );
-            if !self.groups.is_empty() {
-                let lists = self.lists(cx);
-                lead.push(
-                    at(lead::LISTS_TOP)
-                        .w(px(lead_w))
-                        .child(lists)
-                        .into_any_element(),
-                );
-            }
         }
 
         // ---- the scroll shadow
@@ -1777,7 +1446,7 @@ impl Render for LibraryPage {
                         .id("grid-scrollbar")
                         .absolute()
                         .top(px(grid.scroll_y))
-                        .right_0()
+                        .right(px(room))
                         .w(px(9.))
                         .h(px(grid.scroll_h))
                         .on_scroll_wheel(cx.listener(Self::on_wheel))
@@ -1964,8 +1633,7 @@ impl Render for LibraryPage {
                 })
         });
 
-        let menu = self.display_menu(now, cx).map(|m| m.into_any_element());
-        let filters_menu = self.filters_menu(now, cx);
+        let panel = self.side(page_w, window, cx);
         // HYDRA_DEV_LIBRARY_* (drag.rs)
         self.dev_hooks(window, cx);
         if std::mem::take(&mut self.needs_frame) {
@@ -2170,8 +1838,7 @@ impl Render for LibraryPage {
                     .children(scroll_shadow),
             )
             .children(scrollbar)
-            .children(menu)
-            .children(filters_menu)
+            .children(panel)
             .children(overlay)
     }
 }
@@ -2451,249 +2118,6 @@ impl LibraryPage {
             "library-installed-only",
             if f.installed_only { "true" } else { "false" },
         );
-    }
-
-    /// Filters are active: where the games came from, or installed only
-    /// (the lists aren't one) (the trigger's dot and the menu's Clear filters).
-    fn filters_active(&self) -> bool {
-        let f = &self.filters;
-        f.installed_only || !f.origins.is_empty()
-    }
-
-    /// The Filters menu in the toolbar: where the games
-    /// came from, installed only, clear filters.
-    fn filters_menu(&mut self, now: Instant, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (t, closing) = self.menu_shown(Menu::Filters, now)?;
-        let page = self.page_bounds.get()?;
-        let anchor = self.filters_trigger.get()?;
-        let tr = |k: &str| self.shared.tr(k);
-        let width = 280.0;
-        let x = f32::from(anchor.origin.x - page.origin.x)
-            .min(f32::from(page.size.width) - width - 16.0)
-            .max(16.0);
-        let y = f32::from(anchor.origin.y + anchor.size.height - page.origin.y) + menu_surface::GAP;
-        // it grows from the trigger
-        let trigger_mid =
-            f32::from(anchor.origin.x - page.origin.x) + f32::from(anchor.size.width) / 2.0;
-        let origin = menu_surface::Origin::new((trigger_mid - x) / width, 0.0);
-        let f = &self.filters;
-        let filters_active = self.filters_active();
-
-        let label = menu_surface::section_label;
-        let separator = menu_surface::separator;
-        let highlight = if closing {
-            None
-        } else {
-            self.menu_nav.keys.highlight
-        };
-        let mut entries: Vec<(SharedString, menu_keys::MenuAction)> = Vec::new();
-        // a row of the shared menu: the icon (the check orb takes its place on a
-        // chosen row), the label, the count; `i` its place in the menu's items
-        // (the highlight)
-        let item = |i: usize,
-                    id: SharedString,
-                    glyph: Option<(&'static str, f32)>,
-                    text: SharedString,
-                    count: Option<usize>,
-                    checked: Option<bool>,
-                    _action: bool| {
-            let lead = match glyph {
-                Some((g, _)) => Lead::Icon(g),
-                None => Lead::Blank,
-            };
-            let mut r = Row::new(text).lead(lead).highlighted(highlight == Some(i));
-            if let Some(checked) = checked {
-                r = r.checked(checked);
-            }
-            if let Some(c) = count {
-                r = r.trail(Trail::Count(c.to_string().into()));
-            }
-            menu_surface::row(id, r)
-        };
-        let origins: Vec<gpui::AnyElement> = data::Origin::ALL
-            .into_iter()
-            .map(|origin| {
-                let glyph = match origin {
-                    data::Origin::Store => "apps",
-                    data::Origin::Download => "download",
-                    data::Origin::Other => "file-directory",
-                };
-                let count = self
-                    .groups
-                    .iter()
-                    .filter(|g| data::origin(g, &self.stores) == origin)
-                    .count();
-                let text = tr(&format!("library.from_{}", origin.id()));
-                let i = entries.len();
-                entries.push((
-                    menu_keys::with_count(&text, Some(count)),
-                    menu_keys::MenuAction::Origin(origin),
-                ));
-                item(
-                    i,
-                    SharedString::from(format!("origin-{}", origin.id())),
-                    Some((glyph, 16.)),
-                    text,
-                    Some(count),
-                    Some(f.origins.contains(&origin)),
-                    false,
-                )
-                .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(i, *h, cx)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_menu_action(menu_keys::MenuAction::Origin(origin), window, cx)
-                }))
-                .into_any_element()
-            })
-            .collect();
-        // the Show installed only switch
-        let installed = f.installed_only;
-        let switch_at = entries.len();
-        entries.push((
-            tr("library.show_installed_only"),
-            menu_keys::MenuAction::InstalledOnly,
-        ));
-        let switch = div()
-            .id("installed-only")
-            .flex_none()
-            .min_h(px(menu_surface::ROW_HEIGHT))
-            .py(px(SWITCH_ROW_PADDING_Y))
-            .px(px(menu_surface::ROW_PADDING))
-            .rounded(px(menu_surface::ROW_RADIUS))
-            .flex()
-            .items_center()
-            .gap(px(menu_surface::ROW_GAP))
-            .when(highlight == Some(switch_at), |d| {
-                d.bg(menu_surface::highlight())
-            })
-            .hover(|s| s.bg(menu_surface::highlight()))
-            .cursor_pointer()
-            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(switch_at, *h, cx)))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.run_menu_action(menu_keys::MenuAction::InstalledOnly, window, cx)
-            }))
-            // in line with the other rows' labels
-            .child(div().size(px(menu_surface::ICON_SIZE)).flex_none())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .line_height(px(SWITCH_LABEL_LINE_HEIGHT))
-                    .text_size(px(menu_surface::TEXT_SIZE))
-                    .text_color(hex(if highlight == Some(switch_at) {
-                        theme::MUTED
-                    } else {
-                        theme::BODY
-                    }))
-                    .child(tr("library.show_installed_only")),
-            )
-            .child(
-                div()
-                    .id("installed-track")
-                    .flex_none()
-                    .relative()
-                    .w(px(32.))
-                    .h(px(18.))
-                    .rounded(px(4.))
-                    .bg(if installed {
-                        hex(theme::MUTED)
-                    } else {
-                        white(0.15)
-                    })
-                    .transitions(|t| t.bg(millis(150).with_easing(ease)))
-                    .child(
-                        div()
-                            .id("installed-thumb")
-                            .absolute()
-                            .top(px(2.))
-                            .left(px(if installed { 16. } else { 2. }))
-                            .size(px(14.))
-                            .rounded(px(crate::components::key::CORNER))
-                            .bg(if installed {
-                                hex(theme::DARK_BACKGROUND)
-                            } else {
-                                hex(theme::MUTED)
-                            })
-                            .transitions(|t| {
-                                t.left(millis(150).with_easing(ease))
-                                    .bg(millis(150).with_easing(ease))
-                            }),
-                    ),
-            );
-        let clear_at = entries.len();
-        if filters_active {
-            entries.push((
-                tr("library.clear_filters"),
-                menu_keys::MenuAction::ClearFilters,
-            ));
-        }
-        if !closing {
-            self.menu_nav.entries = entries;
-            self.menu_nav.disabled.clear();
-        }
-        let body = menu_surface::surface("filters-menu", t, closing, origin)
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(width));
-        let body = if closing {
-            body
-        } else {
-            menu_keys::menu_root(body, &self.menu_nav.focus, cx)
-                .occlude()
-                // a press inside the collection context menu or a modal's box keeps
-                // the menu open. Both stop the press in the bubble phase before it
-                // gets here (they draw above the page). A modal's backdrop stops it
-                // too, yet closes the menu: the capture phase notes the backdrop's
-                // press count and checks it once the press is done.
-                .on_mouse_down_all({
-                    let page = cx.entity().downgrade();
-                    move |ev: &MouseDownEvent, phase, hitbox: &gpui::Hitbox, window, cx| {
-                        if hitbox.contains(&ev.position) || anchor.contains(&ev.position) {
-                            return;
-                        }
-                        if phase == gpui::DispatchPhase::Capture {
-                            let before = crate::components::modal::backdrop_presses(cx);
-                            let page = page.clone();
-                            window.defer(cx, move |window, cx| {
-                                if crate::components::modal::backdrop_presses(cx) != before {
-                                    let _ = page
-                                        .update(cx, |this, cx| this.close_menu(false, window, cx));
-                                }
-                            });
-                            return;
-                        }
-                        let _ = page.update(cx, |this, cx| this.close_menu(false, window, cx));
-                    }
-                })
-        };
-        let body = body
-            .child(label(tr("library.from")))
-            .children(origins)
-            .child(separator())
-            .child(switch)
-            .when(filters_active, |d| {
-                d.child(separator()).child(
-                    item(
-                        clear_at,
-                        "clear-filters".into(),
-                        None,
-                        tr("library.clear_filters"),
-                        None,
-                        None,
-                        true,
-                    )
-                    .on_hover(
-                        cx.listener(move |this, h: &bool, _, cx| this.menu_hover(clear_at, *h, cx)),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.run_menu_action(menu_keys::MenuAction::ClearFilters, window, cx)
-                    })),
-                )
-            });
-        Some(
-            body.when(closing, |d| d.child(menu_surface::fading_cover()))
-                .into_any_element(),
-        )
     }
 
     /// A deleted collection that was selected is left.

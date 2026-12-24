@@ -1277,6 +1277,7 @@
     "genres_hint": "Press a genre to see only those games. Press it again to hide them.",
     "more_genres": "More genres",
     "fewer_genres": "Fewer genres",
+    "genres": "Genres",
     "sort": "Sort by",
     "sort_popular": "Popular",
     "sort_best": "Best rated",
@@ -3511,6 +3512,11 @@
     "widget_hk_ui_notches": "notches",
     "widget_hk_ui_charms_collected": "Charms collected"
   },
+  "side_panel": {
+    "open": "Search and filters",
+    "open_with": "Search and filters ({{count}} on)",
+    "clear_search": "Clear search"
+  },
   "library": {
     "list_new": "New list",
     "list_paused": "Paused",
@@ -3530,6 +3536,10 @@
     "no_hours": "No hours yet",
     "other_games": "{{count}} others",
     "games_shown": "{{count}} shown",
+    "games_shown_in": "{{count}} shown in {{list}}",
+    "lists": "Lists",
+    "custom_hint": "Drag the covers into the order you like.",
+    "search": "Search your library",
     "scanning": "Looking for games…",
     "library": "Library",
     "hidden_games": "Concealed games",

@@ -90,6 +90,17 @@ impl Filters {
             }
     }
 
+    /// How many are on.
+    pub fn count(&self) -> usize {
+        self.with.len()
+            + self.without.len()
+            + usize::from(self.players.is_some())
+            + usize::from(self.rating > 0)
+            + usize::from(self.years > 0)
+            + usize::from(self.in_sources)
+            + usize::from(self.hide_owned)
+    }
+
     /// Forgets all but the order.
     pub fn clear(&mut self) {
         *self = Self {

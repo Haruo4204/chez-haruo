@@ -419,7 +419,7 @@ fn main() {
             cx.bind_keys(components::prompt::key_bindings());
             game::cards::bind_keys(cx);
             cx.bind_keys(search::key_bindings());
-            cx.bind_keys(pages::discover::key_bindings());
+            cx.bind_keys(components::side_panel::key_bindings());
             cx.bind_keys(components::content_report::key_bindings());
             cx.bind_keys(whats_new::key_bindings());
             cx.bind_keys(components::feedback_modal::key_bindings());

@@ -82,9 +82,7 @@ pub(super) fn home(width: f32, viewport: f32, others: usize, level: bool) -> Hom
 }
 
 /// Where the covers start on the page of all games.
-pub(super) const ALL_TOP: f32 = LISTS_TOP + super::lists::HEIGHT + 24.0;
-/// The row of lists, under the page's name.
-pub(super) const LISTS_TOP: f32 = TOOLBAR_TOP + TOOLBAR_HEIGHT + 12.0;
+pub(super) const ALL_TOP: f32 = TOOLBAR_TOP + TOOLBAR_HEIGHT + 24.0;
 
 #[derive(Default)]
 pub(super) struct Lead {
@@ -209,7 +207,7 @@ impl LibraryPage {
         }
         if self.home != home {
             self.home = home;
-            self.menu = None;
+            self.panel.leave();
             self.hovered = None;
             self.scroll.set(0.0);
             cx.notify();

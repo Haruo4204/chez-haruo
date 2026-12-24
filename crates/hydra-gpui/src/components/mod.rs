@@ -33,6 +33,7 @@ pub mod rich_editor;
 pub mod scroll_area;
 pub mod select;
 pub mod selectable_text;
+pub mod side_panel;
 pub mod skeleton;
 pub mod smooth_wheel;
 pub mod switch;
