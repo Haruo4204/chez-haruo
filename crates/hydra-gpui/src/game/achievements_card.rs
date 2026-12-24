@@ -1,5 +1,5 @@
 //! The game page's achievements: how many are unlocked, the latest ones and
-//! the way to the whole list. Only for games whose unlocks can be read.
+//! the way to the whole list.
 
 use std::time::Instant;
 
@@ -92,7 +92,7 @@ impl GamePage {
                 div()
                     .text_color(hex(theme::BODY))
                     .child(if self.achievements_unknown {
-                        unknown_text(total)
+                        unknown_text(&self.achievement_target, total)
                     } else {
                         count_text(done, total)
                     }),
@@ -123,8 +123,13 @@ pub(crate) fn count_text(done: usize, total: usize) -> SharedString {
 }
 
 /// Said in place of a count of none, which would be a guess.
-pub(crate) fn unknown_text(total: usize) -> SharedString {
-    tr_with("rewards.unknown", &[("total", (total as i64).into())])
+pub(crate) fn unknown_text((shop, object_id): &(String, String), total: usize) -> SharedString {
+    let key = if crate::services::achievement_games::is_steams(shop, object_id) {
+        "rewards.unknown"
+    } else {
+        "rewards.unknown_other"
+    };
+    tr_with(key, &[("total", (total as i64).into())])
 }
 
 /// The game's trophy: everything is unlocked.

@@ -97,10 +97,14 @@ pub fn game(game: &str, wide: bool) -> Option<Arc<RenderImage>> {
         (&["header.jpg"], 460, 215)
     };
     app::loader().run(move |http| {
-        let image = names.iter().find_map(|name| {
-            let url = format!(
+        let found = hydra_core::store_pictures::of(id).unwrap_or_default();
+        let known = [found.hero.filter(|_| wide), found.header];
+        let usual = names.iter().map(|name| {
+            format!(
                 "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{id}/{name}"
-            );
+            )
+        });
+        let image = known.into_iter().flatten().chain(usual).find_map(|url| {
             let bytes = images::fetch(http, &images::Source::from(url))?;
             image(&bytes, width, height)
         });

@@ -3,6 +3,13 @@
 The newest version is on top. `tools/release/publish.ps1` shows a version's
 lines in the update window, so write them for the people who use the app.
 
+## 1.3.2
+
+- Games found on this PC get their Steam page, pictures and list of achievements
+- The same game shows once in the library, not twice
+- Pictures of newer games are no longer missing
+- A new game shows its achievements before you unlock the first one
+
 ## 1.3.1
 
 - Friends has its own page, in the menu at the top

@@ -570,7 +570,7 @@ impl Shell {
         self.groups = Rc::new(groups.clone());
         self.all_groups = Rc::new(all_groups);
         crate::app::set_library(self.groups.clone());
-        crate::services::achievement_games::refresh();
+        crate::services::achievement_games::refresh(cx);
         // the Epic library artwork queue (signed in)
         crate::services::epic_artwork_queue::schedule(&groups);
         self.page
@@ -609,6 +609,7 @@ impl Shell {
     pub fn on_nav(&mut self, event: NavEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             NavEvent::Navigate(path) => {
+                let path = self.linked_page(path);
                 if self.history[self.index] == path {
                     // "Install a game" on Discover itself: back to its search
                     if path == "/discover"
@@ -1173,6 +1174,34 @@ impl Shell {
             _ => "",
         };
         crate::services::analytics::show(window.window_handle().window_id(), screen, view);
+    }
+
+    /// The page of the Steam game a game from this PC is linked to, in place
+    /// of its own bare one.
+    fn linked_page(&self, path: String) -> String {
+        if !path.starts_with("/game/custom/") {
+            return path;
+        }
+        let route = crate::nav::Location::parse(&path).game();
+        let group = route.and_then(|route| {
+            let key = hydra_db::keys::game(&route.shop, &route.object_id);
+            let game: Option<serde_json::Value> =
+                crate::app::db().get_in(hydra_db::keys::GAMES, &key);
+            let joined = game
+                .as_ref()
+                .and_then(|game| game.get(hydra_core::store_links::JOINED)?.as_str())
+                .and_then(|key| crate::app::find_library_game_by_key(key));
+            joined.or_else(|| self.find_entry(&route))
+        });
+        match group.filter(|group| group.catalogue_shop != "custom") {
+            Some(group) => GameRoute {
+                shop: group.catalogue_shop.clone(),
+                object_id: group.catalogue_object_id.clone(),
+                title: group.game.title().to_string(),
+            }
+            .path(),
+            None => path,
+        }
     }
 
     /// The library row a game page belongs to, concealed games included

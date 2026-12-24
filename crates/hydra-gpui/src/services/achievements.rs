@@ -291,7 +291,7 @@ pub fn games_changed() {
     });
 }
 
-/// Steam's game, and nothing on this PC says what is unlocked in it
+/// Nothing on this PC says what is unlocked in the game
 /// (blocking).
 pub fn unlocks_unknown(shop: &str, object_id: &str) -> bool {
     WATCHER

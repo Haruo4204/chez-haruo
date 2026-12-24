@@ -360,7 +360,7 @@ impl AchievementListPage {
                     .justify_between()
                     .text_color(hex(theme::BODY))
                     .child(if self.unknown {
-                        unknown_text(all)
+                        unknown_text(&self.game, all)
                     } else {
                         count_text(unlocked, all)
                     })

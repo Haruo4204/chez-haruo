@@ -239,6 +239,15 @@ impl Origin {
 pub fn origin(group: &Presentation, stores: &HashMap<String, String>) -> Origin {
     let store = |m: &library::LibraryGame| stores.get(&m.identity_key()).map(String::as_str);
     let any = |test: &dyn Fn(&library::LibraryGame) -> bool| group.members.iter().any(test);
+    // the copy that starts decides, not a Steam record it shares the card with
+    let copy = &group.members[group.operational];
+    if copy.shop() == "custom" && store(copy).is_none() {
+        return if any(&downloaded_here) {
+            Origin::Download
+        } else {
+            Origin::Other
+        };
+    }
     // a downloaded installer can leave the same records as a store's own, but
     // not in Steam's library
     if any(&|m| store(m) == Some("Steam") || from_epic(m)) {
@@ -784,6 +793,23 @@ mod origin_tests {
         assert_eq!(told(done.clone(), Some("GOG")), Origin::Download);
         // the copy that runs is Steam's
         assert_eq!(told(done, Some("Steam")), Origin::Store);
+    }
+
+    #[test]
+    fn a_steam_record_beside_it_doesnt_make_a_copy_trusted() {
+        let mut both = group(json!({"hasActiveSteamImport": true}));
+        assert_eq!(origin(&both, &HashMap::new()), Origin::Store);
+        let copy = group(json!({"shop": "custom", "objectId": "a"})).game;
+        both.members.push(copy.clone());
+        both.operational = 1;
+        both.game = copy;
+        assert_eq!(origin(&both, &HashMap::new()), Origin::Other);
+        both.members[0].set("downloadedHere", json!(true));
+        assert_eq!(origin(&both, &HashMap::new()), Origin::Download);
+        // its own launcher installed it
+        let stores = HashMap::from([("custom:a".to_string(), "GOG".to_string())]);
+        both.members[0].set("downloadedHere", json!(false));
+        assert_eq!(origin(&both, &stores), Origin::Store);
     }
 
     #[test]

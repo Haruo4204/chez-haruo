@@ -182,7 +182,7 @@ impl GamePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (shop, object_id) = (self.route.shop.clone(), self.route.object_id.clone());
+        let (shop, object_id) = self.own_record();
         let game = record(&key(&shop, &object_id));
         let record_identity = self.record_identity(&game);
         // the Epic cloud section's game: the group's Epic import

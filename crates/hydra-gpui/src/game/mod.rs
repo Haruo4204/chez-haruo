@@ -1149,6 +1149,17 @@ impl GamePage {
         (self.route.shop.clone(), self.route.object_id.clone())
     }
 
+    /// The record the options change: the copy from this PC on the page of the
+    /// Steam game it is linked to, else the page's own.
+    pub(super) fn own_record(&self) -> (String, String) {
+        self.entry
+            .as_ref()
+            .and_then(|e| e.members.get(e.operational))
+            .filter(|m| m.shop() == "custom")
+            .map(|m| (m.shop().to_string(), m.object_id().to_string()))
+            .unwrap_or_else(|| (self.route.shop.clone(), self.route.object_id.clone()))
+    }
+
     pub(super) fn record_identity(
         &self,
         game: &serde_json::Map<String, serde_json::Value>,

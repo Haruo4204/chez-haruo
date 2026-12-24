@@ -75,6 +75,8 @@ pub mod steam_sync;
 pub mod steam_sync_run;
 pub mod storage;
 pub mod store_catalogue;
+pub mod store_links;
+pub mod store_pictures;
 pub mod subscription;
 pub mod support;
 pub mod test_mode;

@@ -148,6 +148,12 @@ pub fn find_library_game(shop: &str, object_id: &str) -> Option<hydra_core::libr
     (matching.len() == 1).then(|| matching[0].clone())
 }
 
+/// [`find_library_game`] by its `shop:objectId`.
+pub fn find_library_game_by_key(key: &str) -> Option<hydra_core::library::Presentation> {
+    let (shop, object_id) = key.split_once(':')?;
+    find_library_game(shop, object_id)
+}
+
 pub fn library() -> Rc<Vec<hydra_core::library::Presentation>> {
     LIBRARY.with(|l| l.borrow().clone())
 }

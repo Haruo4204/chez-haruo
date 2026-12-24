@@ -206,8 +206,22 @@ pub fn load_assets(
                 .then(|| steam::hydra_assets(&hydra_store::http_client(), &api, shop, object_id))
                 .flatten()
         })
-        .unwrap_or_else(|| steam::steam_cdn_assets(app_id));
+        .unwrap_or_else(|| store_assets(app_id));
     with_artwork_selection(db, shop, object_id, assets)
+}
+
+/// Steam's artwork: the addresses it gives, else the usual ones.
+fn store_assets(app_id: u64) -> steam::Assets {
+    let usual = steam::steam_cdn_assets(app_id);
+    let Some(found) = hydra_core::store_pictures::of(app_id) else {
+        return usual;
+    };
+    steam::Assets {
+        hero: found.hero.or(usual.hero),
+        cover: found.cover.or(usual.cover),
+        library: found.header.or(usual.library),
+        ..usual
+    }
 }
 
 /// The game's artwork selection (`artworkSelection`) over the shop's icon,

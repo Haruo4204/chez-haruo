@@ -255,12 +255,21 @@ pub fn load_library(
     auth: Option<&AuthContext>,
 ) -> Result<Vec<LibraryGame>, hydra_db::Error> {
     let stored: Vec<(String, Obj)> = db.entries(keys::GAMES)?;
-    let entries: Vec<(String, Obj)> = stored
+    let mut entries: Vec<(String, Obj)> = stored
         .into_iter()
         .filter(|(key, game)| !is_unsupported(key) && belongs_to(game, collection))
         .map(|(key, game)| (key, contextual_epic_game(game, auth)))
         .filter(|(_, game)| !truthy(game.get("isDeleted")))
         .collect();
+    let links = crate::store_links::links(entries.iter().map(|(key, game)| (key, game)));
+    for (key, game) in &mut entries {
+        if let Some(id) = links.get(key) {
+            game.insert(
+                "catalogueGame".into(),
+                serde_json::json!({ "shop": "steam", "objectId": id }),
+            );
+        }
+    }
 
     // One scan per sublevel: point lookups in LevelDB cost far more than a
     // sequential read.
@@ -387,7 +396,9 @@ pub fn load_library(
             .as_ref()
             .and_then(|a| a.get("title"))
             .and_then(Value::as_str)
-            .filter(|t| !t.is_empty());
+            .filter(|t| !t.is_empty())
+            // a game added from this PC keeps the name it has here
+            .filter(|_| shop != "custom" || !truthy(game.get("title")));
         row.set(
             "title",
             composed_title
@@ -889,6 +900,10 @@ pub fn group_library_games(games: &[LibraryGame], running_ids: &[String]) -> Vec
             });
         let key = match (matches!(game.shop(), "steam" | "epic"), canonical) {
             (true, Some(canonical)) => format!("catalogue:{canonical}"),
+            _ if game.shop() == "custom" => {
+                let (shop, object) = game.catalogue_identity();
+                format!("{shop}:{object}")
+            }
             _ => identity,
         };
         if !groups.contains_key(&key) {

@@ -41,7 +41,7 @@ impl GamePage {
     ) -> Vec<AnyElement> {
         if hydra_core::config::ONLINE_SERVICES
             || !matches!(shop, "steam" | "custom")
-            || !games::follows(shop, object_id)
+            || !(shop == "custom" || games::follows(shop, object_id))
         {
             return Vec::new();
         }

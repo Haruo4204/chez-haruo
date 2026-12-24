@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
+use gpui::App;
 use hydra_core::achievement_catalogue::{self as catalogue, APP_ID, OFF};
 use hydra_core::config::ONLINE_SERVICES;
 use hydra_core::library_actions::update_game_record;
@@ -90,10 +91,12 @@ pub fn matched(game: &Map<String, Value>) -> Match {
 }
 
 /// Reads again which games to follow, after the library changed (UI thread).
-pub fn refresh() {
+/// and gives them their Steam game's page and pictures.
+pub fn refresh(cx: &App) {
     if ONLINE_SERVICES {
         return;
     }
+    let playing = super::games::entity(cx).is_some_and(|games| !games.read(cx).running.is_empty());
     let groups = app::library();
     let mut seen: Vec<String> = groups
         .iter()
@@ -125,9 +128,20 @@ pub fn refresh() {
         move || {
             let stores = stores();
             let mut followed = Followed::default();
+            let mut added = HashSet::new();
             for group in &groups {
-                let store = data::origin(group, &stores) == data::Origin::Store;
-                for member in &group.members {
+                for (at, member) in group.members.iter().enumerate() {
+                    // each copy by itself: Steam's record and one from this PC
+                    // can share a card
+                    let mut alone = group.clone();
+                    if group.members.iter().any(|m| m.shop() == "custom") {
+                        alone.members = vec![group.members[at].clone()];
+                        alone.operational = 0;
+                    }
+                    let store = data::origin(&alone, &stores) == data::Origin::Store;
+                    if member.shop() == "custom" {
+                        added.insert(member.identity_key());
+                    }
                     if !store {
                         followed.others.insert(member.identity_key());
                     } else if member.str("shop") == Some("steam") {
@@ -142,7 +156,12 @@ pub fn refresh() {
             if let Ok(mut now) = FOLLOWED.write() {
                 *now = Some(followed.clone());
             }
-            match_games(&db, &followed.others, &current);
+            let matched = match_games(&db, &added, &current);
+            let joined = !playing && hydra_core::store_links::join_copies(&db);
+            let pictures = hydra_core::store_pictures::fill(&db);
+            if matched || joined || pictures {
+                ui_thread::invoke(crate::shell::reload_library);
+            }
             if current() {
                 super::achievements::games_changed();
             }
@@ -151,11 +170,13 @@ pub fn refresh() {
     );
 }
 
-/// Looks for the games that have no match yet (blocking).
-fn match_games(db: &Db, followed: &HashSet<String>, current: &dyn Fn() -> bool) {
-    for key in followed {
+/// Looks for the games that have no match yet (blocking). True when one was
+/// found.
+fn match_games(db: &Db, games: &HashSet<String>, current: &dyn Fn() -> bool) -> bool {
+    let mut matched = false;
+    for key in games {
         if !current() {
-            return;
+            return matched;
         }
         let Some(game) = db.get_in::<Map<String, Value>>(keys::GAMES, key) else {
             continue;
@@ -169,7 +190,7 @@ fn match_games(db: &Db, followed: &HashSet<String>, current: &dyn Fn() -> bool) 
         if found.is_err() && beside.is_none() {
             // Steam can't be reached: the next start tries again
             log::info!(target: "achievements", "no match now: Steam didn't answer");
-            return;
+            return matched;
         }
         let found = found.unwrap_or_default();
         let id = beside.or_else(|| {
@@ -183,6 +204,7 @@ fn match_games(db: &Db, followed: &HashSet<String>, current: &dyn Fn() -> bool) 
             .and_then(|id| found.iter().find(|s| s.object_id == *id))
             .map(|s| s.title.clone())
             .unwrap_or_default();
+        matched |= id.is_some();
         let written = update_game_record(db, key, |game| {
             // chosen by the user in the meantime
             if text(game, APP_ID).is_empty() {
@@ -198,6 +220,7 @@ fn match_games(db: &Db, followed: &HashSet<String>, current: &dyn Fn() -> bool) 
         }
         std::thread::sleep(PAUSE);
     }
+    matched
 }
 
 /// A game added by hand that is on this PC, not looked for lately.

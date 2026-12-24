@@ -914,12 +914,16 @@ impl Watcher {
         steam.stats_files(game.app_id.as_deref().unwrap_or(&game.object_id))
     }
 
-    /// Nothing says what is unlocked in the game: Steam has no file about it
+    /// Nothing says what is unlocked in the game: there is no file about it
     /// here, or none that can be read. (Blocking.)
     pub fn unlocks_unknown(&self, shop: &str, object_id: &str) -> bool {
-        let Some(game) = self.game(shop, object_id).filter(|g| self.is_steams(g)) else {
-            return false;
+        let Some(game) = self.game(shop, object_id) else {
+            // another store's game: its unlocks aren't followed
+            return !ONLINE_SERVICES;
         };
+        if !self.is_steams(&game) {
+            return !ONLINE_SERVICES && !self.detectable(&game);
+        }
         let id = game.app_id.as_deref().unwrap_or(&game.object_id);
         crate::achievement_rewards::progress(&self.db, id).is_none()
             && !self
@@ -1542,17 +1546,18 @@ impl Watcher {
         shop: &str,
         object_id: &str,
     ) -> Result<achievements::UnlockedAchievements, ApiError> {
+        let game = self.game(shop, object_id);
         if !ONLINE_SERVICES
-            && !self
-                .game(shop, object_id)
-                .is_some_and(|game| self.detectable(&game))
+            && crate::achievement_catalogue::app_id(&self.db, shop, object_id).is_none()
         {
             return Ok(achievements::UnlockedAchievements {
                 achievements: Vec::new(),
                 revision: None,
             });
         }
-        if let Err(error) = self.first_sync_if_needed(shop, object_id) {
+        // without a file there is nothing to read, and no count to keep
+        let reads = ONLINE_SERVICES || game.is_some_and(|game| self.detectable(&game));
+        if reads && let Err(error) = self.first_sync_if_needed(shop, object_id) {
             log::error!(target: "achievements", "first sync {shop} {object_id}: {error}");
         }
         achievements::unlocked_achievements_with_revision(

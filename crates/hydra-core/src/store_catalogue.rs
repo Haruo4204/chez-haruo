@@ -122,6 +122,33 @@ pub struct Answer {
     pub read: u64,
 }
 
+/// The address of one of an entry's pictures.
+pub(crate) fn picture(item: &Value, key: &str) -> Option<String> {
+    let assets = item.get("assets")?;
+    let file = assets.get(key)?.as_str().filter(|file| !file.is_empty())?;
+    let format = assets.get("asset_url_format")?.as_str()?;
+    Some(format!(
+        "{PICTURES}/{}",
+        format.replace("${FILENAME}", file)
+    ))
+}
+
+/// Steam's answer about the pictures of these games (50 at most).
+pub(crate) fn ask_pictures(ids: &[u64]) -> Result<Value, String> {
+    let ids: Vec<Value> = ids.iter().map(|id| json!({ "appid": id })).collect();
+    let input = json!({
+        "ids": ids,
+        "context": { "language": "english", "country_code": "US", "steam_realm": 1 },
+        "data_request": { "include_assets": true },
+    });
+    let url = reqwest::Url::parse_with_params(
+        &format!("{API}/IStoreBrowseService/GetItems/v1/"),
+        &[("input_json", input.to_string())],
+    )
+    .map_err(|error| error.to_string())?;
+    get(url)
+}
+
 /// A game of an answer. `None` for what isn't one to show.
 fn game(item: &Value) -> Option<StoreGame> {
     if item.get("visible").and_then(Value::as_bool) == Some(false) {
@@ -145,15 +172,7 @@ fn game(item: &Value) -> Option<StoreGame> {
     if title.is_empty() {
         return None;
     }
-    let assets = item.get("assets");
-    let asset = |key: &str| {
-        let file = assets?.get(key)?.as_str().filter(|file| !file.is_empty())?;
-        let format = assets?.get("asset_url_format")?.as_str()?;
-        Some(format!(
-            "{PICTURES}/{}",
-            format.replace("${FILENAME}", file)
-        ))
-    };
+    let asset = |key: &str| picture(item, key);
     let reviews = item.pointer("/reviews/summary_filtered");
     let count = reviews
         .and_then(|r| r.get("review_count")?.as_u64())
