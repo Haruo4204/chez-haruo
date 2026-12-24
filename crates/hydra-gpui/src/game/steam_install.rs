@@ -42,6 +42,14 @@ impl GamePage {
         })
     }
 
+    /// Whether the player has hours in the game on Steam. Its install works for
+    /// their own games only.
+    pub(super) fn steam_game_is_own(&self, app_id: &str) -> bool {
+        *self
+            .steam_game_is_own
+            .get_or_init(|| hydra_core::steam_played::has_hours(app_id))
+    }
+
     /// Adds back a game Steam has, with its program.
     fn add_installed(&mut self, app_id: &str, cx: &mut Context<Self>) {
         let (db, api) = (app::db(), app::api());
@@ -78,15 +86,16 @@ impl GamePage {
         self.install_asked = true;
     }
 
-    /// Asks Steam for the game. It joins the library once Steam has installed
-    /// it: Steam may still have to sell it.
-    pub(super) fn install_from_steam(&mut self, app_id: &str, cx: &mut Context<Self>) {
+    /// Asks Steam for the game: its install, or its store page when it may
+    /// still have to be bought. It joins the library once Steam has installed
+    /// it.
+    pub(super) fn get_from_steam(&mut self, app_id: &str, cx: &mut Context<Self>) {
         if self.steam_has_game(app_id) {
             self.add_installed(app_id, cx);
             return;
         }
         crate::services::steam_install_watch::add_when_installed(app_id, &self.title);
-        super::download_flow::install_on_steam(app_id);
+        super::download_flow::get_on_steam(app_id, self.steam_game_is_own(app_id));
     }
 
     /// The window is back in front: links the game when Steam has installed

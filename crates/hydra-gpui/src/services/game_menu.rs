@@ -230,7 +230,15 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
             } else if hydra_core::config::ONLINE_SERVICES {
                 tr("game_details.download")
             } else if game.shop() == "steam" {
-                tr("game_simple.install_on_steam")
+                let own = game
+                    .get("steamPlayTimeInMilliseconds")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|time| time > 0.0);
+                tr(if own {
+                    "game_simple.install_on_steam"
+                } else {
+                    "game_simple.get_on_steam"
+                })
             } else {
                 tr("game_simple.choose_program")
             },
@@ -247,6 +255,13 @@ fn items(open: &Open, cx: &App) -> Vec<Item> {
             .disabled(deleting || open.collection_pending.is_some())
             .submenu(collection_submenu),
     ];
+    if game.shop() == "steam" {
+        list.push(Item::new(
+            "steam-page",
+            tr("game_simple.steam_page"),
+            "steam",
+        ));
+    }
     if has_executable {
         list.push(
             Item::new(
@@ -685,6 +700,7 @@ fn activated(id: &str, window: &mut Window, cx: &mut App) {
                 crate::game::open_page_with(route, crate::game::PageModal::Repacks, cx);
             }
         }
+        "steam-page" => crate::game::open_steam_page(game.object_id()),
         "favorite" => toggle_favorite(cx),
         "collection-create" => {
             if hydra_core::config::ONLINE_SERVICES && !app::api().is_logged_in() {

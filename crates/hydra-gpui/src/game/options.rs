@@ -925,6 +925,17 @@ impl GamePage {
                     )
                     .into_any_element(),
                 ];
+                if cfg!(windows) && cx.displays().len() > 1 {
+                    // where a game opens is its own choice: moving its window
+                    // would mean touching a running game
+                    rows.push(
+                        panel::words(
+                            tr("game_simple.wrong_screen"),
+                            Some(tr("game_simple.wrong_screen_hint")),
+                        )
+                        .into_any_element(),
+                    );
+                }
                 rows.extend(self.option_shortcuts(&o.shop, &o.object_id, &game));
                 rows.extend(self.option_achievements(&o.shop, &o.object_id, &game, cx));
                 if steam_import {

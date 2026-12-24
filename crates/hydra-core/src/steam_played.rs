@@ -75,6 +75,33 @@ pub fn set_answered(db: &Db, answered: bool) {
     }
 }
 
+/// Whether the account has hours in the game, so it is most likely its own.
+/// Steam keeps no list of what an account owns where other programs may read
+/// it. Reads Steam's file.
+pub fn has_hours(app_id: &str) -> bool {
+    steam_apps::steam_location().is_some_and(|steam| {
+        local_games::steam_playtimes(&steam)
+            .get(app_id)
+            .is_some_and(|played| played.minutes > 0)
+    })
+}
+
+/// Where a game that isn't installed is got from: Steam's install for the
+/// player's own (`steam://install` fails for any other), else its store page,
+/// in the browser when Steam isn't on this PC.
+pub fn get_address(app_id: &str, own: bool, steam_here: bool) -> String {
+    match (steam_here, own) {
+        (true, true) => format!("steam://install/{app_id}"),
+        (true, false) => format!("steam://store/{app_id}"),
+        (false, _) => web_page(app_id),
+    }
+}
+
+/// The game's store page on the web.
+pub fn web_page(app_id: &str) -> String {
+    format!("https://store.steampowered.com/app/{app_id}/")
+}
+
 fn wants_played(db: &Db) -> bool {
     db.get::<bool>(PLAYED_KEY) == Some(true)
 }
@@ -370,6 +397,18 @@ pub fn refresh(db: &Db) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_players_own_games_go_to_steams_install() {
+        assert_eq!(get_address("620", true, true), "steam://install/620");
+        assert_eq!(get_address("620", false, true), "steam://store/620");
+        for own in [true, false] {
+            assert_eq!(
+                get_address("620", own, false),
+                "https://store.steampowered.com/app/620/"
+            );
+        }
+    }
 
     fn db() -> (PathBuf, Db) {
         let path = std::env::temp_dir().join(format!("steam-played-{}", uuid::Uuid::new_v4()));

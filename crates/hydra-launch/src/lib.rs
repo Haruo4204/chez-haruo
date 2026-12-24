@@ -156,7 +156,7 @@ pub fn open_path(path: &str) -> bool {
     if hydra_core::test_mode::block("open path / URL (shell.openPath)") {
         return true;
     }
-    shell_open(path)
+    shell_open(path, false)
 }
 
 /// Opens a path with the desktop's default handler (xdg-open on Linux, open
@@ -251,14 +251,20 @@ pub fn shell_path(path: &str) -> String {
     path
 }
 
+/// `main_screen`: asks Windows for the main screen. A game that picks its own
+/// screen isn't moved.
 #[cfg(windows)]
-fn shell_open(path: &str) -> bool {
+fn shell_open(path: &str, main_screen: bool) -> bool {
     // ShellExecute "open", like double-clicking the file.
     use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
     use windows_sys::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
-    use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_HMONITOR, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide = |text: &std::ffi::OsStr| -> Vec<u16> {
         text.encode_wide().chain(std::iter::once(0)).collect()
@@ -286,6 +292,11 @@ fn shell_open(path: &str) -> bool {
             info.lpFile = target.as_ptr();
             info.lpDirectory = directory.as_ptr();
             info.nShow = SW_SHOWNORMAL;
+            if main_screen {
+                info.fMask |= SEE_MASK_HMONITOR;
+                info.Anonymous.hMonitor =
+                    MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            }
             let opened = ShellExecuteExW(&mut info) != 0;
             if com >= 0 {
                 CoUninitialize();
@@ -339,7 +350,7 @@ fn launch_natively(
     } else if simple {
         // Opened with the desktop's default handler
         #[cfg(windows)]
-        let opened = shell_open(executable);
+        let opened = shell_open(executable, true);
         #[cfg(not(windows))]
         let opened = open_path(executable);
         return if opened {

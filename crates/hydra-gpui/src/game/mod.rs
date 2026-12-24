@@ -58,6 +58,11 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// The game's store page in Steam, or in the browser without Steam.
+pub fn open_steam_page(app_id: &str) {
+    download_flow::get_on_steam(app_id, false);
+}
+
 /// The game page on `route`, opening `modal` once it has loaded.
 pub fn open_page_with(route: crate::nav::GameRoute, modal: PageModal, cx: &mut gpui::App) {
     PENDING_MODAL
@@ -575,6 +580,8 @@ pub struct GamePage {
     steam_install_scanned: bool,
     /// whether Steam has the game installed (read once, steam_install.rs)
     steam_has_game: std::cell::OnceCell<bool>,
+    /// The player has hours in it on Steam.
+    steam_game_is_own: std::cell::OnceCell<bool>,
     /// The favorite heart's fill, pop and burst.
     favorite_fx: crate::components::like_burst::LikeBurst,
     /// The Customization tab's artwork was asked for (assets::prefetch).
@@ -912,6 +919,7 @@ impl GamePage {
             library_action_pending: false,
             steam_install_scanned: false,
             steam_has_game: Default::default(),
+            steam_game_is_own: Default::default(),
             favorite_fx: Default::default(),
             artwork_prefetched: false,
             options: None,
@@ -1994,7 +2002,7 @@ impl Render for GamePage {
             if self.has_source_downloads() {
                 self.open_repacks(cx);
             } else if let Some(app) = self.steam_install_target() {
-                self.install_from_steam(&app, cx);
+                self.get_from_steam(&app, cx);
             }
         }
         if std::mem::take(&mut self.want_focus) {

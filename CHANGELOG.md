@@ -3,6 +3,13 @@
 The newest version is on top. `tools/release/publish.ps1` shows a version's
 lines in the update window, so write them for the people who use the app.
 
+## 1.2.1
+
+- Get it on Steam opens the game's store page, so you can buy it
+- Right-click a Steam game to open its Steam page
+- Games the app starts itself are asked to open on the main screen
+- Opened on the wrong screen? A game's options now say how to move it
+
 ## 1.2.0
 
 - A first start that shows what was found on your PC and brings in your Steam games and hours

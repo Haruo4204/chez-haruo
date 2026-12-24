@@ -683,7 +683,8 @@ impl GamePage {
                 } else if let Some(app_id) = steam_app.clone().filter(|_| choose) {
                     {
                         let has = self.steam_has_game(&app_id);
-                        install_button(app_id, has, self.entry.is_some(), border, cx)
+                        let own = self.steam_game_is_own(&app_id);
+                        install_button(app_id, has, own, border, cx)
                     }
                 } else if choose {
                     // a game from elsewhere: its program on this PC
@@ -838,7 +839,8 @@ impl GamePage {
         } else if let Some(app_id) = steam_app {
             {
                 let has = self.steam_has_game(&app_id);
-                install_button(app_id, has, self.entry.is_some(), border, cx)
+                let own = self.steam_game_is_own(&app_id);
+                install_button(app_id, has, own, border, cx)
             }
         } else {
             // not in the library: Add to library and Open download options;
@@ -926,11 +928,12 @@ fn choose_install_button(border: gpui::Rgba) -> gpui::Stateful<gpui::Div> {
     )
 }
 
-/// "Install on Steam", in Play's place.
+/// "Install on Steam", or "Get it on Steam" for a game that may still have to
+/// be bought, in Play's place.
 fn install_button(
     app_id: String,
     installed: bool,
-    in_library: bool,
+    own: bool,
     border: gpui::Rgba,
     cx: &mut Context<GamePage>,
 ) -> gpui::AnyElement {
@@ -940,7 +943,7 @@ fn install_button(
         Some("steam-logo"),
         Some(crate::app::tr(if installed {
             "game_details.add_to_library"
-        } else if in_library {
+        } else if own {
             "game_simple.install_on_steam"
         } else {
             "game_simple.get_on_steam"
@@ -948,9 +951,7 @@ fn install_button(
         border,
         true,
     )
-    .on_click(
-        cx.listener(move |page: &mut GamePage, _, _, cx| page.install_from_steam(&app_id, cx)),
-    )
+    .on_click(cx.listener(move |page: &mut GamePage, _, _, cx| page.get_from_steam(&app_id, cx)))
     .into_any_element()
 }
 
