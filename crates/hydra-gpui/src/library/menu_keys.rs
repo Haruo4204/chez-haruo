@@ -34,7 +34,7 @@ pub(super) enum MenuAction {
     View(ViewMode),
     Collection(Option<String>),
     CreateCollection,
-    Source(String),
+    Origin(crate::data::Origin),
     InstalledOnly,
     ClearFilters,
     /// The custom sort's "Reset custom order" (its confirmation).
@@ -230,16 +230,13 @@ impl LibraryPage {
                 }
                 crate::services::collection_modals::create_collection_modal(None, cx);
             }
-            MenuAction::Source(source) => {
-                let sources = &mut self.filters.sources;
-                if sources.contains(&source) {
-                    sources.retain(|s| *s != source);
+            MenuAction::Origin(origin) => {
+                let origins = &mut self.filters.origins;
+                if origins.contains(&origin) {
+                    origins.retain(|o| *o != origin);
                 } else {
-                    sources.push(source);
+                    origins.push(origin);
                 }
-                // keep the menu order
-                let order = ["hydra", "steam", "epic"];
-                sources.sort_by_key(|s| order.iter().position(|o| o == s).unwrap_or(9));
                 self.filters_changed(true, true);
             }
             MenuAction::InstalledOnly => {
@@ -248,7 +245,7 @@ impl LibraryPage {
             }
             MenuAction::ClearFilters => {
                 self.filters.collection = None;
-                self.filters.sources.clear();
+                self.filters.origins.clear();
                 self.filters.installed_only = false;
                 self.close_menu(true, window, cx);
                 self.filters_changed(true, true);

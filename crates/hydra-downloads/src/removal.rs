@@ -281,6 +281,10 @@ pub fn delete_game_folder(db: &Db, id: &str, delete_source_archive: bool) -> Res
         if removed {
             game.insert("executablePath".into(), Value::Null);
             game.insert("installedSizeInBytes".into(), Value::Null);
+        } else {
+            // only its installer went: the library still knows where the
+            // installed game came from
+            game.insert("downloadedHere".into(), Value::Bool(true));
         }
     });
     Ok(())

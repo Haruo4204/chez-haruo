@@ -55,6 +55,8 @@ const RETAINED_COVER_BYTES: usize = 48 << 20;
 
 /// Where the measured sizes are kept.
 const SIZES_KEY: &str = "library-game-sizes";
+/// Where the installed games' launchers are kept.
+const STORES_KEY: &str = "library-game-stores";
 
 /// How long a toolbar change waits before the cards follow: past the
 /// menu's check (140ms) and the Show installed only switch (150ms).
@@ -245,6 +247,8 @@ pub struct LibraryPage {
     needs_frame: bool,
     /// The games' sizes by key: the last ones measured, then today's.
     sizes: HashMap<String, u64>,
+    /// The launchers that installed games, by the games' keys, kept the same way.
+    stores: HashMap<String, String>,
     /// The games they were measured for.
     sized: Vec<String>,
     /// What stands above the covers.
@@ -292,6 +296,9 @@ impl LibraryPage {
         .detach();
         let _scale = window.scale_factor();
         let sizes = data::local_storage(&shared.db, SIZES_KEY)
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let stores = data::local_storage(&shared.db, STORES_KEY)
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         // the covers say what runs and what downloads
@@ -364,6 +371,7 @@ impl LibraryPage {
             covers_logged: false,
             needs_frame: false,
             sizes,
+            stores,
             sized: Vec::new(),
             lead: Default::default(),
             home: true,
@@ -401,6 +409,24 @@ impl LibraryPage {
         }
         self.sized = installed.clone();
         let page = cx.entity().downgrade();
+        let (of, there) = (installed.clone(), page.clone());
+        crate::ui_thread::spawn(
+            "library-stores",
+            crate::pages::storage::installed_stores(),
+            move |stores, cx| {
+                let _ = there.update(cx, |page, cx| {
+                    if page.sized != of || page.stores == stores {
+                        return;
+                    }
+                    if let Ok(text) = serde_json::to_string(&stores) {
+                        crate::app::storage_set(STORES_KEY, &text);
+                    }
+                    page.stores = stores;
+                    page.cards_dirty = true;
+                    cx.notify();
+                });
+            },
+        );
         crate::ui_thread::spawn(
             "library-sizes",
             crate::pages::storage::installed_sizes(),
@@ -657,7 +683,7 @@ impl LibraryPage {
             });
             base
         };
-        self.shown = data::filter_ordered(&self.ordered, &self.filters);
+        self.shown = data::filter_ordered(&self.ordered, &self.filters, &self.stores);
         self.shown_keys = self
             .shown
             .iter()
@@ -2386,15 +2412,14 @@ impl LibraryPage {
 
     fn store_filters(&self) {
         let f = &self.filters;
-        // (an old "steam_library" category reads as its source once)
-        crate::app::storage_remove("library-category");
+        let origins: Vec<&str> = f.origins.iter().map(|origin| origin.id()).collect();
         match &f.collection {
             Some(id) => crate::app::storage_set("library-collection", id),
             None => crate::app::storage_remove("library-collection"),
         }
         crate::app::storage_set(
             "library-sources",
-            &serde_json::to_string(&f.sources).unwrap_or_default(),
+            &serde_json::to_string(&origins).unwrap_or_default(),
         );
         crate::app::storage_set(
             "library-installed-only",
@@ -2402,24 +2427,15 @@ impl LibraryPage {
         );
     }
 
-    /// Filters are active: a collection, a library shown in the
-    /// menu, or installed only (the trigger's dot and the menu's Clear
-    /// filters).
+    /// Filters are active: a collection, where the games came from, or
+    /// installed only (the trigger's dot and the menu's Clear filters).
     fn filters_active(&self) -> bool {
         let f = &self.filters;
-        if f.collection.is_some() || f.installed_only {
-            return true;
-        }
-        // (the library scans only when a library is chosen)
-        let sources = !f.sources.is_empty() && {
-            let (available, has_imported) = data::available_sources(&self.groups);
-            has_imported && f.sources.iter().any(|s| available.contains(&s.as_str()))
-        };
-        sources
+        f.collection.is_some() || f.installed_only || !f.origins.is_empty()
     }
 
-    /// The Filters menu in the toolbar: collections, libraries (Steam/Epic
-    /// imports), installed only, clear filters.
+    /// The Filters menu in the toolbar: collections, where the games
+    /// came from, installed only, clear filters.
     fn filters_menu(
         &mut self,
         now: Instant,
@@ -2443,14 +2459,6 @@ impl LibraryPage {
         let collections = crate::services::collections::entity(cx)
             .map(|c| c.read(cx).items.clone())
             .unwrap_or_default();
-        let (available, has_imported) = data::available_sources(&self.groups);
-        let show_sources = has_imported;
-        let effective_sources: Vec<String> = f
-            .sources
-            .iter()
-            .filter(|s| available.contains(&s.as_str()))
-            .cloned()
-            .collect();
         let filters_active = self.filters_active();
 
         let label = menu_surface::section_label;
@@ -2630,39 +2638,41 @@ impl LibraryPage {
         .on_click(cx.listener(move |this, _, window, cx| {
             this.run_menu_action(menu_keys::MenuAction::CreateCollection, window, cx)
         }));
-        let sources = show_sources.then(|| {
-            available
-                .iter()
-                .map(|s| {
-                    let source = s.to_string();
-                    let glyph = match *s {
-                        "steam" => ("bi-steam", 14.),
-                        "epic" => ("epic-integration-logo", 14.),
-                        _ => ("hydra-source", 16.),
-                    };
-                    let i = entries.len();
-                    entries.push((
-                        tr(&format!("library.library_{s}")),
-                        menu_keys::MenuAction::Source(source.clone()),
-                    ));
-                    item(
-                        i,
-                        SharedString::from(format!("source-{s}")),
-                        Some(glyph),
-                        tr(&format!("library.library_{s}")),
-                        None,
-                        Some(effective_sources.iter().any(|e| e == s)),
-                        false,
-                    )
-                    .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(i, *h, cx)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let action = menu_keys::MenuAction::Source(source.clone());
-                        this.run_menu_action(action, window, cx)
-                    }))
-                    .into_any_element()
-                })
-                .collect::<Vec<_>>()
-        });
+        let origins: Vec<gpui::AnyElement> = data::Origin::ALL
+            .into_iter()
+            .map(|origin| {
+                let glyph = match origin {
+                    data::Origin::Store => "apps",
+                    data::Origin::Download => "download",
+                    data::Origin::Other => "file-directory",
+                };
+                let count = self
+                    .groups
+                    .iter()
+                    .filter(|g| data::origin(g, &self.stores) == origin)
+                    .count();
+                let text = tr(&format!("library.from_{}", origin.id()));
+                let i = entries.len();
+                entries.push((
+                    menu_keys::with_count(&text, Some(count)),
+                    menu_keys::MenuAction::Origin(origin),
+                ));
+                item(
+                    i,
+                    SharedString::from(format!("origin-{}", origin.id())),
+                    Some((glyph, 16.)),
+                    text,
+                    Some(count),
+                    Some(f.origins.contains(&origin)),
+                    false,
+                )
+                .on_hover(cx.listener(move |this, h: &bool, _, cx| this.menu_hover(i, *h, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_menu_action(menu_keys::MenuAction::Origin(origin), window, cx)
+                }))
+                .into_any_element()
+            })
+            .collect();
         // the Show installed only switch
         let installed = f.installed_only;
         let switch_at = entries.len();
@@ -2789,11 +2799,9 @@ impl LibraryPage {
             .child(label(tr("library.collections")))
             .child(collection_list)
             .when(collections, |d| d.child(create))
-            .when_some(sources, |d, rows| {
-                d.child(separator())
-                    .child(label(tr("sidebar.libraries_label")))
-                    .children(rows)
-            })
+            .child(separator())
+            .child(label(tr("library.from")))
+            .children(origins)
             .child(separator())
             .child(switch)
             .when(filters_active, |d| {

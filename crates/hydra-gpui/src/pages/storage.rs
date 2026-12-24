@@ -210,6 +210,20 @@ pub(crate) fn installed_sizes() -> impl FnOnce() -> HashMap<String, u64> + Send 
     }
 }
 
+/// The launcher of each installed game that surely has one, by key (on a
+/// worker; it reads no sizes).
+pub(crate) fn installed_stores() -> impl FnOnce() -> HashMap<String, String> + Send + 'static {
+    let inputs = inputs(&app::library());
+    let downloads_folder = downloads_folder();
+    move || {
+        locate(&inputs, downloads_folder)
+            .into_iter()
+            .filter(|game| game.kind == Kind::Installed && game.store_certain)
+            .filter_map(|game| Some((game.key, game.store?.name().to_string())))
+            .collect()
+    }
+}
+
 /// The folder downloads go to by default, if one was chosen.
 fn downloads_folder() -> Option<PathBuf> {
     app::preferences()

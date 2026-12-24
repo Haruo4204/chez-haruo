@@ -438,6 +438,9 @@ pub struct Game {
     pub drive: char,
     pub kind: Kind,
     pub store: Option<Store>,
+    /// The launcher's own record or folder says so, not just files a copy of
+    /// its game would have too.
+    pub store_certain: bool,
     pub uninstall: Option<Uninstall>,
     /// The folder a move takes.
     pub relocate: Result<PathBuf, Blocked>,
@@ -571,6 +574,7 @@ pub fn locate(
                     drive,
                     kind: Kind::Download,
                     store: if epic { Some(Store::Epic) } else { store },
+                    store_certain: epic || store.is_some(),
                     uninstall: ((epic || store.is_none()) && place.is_ours_to_change())
                         .then_some(Uninstall::Download),
                     relocate: Err(Blocked::NotInstalled),
@@ -647,6 +651,7 @@ fn add_installed(
         .find(|app| input.shop == "steam" && app.app_id == input.object_id)
         .or_else(|| apps().next());
     let mut store = environment.store_of(program);
+    let store_certain = store.is_some() || epic_download;
     let folder = if let Some(app) = steam_app {
         Some(app.install_directory.clone())
     } else if let Some(own) = own {
@@ -717,6 +722,7 @@ fn add_installed(
         drive,
         kind: Kind::Installed,
         store,
+        store_certain,
         uninstall,
         relocate,
         nested: false,

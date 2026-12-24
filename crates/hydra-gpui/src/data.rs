@@ -1,7 +1,7 @@
 //! The library data, read and shaped by hydra-core, and the page-level glue:
 //! filters, the card fields, the art plan.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -98,7 +98,8 @@ impl ViewMode {
 pub struct PageFilters {
     pub sort_by: SortBy,
     pub view: ViewMode,
-    pub sources: Vec<String>,
+    /// Where the games came from; none chosen shows them all.
+    pub origins: Vec<Origin>,
     pub installed_only: bool,
     pub collection: Option<String>,
     pub query: String,
@@ -107,29 +108,18 @@ pub struct PageFilters {
 impl PageFilters {
     /// The library page's filters saved in `localStorage`.
     pub fn stored(db: &Db) -> Self {
-        let stored_category = local_storage(db, "library-category");
-        let sources = if stored_category.as_deref() == Some("steam_library") {
-            vec!["steam".to_string()]
-        } else {
-            let sources = parse_list(local_storage(db, "library-sources"));
-            let known: Vec<String> = ["hydra", "steam", "epic"]
-                .iter()
-                .filter(|s| sources.iter().any(|v| v == *s))
-                .map(|s| s.to_string())
-                .collect();
-            if !known.is_empty() && known.len() < 3 {
-                known
-            } else {
-                Vec::new()
-            }
-        };
+        let chosen = parse_list(local_storage(db, "library-sources"));
+        let origins = Origin::ALL
+            .into_iter()
+            .filter(|origin| chosen.iter().any(|id| id == origin.id()))
+            .collect();
         let view = ViewMode::parse(&local_storage(db, "library-view-mode").unwrap_or_default());
         PageFilters {
             sort_by: local_storage(db, "library-sort-by")
                 .map(|v| SortBy::parse(&v))
                 .unwrap_or(SortBy::TitleAsc),
             view,
-            sources,
+            origins,
             installed_only: local_storage(db, "library-installed-only").as_deref() == Some("true"),
             collection: local_storage(db, "library-collection").filter(|c| !c.is_empty()),
             query: String::new(),
@@ -152,69 +142,84 @@ pub fn fuzzy_matches(title: &str, query: &str) -> bool {
     query_chars.peek().is_none()
 }
 
-/// The library's sources (hydra always) and whether any game is imported.
-pub fn available_sources(groups: &[Rc<Presentation>]) -> (Vec<&'static str>, bool) {
-    available_sources_rc(groups)
+/// Where a game came from, as far as this PC can tell. It says nothing about
+/// what was paid.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Origin {
+    /// Steam, Epic, Riot and the like installed it.
+    Store,
+    /// This app downloaded it from one of the user's sources.
+    Download,
+    /// Found in a folder, or added by hand.
+    Other,
 }
 
-fn available_sources_rc(groups: &[Rc<Presentation>]) -> (Vec<&'static str>, bool) {
-    let mut set = HashSet::from(["hydra"]);
-    let mut imported = false;
-    for group in groups {
-        for member in &group.members {
-            set.insert(library::game_source(member));
-            if member.0.get("hasActiveSteamImport") == Some(&Value::Bool(true))
-                || (member.shop() == "epic" && member.flag("hasActiveEpicImport"))
-            {
-                imported = true;
-            }
+impl Origin {
+    pub const ALL: [Origin; 3] = [Origin::Store, Origin::Download, Origin::Other];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Origin::Store => "store",
+            Origin::Download => "download",
+            Origin::Other => "other",
         }
     }
-    (
-        ["hydra", "steam", "epic"]
-            .into_iter()
-            .filter(|s| set.contains(s))
-            .collect(),
-        imported,
-    )
 }
 
-fn filter_rc(games: &[Rc<Presentation>], sources: &[String]) -> Vec<Rc<Presentation>> {
-    games
-        .iter()
-        .filter(|p| {
-            sources.is_empty()
-                || p.members
-                    .iter()
-                    .any(|m| sources.iter().any(|s| s == library::game_source(m)))
+/// `stores`: the launcher of each installed game that has one, by key
+/// (`pages::storage::installed_stores`).
+pub fn origin(group: &Presentation, stores: &HashMap<String, String>) -> Origin {
+    let store = |m: &library::LibraryGame| stores.get(&m.identity_key()).map(String::as_str);
+    let any = |test: &dyn Fn(&library::LibraryGame) -> bool| group.members.iter().any(test);
+    // a downloaded installer can leave the same records as a store's own, but
+    // not in Steam's library
+    if any(&|m| store(m) == Some("Steam") || from_epic(m)) {
+        Origin::Store
+    } else if any(&downloaded_here) {
+        Origin::Download
+    } else if any(&|m| store(m).is_some() || library::game_source(m) != "hydra") {
+        Origin::Store
+    } else {
+        Origin::Other
+    }
+}
+
+fn from_epic(game: &library::LibraryGame) -> bool {
+    game.download()
+        .and_then(|d| d.get("downloader"))
+        .and_then(Value::as_i64)
+        == Some(hydra_core::repacks::Downloader::Epic as i64)
+}
+
+/// The app downloaded it, or is about to. A download given up halfway doesn't
+/// count.
+fn downloaded_here(game: &library::LibraryGame) -> bool {
+    game.flag("downloadedHere")
+        || game.download().is_some_and(|download| {
+            download.get("status").and_then(Value::as_str) != Some("removed")
+                || download.get("progress").and_then(Value::as_f64) >= Some(1.0)
         })
-        .cloned()
-        .collect()
 }
 
 /// The library page's filters, minus the hidden-games collection (that needs
 /// the account's hidden list), over cards already sorted (the page sorts
 /// them, by the chosen sort or the custom order).
-pub fn filter_ordered(groups: &[Rc<Presentation>], f: &PageFilters) -> Vec<Rc<Presentation>> {
-    let (available, has_imported) = available_sources_rc(groups);
-    let effective_sources: Vec<String> = if has_imported {
-        f.sources
-            .iter()
-            .filter(|s| available.contains(&s.as_str()))
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mut base: Vec<Rc<Presentation>> = groups.to_vec();
+pub fn filter_ordered(
+    groups: &[Rc<Presentation>],
+    f: &PageFilters,
+    stores: &HashMap<String, String>,
+) -> Vec<Rc<Presentation>> {
+    let mut out: Vec<Rc<Presentation>> = groups.to_vec();
     match f.collection.as_deref() {
-        Some(FAVORITES_COLLECTION_ID) => base.retain(|g| g.game.flag("favorite")),
+        Some(FAVORITES_COLLECTION_ID) => out.retain(|g| g.game.flag("favorite")),
         Some(HIDDEN_COLLECTION_ID) | None => {}
         Some(collection) => {
-            base.retain(|g| g.game.collection_ids().iter().any(|id| id == collection))
+            out.retain(|g| g.game.collection_ids().iter().any(|id| id == collection))
         }
     }
-    let mut out = filter_rc(&base, &effective_sources);
+    if !f.origins.is_empty() {
+        out.retain(|g| f.origins.contains(&origin(g, stores)));
+    }
     if f.installed_only {
         out.retain(|g| g.game.is_installed());
     }
@@ -646,5 +651,64 @@ impl Shared {
     /// The live language (Settings can change it).
     pub fn tr(&self, key: &str) -> SharedString {
         crate::app::i18n().t(key).into()
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn group(fields: Value) -> Presentation {
+        let mut game = library::LibraryGame::default();
+        game.set("shop", json!("steam"));
+        game.set("objectId", json!("1"));
+        for (key, value) in fields.as_object().unwrap() {
+            game.set(key, value.clone());
+        }
+        Presentation {
+            members: vec![game.clone()],
+            game,
+            operational: 0,
+            catalogue_shop: "steam".into(),
+            catalogue_object_id: "1".into(),
+        }
+    }
+
+    fn told(fields: Value, store: Option<&str>) -> Origin {
+        let group = group(fields);
+        let stores = store
+            .map(|s| (group.game.identity_key(), s.to_string()))
+            .into_iter()
+            .collect();
+        origin(&group, &stores)
+    }
+
+    #[test]
+    fn stores_downloads_and_the_rest_are_told_apart() {
+        let done = json!({"download": {"status": "complete", "progress": 1}});
+        assert_eq!(told(json!({}), Some("Steam")), Origin::Store);
+        assert_eq!(told(json!({}), Some("Riot Games")), Origin::Store);
+        assert_eq!(told(json!({}), None), Origin::Other);
+        assert_eq!(told(done.clone(), None), Origin::Download);
+        // its installer may write a store's record
+        assert_eq!(told(done.clone(), Some("GOG")), Origin::Download);
+        // the copy that runs is Steam's
+        assert_eq!(told(done, Some("Steam")), Origin::Store);
+    }
+
+    #[test]
+    fn a_download_is_remembered_once_it_finished() {
+        let removed =
+            |progress: f64| json!({"download": {"status": "removed", "progress": progress}});
+        assert_eq!(told(removed(1.0), None), Origin::Download);
+        assert_eq!(told(removed(0.4), None), Origin::Other);
+        assert_eq!(
+            told(json!({"downloadedHere": true}), None),
+            Origin::Download
+        );
+        let epic = hydra_core::repacks::Downloader::Epic as i64;
+        let epic = json!({"download": {"status": "complete", "downloader": epic}});
+        assert_eq!(told(epic, None), Origin::Store);
     }
 }
