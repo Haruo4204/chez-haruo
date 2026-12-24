@@ -93,10 +93,10 @@ const NAV_ARROW_SIZE: f32 = 28.0;
 const NAV_ARROW_GAP: f32 = 2.0;
 /// The window's width from which the name stands in full.
 const WORD_FROM: f32 = 1290.0;
-/// The logo's rising sun.
+/// The rising sun in the name, the screen of the cabinet.
 const SUN: u32 = 0xf39bb0;
 
-/// The 8-bit logo, two pixels to a cell: the whole name, or its H.
+/// The 8-bit logo, two pixels to a cell: the whole name, or the cabinet.
 fn logo(word: bool) -> gpui::AnyElement {
     let (letters, sun, w, h) = if word {
         ("brand-word", "brand-word-sun", 152., 16.)

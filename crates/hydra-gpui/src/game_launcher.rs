@@ -909,7 +909,7 @@ impl Render for GameLauncher {
                         svg()
                             .path(icon("hydra-logo"))
                             .w(px(28.))
-                            .h(px(26.))
+                            .h(px(32.))
                             .text_color(theme::with_alpha(hex(theme::BODY), 0.6)),
                     ),
             )
