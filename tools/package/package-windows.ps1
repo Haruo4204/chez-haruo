@@ -30,7 +30,9 @@
 # -WithLegendary: tools/package/prepare-legendary.py downloads and verifies it.
 #
 # Usage (from anywhere):
-#   powershell -File tools/package/package-windows.ps1 [-OutDir <dir>] [-TargetDir <dir>] [-SkipBuild] [-DebugBuild] [-WithLegendary] [-LicensesHtml <path>]
+#   powershell -File tools/package/package-windows.ps1 [-OutDir <dir>] [-TargetDir <dir>] [-SkipBuild] [-DebugBuild] [-WithLegendary] [-Setup] [-LicensesHtml <path>]
+#   -Setup also makes Chez-Haruo-Setup-<version>.exe (packaging/windows/setup.iss,
+#   with Inno Setup 7).
 #   -DebugBuild packages target\debug\hydra.exe (build or not): for checking
 #   the packaging itself, never for sharing.
 param(
@@ -39,6 +41,7 @@ param(
   [switch]$SkipBuild,
   [switch]$DebugBuild,
   [switch]$WithLegendary,
+  [switch]$Setup,
   [string]$LicensesHtml = ""
 )
 $profileDir = if ($DebugBuild) { "debug" } else { "release" }
@@ -257,3 +260,13 @@ $zip = Join-Path $OutDir "$name.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path $app -DestinationPath $zip
 "{0} ({1:N0} MB)" -f $zip, ((Get-Item $zip).Length / 1MB)
+
+if ($Setup) {
+  $compiler = @("$env:LOCALAPPDATA\Programs", ${env:ProgramFiles}, ${env:ProgramFiles(x86)}) |
+    ForEach-Object { Join-Path $_ "Inno Setup 7\ISCC.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $compiler) { throw "Inno Setup 7 isn't installed (https://jrsoftware.org/isdl.php)" }
+  & $compiler /Q "/DVersion=$version" "/DSource=$app" "/DOutDir=$OutDir" (Join-Path $repo "packaging\windows\setup.iss")
+  if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)" }
+  $installer = Join-Path $OutDir "Chez-Haruo-Setup-$version.exe"
+  "{0} ({1:N0} MB)" -f $installer, ((Get-Item $installer).Length / 1MB)
+}

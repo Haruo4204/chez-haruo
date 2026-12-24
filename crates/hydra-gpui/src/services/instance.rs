@@ -26,6 +26,35 @@ pub enum Lock {
     Forwarded,
 }
 
+/// What setup starts the app with, to have the open one quit.
+pub const QUIT: &str = "--quit";
+
+/// Asks the open app to quit and waits until it did. False when it is still
+/// open after `patience`.
+pub fn quit_running(user_data: &Path, patience: std::time::Duration) -> bool {
+    let name = socket_name(user_data);
+    let connect = || {
+        let name = name.as_str().to_ns_name::<GenericNamespaced>().ok()?;
+        Stream::connect(name).ok()
+    };
+    let Some(mut stream) = connect() else {
+        return true;
+    };
+    let _ = stream.write_all(format!("[\"{QUIT}\"]\n").as_bytes());
+    let _ = stream.flush();
+    drop(stream);
+    let until = std::time::Instant::now() + patience;
+    while std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if connect().is_none() {
+            // it lets go of its files right after
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            return true;
+        }
+    }
+    false
+}
+
 /// Call before opening the database. `on_args` runs on the listener thread.
 pub fn acquire(
     user_data: &Path,

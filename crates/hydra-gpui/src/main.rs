@@ -158,6 +158,7 @@ fn parse_args() -> Args {
                 })
             }
             "--hidden" => args.hidden = true,
+            services::instance::QUIT => {}
             // the updater's restart (services::app_update::wait_for_previous)
             "--updated-from" => {
                 it.next();
@@ -233,6 +234,11 @@ fn main() {
     // the single-instance lock: a second launch on this data folder hands
     // its arguments (a link, --hidden) to the running app and exits
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.iter().any(|arg| arg == services::instance::QUIT) {
+        let patience = std::time::Duration::from_secs(30);
+        let closed = services::instance::quit_running(&user_data, patience);
+        std::process::exit(if closed { 0 } else { 1 });
+    }
     let restarted = hydra_update::apply::restarted(&raw_args);
     // started by the updater: the old build lets go of the lock first
     services::app_update::wait_for_previous(&raw_args);
@@ -538,6 +544,8 @@ fn main() {
                 test_script::run(cx);
             }
             services::deeplink::register_protocol();
+            #[cfg(windows)]
+            std::thread::spawn(services::app_update::refresh_installed_version);
             services::notify::register_identity();
             services::autolaunch::sync();
             // before quitting: save the social windows' session (the windows

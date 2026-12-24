@@ -69,6 +69,10 @@ pub fn is_background(uri: Option<&str>) -> bool {
 /// A second instance started: bring the window up unless the link runs in
 /// the background, then handle the link.
 pub fn on_second_instance(args: Vec<String>, cx: &mut App) {
+    if args.iter().any(|arg| arg == super::instance::QUIT) {
+        super::quit::request(cx, false);
+        return;
+    }
     let link = find(&args);
     if !is_background(link.as_deref()) {
         show_main_window(cx);

@@ -120,6 +120,33 @@ const GAME_CHECK: Duration = Duration::from_secs(30);
 /// How much of the release's notes the popup shows.
 const NOTES_LENGTH: usize = 900;
 
+/// Windows lists the version setup installed. After an update from inside the
+/// app, that entry gets the new one.
+#[cfg(windows)]
+pub fn refresh_installed_version() {
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
+    // AppId in packaging/windows/setup.iss
+    const ENTRY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{7B0C2F5E-3D1A-4C86-9E47-51A8D0C6B2F9}_is1";
+    let Ok(entry) =
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(ENTRY, KEY_READ | KEY_SET_VALUE)
+    else {
+        return;
+    };
+    let folder: String = entry.get_value("InstallLocation").unwrap_or_default();
+    let ours = std::env::current_exe().is_ok_and(|exe| {
+        exe.parent().is_some_and(|dir| {
+            dir.to_string_lossy()
+                .eq_ignore_ascii_case(folder.trim_end_matches('\\'))
+        })
+    });
+    let version = hydra_core::config::app_version();
+    let listed: String = entry.get_value("DisplayVersion").unwrap_or_default();
+    if ours && listed != version {
+        let _ = entry.set_value("DisplayVersion", &version.to_string());
+    }
+}
+
 /// Right after the single-instance lock: counts this start against the last
 /// install, which is rolled back once it failed too often. True when the old
 /// build was started instead: exit at once.
