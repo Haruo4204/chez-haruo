@@ -324,11 +324,12 @@ pub fn opener(compact: bool, cx: &App) -> Option<AnyElement> {
         .iter()
         .filter(|friend| friend.presence.state != State::Offline)
         .collect();
-    let signed_in = friends.phase != Phase::SignedOut;
     let waits = friends.list.incoming.len();
     let says: SharedString = match add::waiting(waits) {
         Some(waiting) => waiting,
-        None if signed_in => tr_with("friends.here", &[("count", (here.len() as i64).into())]),
+        None if friends.phase == Phase::Ready => {
+            tr_with("friends.here", &[("count", (here.len() as i64).into())])
+        }
         None => tr("friends.title"),
     };
     let ground = key::plain();
@@ -370,7 +371,7 @@ pub fn opener(compact: bool, cx: &App) -> Option<AnyElement> {
                     .text_color(ink),
             )
         })
-        .when(signed_in, |d| {
+        .when(friends.phase == Phase::Ready, |d| {
             d.child(pixel(22.).child(here.len().to_string()))
         })
         .when(waits > 0, |d| {

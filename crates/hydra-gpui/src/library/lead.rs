@@ -445,7 +445,7 @@ impl LibraryPage {
                     .top_0()
                     .bottom_0()
                     .w(px(words))
-                    .p(px(if height < 380.0 { 28. } else { 36. }))
+                    .p(px(if height < 380.0 { 24. } else { 36. }))
                     .flex()
                     .flex_col()
                     .justify_between()
@@ -454,7 +454,7 @@ impl LibraryPage {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(14.))
+                            .gap(px(if height < 380.0 { 8. } else { 14. }))
                             .child(
                                 div()
                                     .font_family(theme::PIXEL)
@@ -479,7 +479,7 @@ impl LibraryPage {
                     .child(play_button(
                         "keep-playing-play".into(),
                         group,
-                        68.0,
+                        if height < 380.0 { 56.0 } else { 68.0 },
                         true,
                         running,
                     )),

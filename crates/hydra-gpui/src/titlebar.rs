@@ -133,6 +133,8 @@ const UPDATE_ROOM: f32 = 120.0;
 const UPDATE_ROOM_NARROW: f32 = 32.0;
 /// The window's width from which the indicator keeps its words.
 const UPDATE_WORDS_FROM: f32 = 1100.0;
+/// The room under which the menu's entries stand closer together.
+const TIGHT_BELOW: f32 = 960.0;
 
 pub struct TitleBar {
     shared: Rc<Shared>,
@@ -288,6 +290,7 @@ impl TitleBar {
     fn menu(
         &mut self,
         compact: bool,
+        tight: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -367,7 +370,13 @@ impl TitleBar {
                 .id(path)
                 .occlude()
                 .h(px(44.))
-                .px(px(if compact { 8. } else { 14. }))
+                .px(px(if tight {
+                    5.
+                } else if compact {
+                    8.
+                } else {
+                    14.
+                }))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -398,7 +407,7 @@ impl TitleBar {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.))
+            .gap(px(if tight { 1. } else { 4. }))
             .children(entries)
             .into_any_element()
     }
@@ -720,10 +729,12 @@ impl Render for TitleBar {
             free
         };
         let wide = free > 1240.;
+        let tight = free < TIGHT_BELOW;
+        let apart = if tight { 8. } else { 12. };
         let friends = (has_friends && !on_friends)
             .then(|| crate::friends::panel::opener(!wide, cx))
             .flatten();
-        let menu = self.menu(!wide, window, cx);
+        let menu = self.menu(!wide, tight, window, cx);
         let install = self.install_button(!wide);
 
         let nav = div()
@@ -1003,8 +1014,8 @@ impl Render for TitleBar {
                     .child(nav)
                     .child(field),
             )
-            .child(div().flex_none().pr(px(12.)).child(install))
-            .children(friends.map(|friends| div().flex_none().pr(px(12.)).child(friends)))
+            .child(div().flex_none().pr(px(apart)).child(install))
+            .children(friends.map(|friends| div().flex_none().pr(px(apart)).child(friends)))
             .when(self.signed_in, |bar| {
                 let route = self.route.clone();
                 bar.child(feedback_button(route))

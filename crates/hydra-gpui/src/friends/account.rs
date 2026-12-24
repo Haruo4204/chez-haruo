@@ -299,13 +299,21 @@ impl Render for Account {
             .into_any_element();
         }
         if friends.list.me.name.is_empty() {
-            let failed = friends.phase == Phase::Failed;
-            let says = if failed {
-                "friends.failed"
-            } else {
-                "friends.loading"
-            };
-            return quiet(tr(says)).into_any_element();
+            if friends.phase != Phase::Failed {
+                return quiet(tr("friends.loading")).into_any_element();
+            }
+            return super::notice(
+                tr("friends.failed"),
+                tr("friends.failed_hint"),
+                button("account-retry", ButtonTheme::Primary)
+                    .label(tr("friends.try_again"))
+                    .on_click(|_, _, cx| {
+                        if let Some(friends) = service::entity(cx) {
+                            friends.update(cx, |friends, cx| friends.retry(cx));
+                        }
+                    }),
+            )
+            .into_any_element();
         }
         let me = friends.list.me.clone();
         let group = |title: &str, inside: AnyElement| {

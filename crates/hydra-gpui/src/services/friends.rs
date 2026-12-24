@@ -226,7 +226,12 @@ fn tell_games(cx: &mut App) {
     if (friends.games.as_ref()).is_some_and(|(_, at)| at.elapsed() < GAMES_EVERY) {
         return;
     }
-    let mut games: Games = app::library()
+    let library = app::library();
+    // not read yet: nothing is told, instead of that there are no games
+    if library.is_empty() {
+        return;
+    }
+    let mut games: Games = library
         .iter()
         .filter_map(|group| {
             let (game, title) = friends::shown_game(&group.game.0)?;
@@ -479,7 +484,10 @@ impl Friends {
             if let Err(error) = answer {
                 toast::error(crate::friends::why(&error), cx);
             }
-            let _ = weak.update(cx, |friends, cx| friends.read(cx));
+            let _ = weak.update(cx, |friends, cx| {
+                friends.read(cx);
+                friends.read_blocked(cx);
+            });
         });
     }
 

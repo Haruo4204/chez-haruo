@@ -388,7 +388,10 @@ pub fn part_ways(person: &Person, block: bool, cx: &mut App) {
                             Err(error) => toast::error(super::why(&error), cx),
                         }
                         if let Some(friends) = service::entity(cx) {
-                            friends.update(cx, |friends, cx| friends.read(cx));
+                            friends.update(cx, |friends, cx| {
+                                friends.read(cx);
+                                friends.read_blocked(cx);
+                            });
                         }
                     },
                 );
