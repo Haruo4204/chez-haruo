@@ -6,7 +6,8 @@ use crate::components::checkbox::checkbox;
 use crate::components::focus;
 use crate::components::select::SelectOption;
 
-const SORTS: [(SortBy, &str); 7] = [
+const SORTS: [(SortBy, &str); 8] = [
+    (SortBy::ForYou, "library.sort_for_you"),
     (SortBy::TitleAsc, "library.sort_title_asc"),
     (SortBy::RecentlyPlayed, "library.recently_played"),
     (SortBy::MostPlayed, "library.sort_most_played"),

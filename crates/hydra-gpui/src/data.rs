@@ -117,7 +117,7 @@ impl PageFilters {
         PageFilters {
             sort_by: local_storage(db, "library-sort-by")
                 .map(|v| SortBy::parse(&v))
-                .unwrap_or(SortBy::TitleAsc),
+                .unwrap_or(SortBy::ForYou),
             view,
             origins,
             installed_only: local_storage(db, "library-installed-only").as_deref() == Some("true"),

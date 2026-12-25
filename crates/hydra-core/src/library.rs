@@ -921,6 +921,9 @@ pub fn group_library_games(games: &[LibraryGame], running_ids: &[String]) -> Vec
 /// Sort options of the library display menu and the sidebar filter menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortBy {
+    /// In groups by what is played (`for_you`; the page sorts it, the
+    /// comparator falls back to title order).
+    ForYou,
     TitleAsc,
     TitleDesc,
     RecentlyPlayed,
@@ -935,6 +938,7 @@ pub enum SortBy {
 impl SortBy {
     pub fn parse(value: &str) -> Self {
         match value {
+            "for_you" => SortBy::ForYou,
             "title_desc" => SortBy::TitleDesc,
             "recently_played" => SortBy::RecentlyPlayed,
             "most_played" => SortBy::MostPlayed,
@@ -946,6 +950,7 @@ impl SortBy {
     }
     pub fn as_str(self) -> &'static str {
         match self {
+            SortBy::ForYou => "for_you",
             SortBy::TitleAsc => "title_asc",
             SortBy::TitleDesc => "title_desc",
             SortBy::RecentlyPlayed => "recently_played",
@@ -1005,7 +1010,7 @@ pub fn compare_presentations(a: &Presentation, b: &Presentation, sort_by: SortBy
             SortBy::Achievements => Some(achievement_rate(a, b)),
             SortBy::InstalledFirst => Some(b.is_installed().cmp(&a.is_installed())),
             SortBy::TitleDesc => return compare_titles(b.title(), a.title()),
-            SortBy::TitleAsc | SortBy::Custom => Some(Ordering::Equal),
+            SortBy::TitleAsc | SortBy::ForYou | SortBy::Custom => Some(Ordering::Equal),
         };
         match first {
             // An undecided comparison counts as equal, with no title fallback.

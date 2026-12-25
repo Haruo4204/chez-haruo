@@ -22,6 +22,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Transformation, Window, canvas, div,
     prelude::*, px, radians, svg,
 };
+use hydra_core::for_you::Place;
 use hydra_core::library::{Presentation, SortBy};
 use hydra_media::images::Loader;
 
@@ -42,6 +43,7 @@ use crate::theme::{self, Tween, black, ease, hex, white};
 
 mod custom_order;
 mod drag;
+mod for_you_order;
 pub(crate) mod lead;
 mod lists;
 mod order_saves;
@@ -89,8 +91,8 @@ struct Grid {
     row_step: f32,
     /// Where the covers start in the scrolled content.
     lead: f32,
-    /// The installed games' cards when both kinds show, else 0 (sections.rs).
-    installed: usize,
+    /// What the covers stand in, each part under a heading (sections.rs).
+    parts: sections::Parts,
     /// The main page's parts, in place of the covers.
     home: Option<lead::Home>,
     rows: usize,
@@ -176,9 +178,12 @@ pub struct LibraryPage {
     /// drag reorders.
     ordered: Vec<Rc<Presentation>>,
     shown: Vec<Rc<Presentation>>,
-    /// How many of them, from the first, are installed; 0 when they aren't
-    /// parted from the others.
-    installed: usize,
+    /// The parts they stand in (sections.rs).
+    parts: sections::Parts,
+    /// The "For you" order of this run (`for_you_order`).
+    for_you: Vec<Place>,
+    /// The covers were shown in it: from then on it only takes in new games.
+    for_you_shown: bool,
     /// Each shown card's `shop:objectId`, and each key's place.
     shown_keys: Vec<String>,
     shown_index: HashMap<String, usize>,
@@ -342,7 +347,9 @@ impl LibraryPage {
             filters,
             ordered: Vec::new(),
             shown: Vec::new(),
-            installed: 0,
+            parts: Default::default(),
+            for_you: Vec::new(),
+            for_you_shown: false,
             shown_keys: Vec::new(),
             shown_index: HashMap::new(),
             custom_order: Vec::new(),
@@ -395,6 +402,7 @@ impl LibraryPage {
     pub fn set_library(&mut self, groups: Vec<Presentation>, _len: usize, cx: &mut Context<Self>) {
         self.groups = groups.into_iter().map(Rc::new).collect();
         self.lead.read(&self.groups);
+        self.order_for_you();
         self.loading = false;
         self.info_cache.clear();
         self.cards_dirty = true;
@@ -691,6 +699,8 @@ impl LibraryPage {
                 Some(order) => custom_order::sort_groups(base, order),
                 None => custom_order::sort_groups(base, &self.saved_order()),
             }
+        } else if self.filters.sort_by == SortBy::ForYou {
+            self.sort_for_you(base)
         } else {
             let mut base = base;
             base.sort_by(|a, b| {
@@ -699,7 +709,12 @@ impl LibraryPage {
             base
         };
         let shown = data::filter_ordered(&self.ordered, &self.filters, &self.stores);
-        (self.shown, self.installed) = sections::part(shown, |g| g.game.is_playable());
+        (self.shown, self.parts) = if self.filters.sort_by == SortBy::ForYou {
+            let parts = sections::Parts::grouped(&self.for_you_groups(&shown));
+            (shown, parts)
+        } else {
+            sections::part(shown, |g| g.game.is_playable())
+        };
         self.shown_keys = self
             .shown
             .iter()
@@ -800,21 +815,25 @@ impl LibraryPage {
         };
         let row_step = card_h + caption + GAP;
         let home = self.home_places(content_w - GAP, viewport);
-        let installed = if home.is_some() { 0 } else { self.installed };
-        let lead = home.map_or(lead::ALL_TOP, |home| home.end);
-        // the heading over the installed games, and the one between
-        let headings = if installed > 0 {
-            sections::HEADING
+        let parts = if home.is_some() {
+            Default::default()
         } else {
-            0.0
+            self.parts
         };
-        let lead = lead + headings;
+        let lead = home.map_or(lead::ALL_TOP, |home| home.end);
+        // the first part's heading stands in the lead, the others between
+        let first = if parts.is_empty() {
+            0.0
+        } else {
+            sections::HEADING
+        };
+        let lead = lead + first;
         let rows = if home.is_some() {
             0
         } else {
-            sections::rows(count, installed, columns)
+            parts.rows(count, columns)
         };
-        let total = lead + rows as f32 * row_step + headings + 8.0;
+        let total = lead + rows as f32 * row_step + parts.room() - first + 8.0;
         let total = total + crate::components::scroll_area::end_space(total, viewport);
         let overflows = total > viewport;
         Grid {
@@ -823,7 +842,7 @@ impl LibraryPage {
             card_h,
             row_step,
             lead,
-            installed,
+            parts,
             home,
             rows,
             total,
@@ -1380,6 +1399,7 @@ impl Render for LibraryPage {
                 .drop_sheens_except(sheen_w, sheen_h, window);
         }
         self.last_grid = Some(grid);
+        self.for_you_seen();
 
         if animating {
             window.request_animation_frame();
@@ -2136,7 +2156,7 @@ impl LibraryPage {
             Some("paused") => "game_details.download_paused",
             Some("error") => "sources.download_failed",
             // the heading says it
-            _ if self.installed > 0 => return None,
+            _ if !self.parts.is_empty() => return None,
             _ => "game_simple.not_installed",
         }))
     }

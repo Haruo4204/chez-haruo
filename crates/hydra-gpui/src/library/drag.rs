@@ -428,7 +428,7 @@ impl LibraryPage {
         let parted = self
             .shown_index
             .get(&source)
-            .is_some_and(|&from| (from < self.installed) != (index < self.installed));
+            .is_some_and(|&from| self.parts.of(from) != self.parts.of(index));
         if hovered != source
             && !parted
             && self.preview_move_onto(&source, &hovered)

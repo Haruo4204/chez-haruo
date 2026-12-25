@@ -3,6 +3,10 @@
 The newest version is on top. `tools/release/publish.ps1` shows a version's
 lines in the update window, so write them for the people who use the app.
 
+## 1.3.3
+
+- The library has a new order, **For you**: what you play now comes first, then new games, your regulars, games to pick back up, and everything else. If you had already chosen an order, it stays
+
 ## 1.3.2
 
 - Games found on this PC get their Steam page, pictures and list of achievements
