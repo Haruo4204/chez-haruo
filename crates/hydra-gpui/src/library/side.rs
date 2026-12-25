@@ -51,6 +51,14 @@ impl LibraryPage {
         f.origins.len() + usize::from(f.installed_only) + usize::from(!f.query.trim().is_empty())
     }
 
+    pub(super) fn clear_filters(&mut self, cx: &mut Context<Self>) {
+        self.filters.origins.clear();
+        self.filters.installed_only = false;
+        self.store_filters();
+        self.set_query(String::new(), cx);
+        self.scroll.set(0.0);
+    }
+
     pub(super) fn side(
         &mut self,
         page: f32,
@@ -73,13 +81,7 @@ impl LibraryPage {
         let clear = button("library-clear-filters", ButtonTheme::Outline)
             .disabled(self.filters_on() == 0)
             .label(tr("library.clear_filters"))
-            .on_click(cx.listener(|this: &mut Self, _, _, cx| {
-                this.filters.origins.clear();
-                this.filters.installed_only = false;
-                this.store_filters();
-                this.set_query(String::new(), cx);
-                this.scroll.set(0.0);
-            }));
+            .on_click(cx.listener(|this: &mut Self, _, _, cx| this.clear_filters(cx)));
         let content = div()
             .flex()
             .flex_col()
@@ -119,6 +121,12 @@ impl LibraryPage {
                 cx.notify();
             },
         );
+        let for_you = (self.filters.sort_by == SortBy::ForYou).then(|| {
+            div()
+                .text_size(px(theme::HINT_SIZE))
+                .text_color(hex(theme::SUBTLE))
+                .child(self.shared.tr("library.for_you_hint"))
+        });
         // the custom order is dragged on the covers, and undone here
         let custom = self.custom_sort().then(|| {
             div()
@@ -149,6 +157,7 @@ impl LibraryPage {
                 .flex_col()
                 .gap(px(10.))
                 .child(select)
+                .children(for_you)
                 .children(custom),
         )
         .into_any_element()

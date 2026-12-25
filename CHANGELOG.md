@@ -7,6 +7,7 @@ lines in the update window, so write them for the people who use the app.
 
 - The library has a new order, **For you**: what you play now comes first, then new games, your regulars, games to pick back up, and everything else. If you had already chosen an order, it stays
 - Friends: closing the app while your recovery code is on screen no longer signs you out
+- A library search that finds nothing has a **Clear filters** button in the middle, and a search inside a list no longer says the list is empty
 
 ## 1.3.2
 

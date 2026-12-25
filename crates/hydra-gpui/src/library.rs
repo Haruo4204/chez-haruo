@@ -535,14 +535,18 @@ impl LibraryPage {
         let loading =
             self.loading || (crate::services::library_sync::is_syncing() && self.groups.is_empty());
         let hidden_pending = hidden_selected && (self.hidden_failed || self.hidden_loading);
-        let favorites_empty = has_games && !loading && favorites_selected && no_filtered;
+        // with a filter on, the list may well have games
+        let unfiltered = self.filters_on() == 0;
+        let favorites_empty =
+            has_games && !loading && favorites_selected && no_filtered && unfiltered;
         let collection_empty = has_games
             && !loading
             && !favorites_empty
             && !hidden_pending
             && self.filters.collection.is_some()
             && !favorites_selected
-            && no_filtered;
+            && no_filtered
+            && unfiltered;
         let no_results = has_games
             && !loading
             && no_filtered
@@ -1652,6 +1656,22 @@ impl Render for LibraryPage {
                                 button("empty-add", ButtonTheme::Outline)
                                     .label(self.shared.tr("discover.install_a_game"))
                                     .on_click(|_, _, cx| crate::library_modals::open_add(cx)),
+                            ),
+                    )
+                })
+                .when(kind == "no-results" && self.filters_on() > 0, |d| {
+                    d.child(
+                        div()
+                            .pt(px(16.))
+                            // the covers come back under the pointer: the same
+                            // press doesn't open one
+                            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(
+                                button("empty-clear-filters", ButtonTheme::Primary)
+                                    .label(self.shared.tr("library.clear_filters"))
+                                    .on_click(cx.listener(|this: &mut Self, _, _, cx| {
+                                        this.clear_filters(cx)
+                                    })),
                             ),
                     )
                 })
