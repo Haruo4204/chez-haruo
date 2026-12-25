@@ -56,6 +56,23 @@ same window later.
 - The Library shows installed games first, and the others grayed out below
   them.
 
+### The For you order
+
+The Library's default order puts installed games in groups, each game in the
+first one that fits:
+
+1. **Playing now**: played in the last two weeks, newest first
+2. **New here**: added in the last 30 days and played less than two hours. What
+   came in on the library's first day doesn't count
+3. **Your regulars**: 10 hours or more and played in the last six months, or 100
+   hours or more in the last year
+4. **Pick it back up**: two hours or more, then nothing for two months
+5. **Everything else**: A to Z
+
+Favorites lead their group. With fewer than eight installed games they stay
+together. The order is worked out on this PC and doesn't change while the app is
+open; only new games are added to it. The other orders are under **Sort by**.
+
 ## Achievements
 
 ![A game's achievements](achievements.png)
@@ -100,7 +117,8 @@ it; nothing is downloaded before that. **Later** leaves you alone until the
 next start or a newer version. It never appears while a game is running.
 **Settings > About** can look for an update at any time.
 
-The app only accepts updates signed with my key. If the new version keeps crashing, the old one comes back.
+The app only accepts updates signed with my key. If the new version keeps
+crashing, the old one comes back.
 Your library and settings are not part of an update.
 
 ## Safety
@@ -114,8 +132,9 @@ What I put in place:
 - Before a downloaded game first runs, Microsoft Defender checks its folder.
   It is checked again when one of its program files changes. If Defender can't
   check it, the app asks you.
-- Downloaded installers start only after you say yes (or tick **Install it for me when it's done** for that download), through Windows' normal check, and
-  the question names the verified publisher or says that it is unknown.
+- Downloaded installers start only after you say yes (or tick **Install it for me
+  when it's done** for that download), through Windows' normal check. The question
+  names the verified publisher or says that it is unknown.
 - Directly downloaded files, and the installers in torrents and archives, get
   Windows' "from the internet" mark.
 - An archive can't write outside the folder it is unpacked into.

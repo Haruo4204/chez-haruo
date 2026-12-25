@@ -267,6 +267,8 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-core/src/emulation.rs` (removed)
 - `crates/hydra-core/src/executables.rs`
 - `crates/hydra-core/src/file_explorer.rs` (removed)
+- `crates/hydra-core/src/for_you.rs` (added)
+- `crates/hydra-core/src/friends.rs` (added)
 - `crates/hydra-core/src/installers.rs` (added)
 - `crates/hydra-core/src/integrations.rs`
 - `crates/hydra-core/src/lib.rs`
@@ -287,6 +289,8 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-core/src/steam_shortcuts.rs`
 - `crates/hydra-core/src/storage.rs` (added)
 - `crates/hydra-core/src/store_catalogue.rs` (added)
+- `crates/hydra-core/src/store_links.rs` (added)
+- `crates/hydra-core/src/store_pictures.rs` (added)
 - `crates/hydra-core/src/support.rs`
 - `crates/hydra-core/src/system_power.rs` (removed)
 - `crates/hydra-core/src/test_mode.rs`
@@ -306,11 +310,13 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-downloads/src/lib.rs`
 - `crates/hydra-downloads/src/manager.rs`
 - `crates/hydra-downloads/src/manager/batches.rs`
+- `crates/hydra-downloads/src/manager/epic.rs`
 - `crates/hydra-downloads/src/manager/network.rs`
 - `crates/hydra-downloads/src/manager/orchestrate.rs`
 - `crates/hydra-downloads/src/manager/resolve.rs`
 - `crates/hydra-downloads/src/manager/torrent.rs`
 - `crates/hydra-downloads/src/ps4_pkg.rs` (removed)
+- `crates/hydra-downloads/src/quiet_install.rs` (added)
 - `crates/hydra-downloads/src/removal.rs`
 - `crates/hydra-downloads/src/transfer.rs`
 - `crates/hydra-emulators/Cargo.toml` (removed)
@@ -914,6 +920,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/components/focus.rs`
 - `crates/hydra-gpui/src/components/gamification/mod.rs`
 - `crates/hydra-gpui/src/components/guide_link.rs`
+- `crates/hydra-gpui/src/components/image_crop.rs`
 - `crates/hydra-gpui/src/components/inline_edit.rs`
 - `crates/hydra-gpui/src/components/key.rs` (added)
 - `crates/hydra-gpui/src/components/menu_surface.rs`
@@ -940,6 +947,15 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/emulation_saves/mod.rs` (removed)
 - `crates/hydra-gpui/src/emulation_saves/modals.rs` (removed)
 - `crates/hydra-gpui/src/frames.rs`
+- `crates/hydra-gpui/src/friends/account.rs` (added)
+- `crates/hydra-gpui/src/friends/add.rs` (added)
+- `crates/hydra-gpui/src/friends/enter.rs` (added)
+- `crates/hydra-gpui/src/friends/list.rs` (added)
+- `crates/hydra-gpui/src/friends/me.rs` (added)
+- `crates/hydra-gpui/src/friends/mod.rs` (added)
+- `crates/hydra-gpui/src/friends/panel.rs` (added)
+- `crates/hydra-gpui/src/friends/pictures.rs` (added)
+- `crates/hydra-gpui/src/friends/profile.rs` (added)
 - `crates/hydra-gpui/src/friends_window.rs`
 - `crates/hydra-gpui/src/game/achievement_options.rs` (added)
 - `crates/hydra-gpui/src/game/achievements_card.rs` (added)
@@ -995,6 +1011,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/images.rs`
 - `crates/hydra-gpui/src/library.rs`
 - `crates/hydra-gpui/src/library/drag.rs`
+- `crates/hydra-gpui/src/library/for_you_order.rs` (added)
 - `crates/hydra-gpui/src/library/lead.rs` (added)
 - `crates/hydra-gpui/src/library/lists.rs` (added)
 - `crates/hydra-gpui/src/library/menu_keys.rs` (removed)
@@ -1016,6 +1033,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/pages/discover/filters.rs` (added)
 - `crates/hydra-gpui/src/pages/discover/find.rs` (added)
 - `crates/hydra-gpui/src/pages/downloads.rs`
+- `crates/hydra-gpui/src/pages/friends.rs` (added)
 - `crates/hydra-gpui/src/pages/home.rs`
 - `crates/hydra-gpui/src/pages/leaderboards/mod.rs`
 - `crates/hydra-gpui/src/pages/mod.rs`
@@ -1036,6 +1054,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/pages/recompilation/release_rail.rs` (removed)
 - `crates/hydra-gpui/src/pages/recompilation/reviews.rs` (removed)
 - `crates/hydra-gpui/src/pages/recompilation/rom_sources.rs` (removed)
+- `crates/hydra-gpui/src/pages/settings/about.rs` (added)
 - `crates/hydra-gpui/src/pages/settings/appearance.rs`
 - `crates/hydra-gpui/src/pages/settings/compat.rs`
 - `crates/hydra-gpui/src/pages/settings/debrid.rs`
@@ -1045,6 +1064,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/pages/settings/emulator_setup.rs` (removed)
 - `crates/hydra-gpui/src/pages/settings/emulator_setup/download.rs` (removed)
 - `crates/hydra-gpui/src/pages/settings/emulator_setup/retroarch.rs` (removed)
+- `crates/hydra-gpui/src/pages/settings/find.rs` (added)
 - `crates/hydra-gpui/src/pages/settings/integrations.rs`
 - `crates/hydra-gpui/src/pages/settings/integrations_epic.rs`
 - `crates/hydra-gpui/src/pages/settings/integrations_steam.rs`
@@ -1101,6 +1121,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/services/features.rs`
 - `crates/hydra-gpui/src/services/feedback.rs`
 - `crates/hydra-gpui/src/services/file_icon.rs` (removed)
+- `crates/hydra-gpui/src/services/friends.rs` (added)
 - `crates/hydra-gpui/src/services/game_icons.rs` (added)
 - `crates/hydra-gpui/src/services/game_menu.rs`
 - `crates/hydra-gpui/src/services/game_shortcuts.rs`
@@ -1117,6 +1138,7 @@ Based on Hydra commit b6210dc.
 - `crates/hydra-gpui/src/services/main_window.rs`
 - `crates/hydra-gpui/src/services/missing_programs.rs` (added)
 - `crates/hydra-gpui/src/services/mod.rs`
+- `crates/hydra-gpui/src/services/network_watch.rs`
 - `crates/hydra-gpui/src/services/notifications.rs`
 - `crates/hydra-gpui/src/services/notify.rs`
 - `crates/hydra-gpui/src/services/play_times.rs` (added)
@@ -1317,6 +1339,17 @@ Based on Hydra commit b6210dc.
 - `resources/screenshot.wav` (added)
 - `resources/tray-icon-dark.png`
 - `resources/tray-icon.png`
+- `server/README.md` (added)
+- `server/migrations/0001_start.sql` (added)
+- `server/package-lock.json` (added)
+- `server/package.json` (added)
+- `server/src/accounts.js` (added)
+- `server/src/hub.js` (added)
+- `server/src/index.js` (added)
+- `server/src/people.js` (added)
+- `server/src/util.js` (added)
+- `server/test/server.test.js` (added)
+- `server/wrangler.jsonc` (added)
 - `third_party/gpui-ce-render/CHEZ-HARUO.md` (added)
 - `third_party/gpui-ce-render/Cargo.toml` (added)
 - `third_party/gpui-ce-render/LICENSE-APACHE` (added)
