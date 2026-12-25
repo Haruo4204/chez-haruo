@@ -16,8 +16,8 @@ use crate::components::toast;
 use crate::{app, ui_thread};
 
 const KEPT: &str = "friendsAccount";
-/// The play times friends were last told, so passing 100 hours is news once.
 const OTHERS: &str = "friendsSeeOtherGames";
+/// The play times friends were last told, so passing 100 hours is news once.
 const TOLD: &str = "friendsHours";
 /// The play times go out at most so often.
 const GAMES_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -132,7 +132,8 @@ fn kept_session() -> Option<String> {
     hydra_safe_storage::open(kept.get("session")?.as_str()?, encrypted)
 }
 
-fn keep_session(session: &str) {
+/// Signed in at the next start too.
+pub fn keep_session(session: &str) {
     match hydra_safe_storage::seal(session) {
         Ok((sealed, encrypted)) => {
             let kept = json!({ "session": sealed, "encrypted": encrypted });

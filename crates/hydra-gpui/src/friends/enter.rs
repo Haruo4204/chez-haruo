@@ -127,6 +127,8 @@ impl Enter {
                 self.visible = false;
                 self.error = None;
                 if entered.recovery.is_some() {
+                    // closing the app on the code's screen doesn't sign out
+                    service::keep_session(&entered.session);
                     self.made = Some(entered);
                 } else {
                     self.done(entered, cx);
